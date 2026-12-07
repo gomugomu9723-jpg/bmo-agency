@@ -45,9 +45,13 @@ flowchart TD
 
 - **Claude Code** always can: whether a road's account answers is the account judgement
   (`docs/cache-fallback.md`, 「The Claude Code provider's accounts」).
-- **Codex, OpenRouter, DeepSeek and the Anthropic API** can where the gateway's key file and at least one member of their road
-  stand, and every member's own key file under the data root's `env` directory is private to its owner and
-  not empty. A member road holds no login of its own.
+- **Codex** can where its executable stands on the asking process's PATH and an account is signed in to it,
+  which the login file under the process's home says: the account is signed in once, outside agency, and no
+  key of its own is stored or passed. An executable that stands with no account signed in says so as a reason
+  of its own, since a run sent there would fail mid-turn.
+- **OpenRouter, DeepSeek and the Anthropic API** can where the gateway's key file and at least one member of
+  their road stand, and every member's own key file under the data root's `env` directory is private to its
+  owner and not empty. A member road holds no login of its own.
 - **The registered models** can where the gateway's key file stands private under the data root's
   `env` directory: a file of its own, mode 0600, not empty.
   - Past that, each side asks agency's store for an offered registration — one with an address, or one
@@ -80,9 +84,12 @@ flowchart TD
 
 ## Which models a provider offers
 
-- **Codex, OpenRouter and DeepSeek:** the members of their road, each with its window, answer ceiling and
-  thinking default. The installed Codex CLI's catalogue and the public OpenRouter listing are still read for
-  the chooser that declares a member; neither is what a run is offered.
+- **Codex:** the catalogue bundled with the installed executable, read by running it, each model with the
+  reasoning efforts its own entry names. A hidden compatibility slug is left out: a chooser is offered the
+  models the CLI offers a person.
+- **OpenRouter and DeepSeek:** the members of their road, each with its window, answer ceiling and
+  thinking default. The public OpenRouter listing is still read for the chooser that declares a member; it is
+  not what a run is offered.
 - **Claude Code:** the catalogue the CLI keeps under the configuration directory of the login the caller
   names (`docs/provider-order.md`, 「The Claude catalogue」).
   - The newest fetch among the files of the surface answers, and an unreadable neighbour is passed over.

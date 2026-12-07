@@ -209,6 +209,8 @@ enum Stands {
   Registrations,
   /// The gateway's members of the road.
   Members,
+  /// Its own program on this machine, signed in outside agency.
+  Program,
 }
 
 impl Stands {
@@ -220,7 +222,7 @@ impl Stands {
     } else if provider.models_on_gateway() {
       Some(Self::Members)
     } else {
-      None
+      Some(Self::Program)
     }
   }
 }
@@ -270,6 +272,17 @@ async fn logins(ground: &Ground, acting: Acting) -> Result<Outcome, Refused> {
   }
 
   Ok(Outcome::LoginNeeded)
+}
+
+/// A road whose program is its own on this machine, signed in outside agency: nothing of it is a person's
+/// supply, so a person's call finds none, and the deployment's own answers by whether the program can be
+/// used here at all — a program that is not installed, or installed and signed in to no account, is a road
+/// with no source (docs/provider-presence.md).
+fn program(ground: &Ground, acting: Acting, road: &str) -> Outcome {
+  let answers = matches!(acting, Acting::Platform | Acting::Administrator(_))
+    && named(road).is_ok_and(|provider| provider.missing(&ground.machine()).is_none());
+
+  if answers { Outcome::Answers } else { Outcome::NoSource }
 }
 
 async fn members(ground: &Ground, acting: Acting, road: &str) -> Result<Outcome, Refused> {
@@ -442,6 +455,7 @@ impl Route for SupplyTest {
       match (stands, acting, local) {
         (Stands::Logins, ..) => logins(&ground, acting).await?,
         (Stands::Members, ..) => members(&ground, acting, &road).await?,
+        (Stands::Program, ..) => program(&ground, acting, &road),
         (Stands::Registrations, Acting::Person(person), Some(Some(tried))) => {
           let tried = crate::local_ai::Tried {
             url: &tried.0,

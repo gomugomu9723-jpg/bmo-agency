@@ -1,51 +1,64 @@
-//! Codex: its member road, the CLI catalogue a chooser still reads, and its failures.
+//! Codex: its executable and its login, the catalogue bundled with that executable, its windows and its
+//! failures.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use harness_providers::codex::*;
-use harness_providers::{Headline, Machine, Provider, Window};
-use serde_json::{Value, json};
+use harness_providers::{Headline, Machine, PlaceCache, Provider, Window};
 
-fn private(path: &Path, text: &str) {
-  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-  std::fs::write(path, text).unwrap();
-  std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+/// A machine holding a `codex` that prints `catalogue`, and a home signed in where `login` says.
+fn machine_with(dir: &Path, catalogue: &str, login: bool) -> Machine {
+  let program = dir.join("codex");
+
+  // Written with the shell's own `printf`, since the machine's PATH is this directory alone.
+  std::fs::write(
+    &program,
+    format!("#!/bin/sh\n[ \"$*\" = \"debug models --bundled\" ] || exit 2\nprintf '%s' '{catalogue}'\n"),
+  )
+  .unwrap();
+  std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+  if login {
+    let home = dir.join(".codex");
+
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("auth.json"), "{\"auth_mode\":\"chatgpt\"}\n").unwrap();
+  }
+
+  Machine::with_env(
+    [
+      ("PATH".to_owned(), dir.display().to_string()),
+      ("HOME".to_owned(), dir.display().to_string()),
+    ],
+    dir,
+  )
 }
 
-fn member(name: &str, label: &str) -> Value {
-  json!({
-    "name": name,
-    "road": "codex",
-    "label": label,
-    "provider": "openai",
-    "model": name,
-    "api_base": "https://api.openai.com/v1",
-    "key_file": "openai.key",
-    "context_tokens": 400000,
-    "answer_tokens": 32768,
-    "thinking": true
-  })
-}
-
-fn machine_with_members(dir: &Path, members: Value) -> Machine {
-  let machine = Machine::with_env([], dir);
-  private(&dir.join("env").join("llm-gateway.key"), "gateway\n");
-  private(&dir.join("env").join("openai.key"), "secret\n");
-  std::fs::create_dir_all(dir.join("llm-gateway")).unwrap();
-  std::fs::write(dir.join("llm-gateway").join("members.json"), members.to_string()).unwrap();
-
-  machine
-}
-
+/// The account's primary and secondary windows, by length where the reading gave one and by name otherwise.
 #[test]
-fn a_member_road_reads_no_window() {
+fn the_headline_windows_are_the_primary_and_the_secondary() {
   let window = |name, duration_minutes| Window {
     name,
     duration_minutes,
   };
 
-  assert_eq!(Codex.headline(&[window("codex:codex:primary", Some(300))]), Headline::default());
+  assert_eq!(
+    Codex
+      .headline(&[window("codex:codex:primary", Some(300)), window("codex:codex:secondary", Some(10080)),]),
+    Headline {
+      session: Some(0),
+      week: Some(1),
+    }
+  );
+  assert_eq!(
+    Codex.headline(&[window("codex:default:secondary", None), window("codex:default:primary", None)]),
+    Headline {
+      session: Some(1),
+      week: Some(0),
+    },
+    "the legacy windows stand by name where no length was read"
+  );
   assert_eq!(Codex.headline(&[]), Headline::default());
 }
 
@@ -104,25 +117,16 @@ fn a_failure_names_the_last_error_reported_then_the_last_word_said() {
 }
 
 #[tokio::test]
-async fn the_cli_catalogue_is_read_for_the_chooser_that_declares_a_member() {
+async fn the_catalogue_is_the_one_the_installed_executable_bundles() {
   let dir = tempfile::tempdir().unwrap();
-  let program = dir.path().join("codex");
-
-  std::fs::write(&program, "#!/bin/sh\n[ \"$*\" = \"debug models --bundled\" ] || exit 2\necho '{\"models\":[{\"slug\":\"gpt-5.6-sol\"}]}'\n").unwrap();
-  std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-  let machine = Machine::with_env([("PATH".to_owned(), dir.path().display().to_string())], dir.path());
+  let machine = machine_with(
+    dir.path(),
+    r#"{"models":[{"slug":"gpt-5.6-sol","supported_reasoning_levels":[{"effort":"low"},{"effort":"max"}]},{"slug":"gpt-5.6-terra"}]}"#,
+    true,
+  );
 
   assert_eq!(models(&machine).await.unwrap()[0].id, "gpt-5.6-sol");
-}
 
-#[tokio::test]
-async fn the_catalogue_is_the_members_its_road_holds() {
-  let dir = tempfile::tempdir().unwrap();
-  let machine = machine_with_members(
-    dir.path(),
-    json!([member("gpt-5.6-sol", "GPT-5.6 Sol"), member("gpt-5.6-terra", "GPT-5.6 Terra")]),
-  );
   let catalogue = Codex.catalogue(&machine, None).await.unwrap();
   let ids: Vec<&str> = catalogue["models"]
     .as_array()
@@ -132,32 +136,91 @@ async fn the_catalogue_is_the_members_its_road_holds() {
     .collect();
 
   assert_eq!(ids, ["gpt-5.6-sol", "gpt-5.6-terra"]);
+
+  let offered = Codex.offered(&machine, None, 0.0).await.unwrap();
+
+  assert_eq!(offered.models[0].id, "gpt-5.6-sol");
+  assert_eq!(
+    offered.models[0].efforts,
+    [Some("low".to_owned()), Some("max".to_owned())],
+    "a model takes the efforts its own entry names"
+  );
 }
 
+/// The executable answers first, and the login after it: a Codex installed but signed in to no account is
+/// named apart, since a run sent there would fail mid-turn.
 #[test]
-fn the_key_files_answer_only_while_they_are_private_and_hold_keys() {
+fn the_executable_and_the_login_are_each_named_where_they_are_missing() {
   let dir = tempfile::tempdir().unwrap();
-  let machine = Machine::with_env([], dir.path());
+  let bare = Machine::with_env(
+    [
+      ("PATH".to_owned(), dir.path().display().to_string()),
+      ("HOME".to_owned(), dir.path().display().to_string()),
+    ],
+    dir.path(),
+  );
 
-  assert_eq!(Codex.missing(&machine).unwrap().code, "codex-key-unusable");
+  assert_eq!(Codex.missing(&bare).unwrap().code, "codex-missing");
 
-  private(&dir.path().join("env").join("llm-gateway.key"), "gateway\n");
-  private(&dir.path().join("env").join("openai.key"), "secret\n");
-  std::fs::create_dir_all(dir.path().join("llm-gateway")).unwrap();
-  std::fs::write(
-    dir.path().join("llm-gateway").join("members.json"),
-    json!([member("gpt-5.6-sol", "GPT-5.6 Sol")]).to_string(),
-  )
-  .unwrap();
+  let signed_out = machine_with(dir.path(), r#"{"models":[]}"#, false);
 
-  assert_eq!(Codex.missing(&machine), None);
+  assert_eq!(Codex.missing(&signed_out).unwrap().code, "codex-logged-out");
 
-  std::fs::set_permissions(
-    dir.path().join("env").join("openai.key"),
-    std::fs::Permissions::from_mode(0o644),
-  )
-  .unwrap();
-  assert!(Codex.missing(&machine).is_some());
+  std::fs::create_dir_all(dir.path().join(".codex")).unwrap();
+  std::fs::write(dir.path().join(".codex").join("auth.json"), "").unwrap();
+
+  assert_eq!(
+    Codex.missing(&signed_out).unwrap().code,
+    "codex-logged-out",
+    "an empty login file holds no account"
+  );
+
+  let signed_in = machine_with(dir.path(), r#"{"models":[]}"#, true);
+
+  assert_eq!(Codex.missing(&signed_in), None);
+}
+
+/// Its models are its own and its program is its own, so no member of the gateway serves it and a pin may
+/// name one of its models (docs/providers.md).
+#[test]
+fn its_models_are_its_own_rather_than_the_gateways() {
+  assert!(!Codex.models_on_gateway());
+  assert!(Codex.pins_models());
+  assert!(Codex.spends_by_last_request());
+}
+
+/// The lifetime a model is given, and the idle span after which its thread is warmed again.
+#[test]
+fn a_model_that_announces_a_lifetime_is_cached_and_warmed_by_it() {
+  assert_eq!(Codex.cache_minutes("gpt-5.6-sol"), Some(30));
+  assert_eq!(Codex.cache_minutes("gpt-5.5"), None);
+  assert_eq!(
+    Codex.place_cache("gpt-5.6-sol", None),
+    Ok(PlaceCache {
+      ttl_minutes: 30,
+      idle_minutes: 20,
+    })
+  );
+  assert!(Codex.place_cache("gpt-5.5", None).is_err());
+}
+
+/// The thread one event names, and what a watcher is shown of a line the program printed.
+#[test]
+fn the_thread_and_the_progress_are_read_out_of_the_programs_own_events() {
+  let started = serde_json::json!({ "type": "thread.started", "thread_id": "t-1" });
+
+  assert_eq!(Codex.session_of_event(&started), Some("t-1".to_owned()));
+  assert_eq!(Codex.session_of_event(&serde_json::json!({ "type": "item.completed" })), None);
+
+  assert_eq!(
+    Codex.progress_of(r#"{"type":"item.completed","item":{"type":"agent_message","text":"done"}}"#),
+    Some("done".to_owned())
+  );
+  assert_eq!(
+    Codex.progress_of(r#"{"type":"item.completed","item":{"type":"command_execution","command":"ls"}}"#),
+    Some("$ ls".to_owned())
+  );
+  assert_eq!(Codex.progress_of("not json"), None);
 }
 
 // A Codex run whose road turns thinking off goes out at `low`, as its row of the effort table says; otherwise a level
@@ -173,5 +236,9 @@ fn a_codex_run_that_must_not_think_goes_out_at_low() {
     Some("medium".into())
   );
   assert_eq!(Codex.run_effort(Some("high"), None, Some("max"), &levels), Some("high".into()));
-  assert_eq!(Codex.claude_effort("low"), Some("low"));
+  assert!(
+    !Codex.run_thinks(None, "none", None),
+    "`none` is the effort of a run that does not think"
+  );
+  assert!(Codex.run_thinks(None, "low", None));
 }

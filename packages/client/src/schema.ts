@@ -5776,7 +5776,7 @@ export interface components {
         PersonalSupplyKey: {
             /** Format: int64 */
             id: number;
-            /** @description `codex`, `deepseek` or `openrouter`. */
+            /** @description `deepseek` or `openrouter`. */
             road: string;
             /** @description The secret's name in the person's space of the secret store; its value is never reported. */
             secret: string;

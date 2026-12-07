@@ -1027,7 +1027,7 @@ pub struct PersonSupply {
 #[serde(rename_all = "camelCase")]
 pub struct PersonalSupplyKey {
   pub id: i64,
-  /// `codex`, `deepseek` or `openrouter`.
+  /// `deepseek` or `openrouter`.
   pub road: String,
   /// The secret's name in the person's space of the secret store; its value is never reported.
   pub secret: String,

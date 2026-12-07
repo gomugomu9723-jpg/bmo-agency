@@ -5,7 +5,6 @@ import { codexResidentHome, codexRolloutWindows } from "./codex-local";
 import { commandDigest } from "./resident";
 import { PLACE_VARIABLE, withoutTurnVariables } from "./agent-place";
 import { levelReasoning, levelsIn } from "./reasoning";
-import { memberProvider } from "./member-provider";
 import { TOOL_HOST_WAIT_SECONDS, bearerVariable, httpServerEntry } from "./tool-host";
 import { machineCatalogue, missingOnMachine } from "./provider-facts";
 import { providerDeclaration } from "./provider-declaration";
@@ -613,9 +612,20 @@ export const codex: AgentAdapter = {
   },
 };
 
-// The owner's Codex models, reached by Claude Code through agency's gateway member on an OpenAI API key.
-export const codexProvider: AgentProvider = memberProvider({
+// The owner's Codex subscription, reached through the installed CLI. The executable and the login it goes
+// out on are the whole of what this machine has to hold for it: the account is signed in once, outside
+// agency.
+export const codexProvider: AgentProvider = {
   name: "codex",
-  policy: declaredCodex,
+  label: declared.label,
+  adapter: codex,
+  unavailable: async () => await missingOnMachine("codex"),
+  models: () => codexModels(),
+  efforts: codexEfforts,
+  effortFault: declared.effortFault,
+  // An agent's level is `model_reasoning_effort`, and its thinking off is `low`.
   reasoning: levelReasoning(async () => levelsIn(codexEfforts)),
-});
+  capsAnswerTokens: declared.capsAnswerTokens,
+  logins: null,
+  resident: codexResident,
+};

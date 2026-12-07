@@ -19,7 +19,11 @@ fn every_provider_reads_and_says_why_its_effort_is_refused() {
 
 #[test]
 fn a_launch_rule_holds_what_each_provider_declares() {
-  assert_eq!(codex::CODEX.declared.effort.fault(None), None);
+  assert_eq!(
+    codex::CODEX.declared.effort.fault(None),
+    Some("This harness requires explicit effort"),
+    "a Codex run goes out only with an effort"
+  );
   assert_eq!(codex::CODEX.declared.effort.fault(Some("max")), None);
   assert_eq!(openrouter::OPENROUTER.declared.effort.fault(Some("low")), None);
   assert_eq!(openrouter::OPENROUTER.declared.effort.fault(None), None);

@@ -20465,7 +20465,7 @@
           },
           "road": {
             "type": "string",
-            "description": "`codex`, `deepseek` or `openrouter`."
+            "description": "`deepseek` or `openrouter`."
           },
           "secret": {
             "type": "string",

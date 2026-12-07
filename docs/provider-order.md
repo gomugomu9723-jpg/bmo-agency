@@ -117,8 +117,8 @@ person's run goes out inside its road is `docs/supply.md`.
 - **It goes out on the model, the effort and the thinking the road names.** An effort or a thinking the road
   leaves to the provider is the provider's own: the effort its program runs at by default, and the thinking
   default of the gateway member or the registration the model is, which is read beside the model
-  (「Models a provider holds」); a model of the Claude CLI's catalogue states none, and its thinking is the
-  line's own.
+  (「Models a provider holds」); a model of the Claude CLI's or the Codex CLI's catalogue states none, and its
+  thinking is the line's own.
 - **A supervisor's turn goes out on the first road of its list that can take it,** and where none can it fails at
   once and says why. The turn ends failed with one sentence for each road of its list: the road, its reason, the moment it reopens where a window names one, and what a person does
   where only a person can reopen it — an account waiting for a person with the sign-in command and that
@@ -226,9 +226,11 @@ person's run goes out inside its road is `docs/supply.md`.
 ## Models a provider holds
 
 - **Claude Code:** a model the catalogue the Claude CLI keeps names (「The Claude catalogue」 below).
-- **Codex, OpenRouter and DeepSeek:** a member of the provider's own road on agency's gateway, each with its
-  window, answer ceiling and thinking default (`docs/cache-fallback.md`, 「The Codex road is a member of the
-  gateway」 and the sections after it).
+- **Codex:** a model the catalogue bundled with the installed executable names, each with the reasoning
+  efforts its own entry names (`docs/cache-fallback.md`, 「The Codex road is the Codex CLI」).
+- **OpenRouter and DeepSeek:** a member of the provider's own road on agency's gateway, each with its
+  window, answer ceiling and thinking default (`docs/cache-fallback.md`, 「The OpenRouter road is a member of
+  the gateway」 and the section after it).
 - **The registry's provider:** an offered registration, one with an address or naming a card service, each
   with its answer ceiling and thinking default, and with its window where it holds one: one naming a card
   service holds none, its runs reading the window its card's instance opened (`docs/own-llm.md`, 「Registered models」). A

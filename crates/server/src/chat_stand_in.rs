@@ -54,6 +54,14 @@ fn login_road_declared(provider: &str) -> bool {
     .is_some_and(|resident| resident.turns == Turns::Transcript)
 }
 
+// Whether a provider's turns are its own program's, read back out of the thread's rollout, as its
+// declaration says: Codex's.
+pub(crate) fn rollout_declared(provider: &str) -> bool {
+  harness_providers::provider(provider)
+    .and_then(|declared| declared.declared().resident.as_ref())
+    .is_some_and(|resident| resident.turns == Turns::Rollout)
+}
+
 // Whether a provider's turns are Claude Code on the gateway under a member of its own road. The registry's
 // provider is Claude Code too, but its models are registrations, not members.
 pub(crate) fn member_declared(provider: &str) -> bool {
@@ -153,6 +161,9 @@ pub async fn road_turn(
     name if inbox_declared(name) => {
       crate::on_heap(|| inbox_road(ground, &machine, run, &step, log, answers, began, shown)).await?
     }
+    name if rollout_declared(name) => {
+      crate::on_heap(|| codex_road(ground, &machine, run, &step, log, answers, began, shown)).await?
+    }
     name if member_declared(name) => {
       crate::on_heap(|| member_road(ground, &machine, run, &step, name, log, answers, began, shown)).await?
     }
@@ -224,6 +235,9 @@ pub async fn job_turn_on(
     }
     name if inbox_declared(name) => {
       inbox_road(ground, &machine, run, &step, log, &[], began, shown).await?
+    }
+    name if rollout_declared(name) => {
+      codex_road(ground, &machine, run, &step, log, &[], began, shown).await?
     }
     name if member_declared(name) => {
       member_road(ground, &machine, run, &step, name, log, &[], began, shown).await?
@@ -346,6 +360,11 @@ async fn carried_on(
 
       Ok(reply)
     }
+    name if rollout_declared(name) => {
+      let outcome = codex_road(ground, &machine, run, step, log, answers, began, shown).await?;
+
+      outcome.map_err(NoAnswer::Failed)
+    }
     name if member_declared(name) => {
       let outcome = member_road(ground, &machine, run, step, name, log, answers, began, shown).await?;
 
@@ -442,7 +461,6 @@ async fn deliver(
 }
 
 // The agent's kept Codex thread for the step's model and effort, where one is kept.
-#[allow(dead_code)]
 async fn kept_thread(ground: &Ground, agent: &str, step: &Step) -> Result<Option<String>, Refusal> {
   Ok(
     one(
@@ -469,7 +487,6 @@ async fn forget_thread(ground: &Ground, agent: &str, step: &Step) -> Result<(), 
 // One turn on the Codex road: on the agent's kept thread, or one opened afresh where Codex no longer holds
 // it; the thread that answered kept with the run it is resumed and warmed by.
 #[allow(clippy::too_many_arguments)]
-#[allow(dead_code)]
 async fn codex_road(
   ground: &Ground,
   machine: &Machine,

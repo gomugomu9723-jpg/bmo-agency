@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use crate::support::grounds::{OrderEntry, set_provider_order};
 use crate::support::rows::supervisor;
 use agency_server::Service;
-use agency_server::chat_stand_in::road_turn;
+use agency_server::chat_stand_in::{carries_own_turns, road_turn};
 use agency_server::config::Config;
 use agency_server::control::claude_accounts::{Account, Credential};
 use agency_server::door::guard::prompt_refusal;
@@ -815,4 +815,33 @@ async fn a_run_on_its_askers_research_road_is_mapped_by_that_setting() {
     (own.model.as_str(), own.effort.as_str())
   );
   assert_ne!(seated.effort, "max", "a seat on its own road keeps its own entry");
+}
+
+/// Which road each provider's turns take is read off its own declaration and never off its name
+/// (docs/agent-control.md, 「The interactive surface a provider declares」). Codex is the one provider whose
+/// program is its own: its turns go in and are read back through its thread's rollout, so no member of the
+/// gateway serves it and no key of a road is named on it.
+#[test]
+fn codex_carries_its_own_turns_through_its_rollout_rather_than_a_member_of_the_gateway() {
+  use policy::providers::Turns;
+
+  let turns = |name: &str| {
+    harness_providers::provider(name)
+      .and_then(|provider| provider.declared().resident.as_ref())
+      .map(|resident| resident.turns)
+  };
+
+  assert_eq!(turns("codex"), Some(Turns::Rollout));
+  assert_eq!(turns("deepseek"), Some(Turns::Endpoint), "a member road is Claude Code on the gateway");
+  assert_eq!(turns("openrouter"), Some(Turns::Endpoint));
+  assert_eq!(turns("claude-code"), Some(Turns::Transcript));
+
+  assert!(carries_own_turns("codex"));
+  assert!(!harness_providers::provider("codex").unwrap().models_on_gateway());
+  assert!(
+    !agency_server::credentials::keyed_road("codex"),
+    "its program goes out on a login of its own, so a road on it names no credential"
+  );
+  assert!(agency_server::credentials::keyed_road("deepseek"));
+  assert!(!agency_server::credentials::keyed_road("claude-code"));
 }

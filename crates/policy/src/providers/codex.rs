@@ -12,9 +12,6 @@ pub struct Codex {
   pub catalogue: Catalogue,
   pub cache: Cache,
   pub usage: Usage,
-  /// The Claude Code effort word a run of each Codex word goes out with.
-  #[serde(default)]
-  pub claude: Option<super::Claude>,
 }
 
 /// How the subscription's windows are read on a clock (docs/usage-windows.md, 「The Codex reader」).
@@ -57,22 +54,25 @@ impl Cache {
   }
 }
 
-/// The key file its member names, under the data root's env directory.
+/// The executable this machine holds for it, looked up on the asking process's PATH, and the login file
+/// its account is signed in to, under the asking process's home.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Presence {
-  pub key_file: String,
+  pub program: String,
   pub missing_code: String,
   pub missing: String,
-  pub not_held: String,
+  pub login_file: String,
+  pub logged_out_code: String,
+  pub logged_out: String,
 }
 
-/// How the catalogue bundled with the executable is asked for.
+/// How the catalogue bundled with the executable is asked for, and how long it is given.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
-  pub program: String,
   pub args: Vec<String>,
+  pub seconds: u64,
 }
 
 crate::part!(pub CODEX: Codex = "providers/codex.toml");

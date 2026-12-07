@@ -429,6 +429,53 @@ pub async fn compose(
     });
   }
 
+  // Codex stands its own screen on the thread the turn resumes, with the chat line's words as its
+  // configuration: a harness of its own, told its tools by a shown and an allowed list rather than by a
+  // permission mode (docs/launch-lines.md, 「A program that is a harness of its own is told its tools another
+  // way」).
+  if crate::chat_stand_in::rollout_declared(turn.provider) {
+    if limits.kept().is_some() {
+      return Err(fault(format!(
+        "{} holds a tool limit, so its turns go out on Claude Code alone and never on a harness of its own.",
+        turn.agent
+      )));
+    }
+
+    let mut env = ground.env().clone();
+
+    env.extend(own);
+    env.extend(variables.iter().map(|(name, value)| ((*name).to_owned(), value.clone())));
+
+    let thread = turn.resume.map(|(session, _)| session);
+    let shape = super::codex::Shape::of_line(
+      LINE,
+      turn.model,
+      &effort,
+      thinking,
+      &cwd,
+      Some(system.clone()),
+      Some(mcp.clone()),
+      &CHAT_LINE.tools.shown,
+      &CHAT_LINE.tools.shown,
+    );
+    let command = super::codex::resident_command_of(&shape, thread, &env)?;
+
+    return Ok(ComposedTurn {
+      system_path: system,
+      command,
+      session: thread.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+      prompt: turn.prompt.to_owned(),
+      model: turn.model.to_owned(),
+      effort: (!effort.is_empty()).then(|| effort.clone()),
+      placement: None,
+      window: None,
+      account: None,
+      began: turn.began,
+      run_env: Some(env),
+      given: Some(serde_json::json!({ "prompt": turn.prompt })),
+    });
+  }
+
   let gateway = match turn.provider {
     REGISTERED_PROVIDER => {
       let registration = registration_named(ground, turn.model).await?;

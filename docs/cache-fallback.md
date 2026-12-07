@@ -709,13 +709,20 @@ When a demotion first catches — when a healthy session first drops — two thi
   An unwarmed session's record is left in place, and re-enabling a provider judges the next warming from
   the time that record names.
 
-### The Codex road is a member of the gateway
+### The Codex road is the Codex CLI
 
-- **How it runs:** Claude Code on agency's gateway under the member named for the Codex model, on an OpenAI
-  API key kept in the member's key file under the data root's `env/`. The Codex CLI remains in the build for a
-  rollback, and no provider of this build names it.
-- **The models:** the members the deployment names for the Codex road, each with its window, answer ceiling,
-  thinking default and request wait. A member road serves no subscription window, and no run of it is warmed.
+- **How it runs:** the `codex` executable installed on this machine, on the login `codex login` left there;
+  agency stores and passes no OpenAI API key and loads none of the user's Codex settings. The road is the one
+  provider outside the gateway's one form (`docs/providers.md`), so it serves no member and names no key.
+- **Only when:** the executable stands on the asking process's PATH and an account is signed in to it. A Codex
+  installed but signed in to no account says so as its own reason, since a run sent there would fail mid-turn.
+- **The models:** the catalogue bundled with the installed executable, each model with the reasoning efforts
+  its own entry names; neither a network request nor a model run reads it.
+- **The subscription's windows** are its own, read off the newest rollout a turn wrote or asked of its
+  app-server (`docs/usage-windows.md`, 「The Codex reader」), and its threads are warmed by the lifetimes its
+  declaration gives each model start.
+- **Gates:** a gate on it is a run of its own program, not a request through the gateway, since no member
+  serves it; its judgement stands in the place the ask composes.
 
 ### The OpenRouter road is a member of the gateway
 

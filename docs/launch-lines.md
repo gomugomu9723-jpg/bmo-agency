@@ -104,9 +104,10 @@
   that set the reach and left the asking behind would be a composition dsh refuses outright — before a word
   goes anywhere. The mode therefore travels in the run's environment as the one name dsh resolves both ends
   of, as well as on the row that states it.
-- **The Codex CLI remains in the build** (`packages/agent/codex.ts`) for a rollback, and no provider of this
-  build names it: `codex exec` on the machine's own login, its JSON events read back into the same reply, a
-  thread id kept per scope, model and effort.
+- **Codex is the one harness of its own a provider names** (`packages/agent/codex.ts`): `codex exec` on the
+  machine's own login, its JSON events read back into the same reply, a thread id kept per scope, model and
+  effort. Its program takes its tools whole or not at all, so it carries the chat, the gate and the worker and
+  not the lines that need every tool call gated.
 - **A harness after those is one more file.** What it has to write is the whole of the interface: a name to be
   registered under, the lines it can really carry, the word its own program folds a session with, a command
   for each of those lines, a reader, and — where its program has them — the session one of its streamed events
@@ -132,12 +133,14 @@
 - `packages/agent/harnesses.ts` is the one file that names the providers this build carries: it composes them
   into the agent base's provider registry (`packages/agent/agent-providers.ts`), and every other file reaches
   a provider through that registry.
-- Claude Code is carried by Claude Code, Codex, OpenRouter and DeepSeek by Claude Code pointed at agency's
-  gateway under a member of their road (`packages/agent/member-provider.ts`), and the registry's by Claude Code
-  pointed at the gateway under a registration, with a request that needs no tools asked of the gateway
-  directly. The models of each member road are the members the deployment names, which the owner adds and
-  changes with no commit (`docs/own-llm.md`). On every line their program in the agent's pane is Claude Code,
-  and a headless run of any of them is the same program on the same gateway.
+- Claude Code is carried by Claude Code, Codex by the Codex CLI on the machine's own login, OpenRouter and
+  DeepSeek by Claude Code pointed at agency's gateway under a member of their road
+  (`packages/agent/member-provider.ts`), and the registry's by Claude Code pointed at the gateway under a
+  registration, with a request that needs no tools asked of the gateway directly. The models of each member
+  road are the members the deployment names, which the owner adds and changes with no commit
+  (`docs/own-llm.md`); Codex's are the catalogue its installed executable bundles. On every line but Codex's
+  their program in the agent's pane is Claude Code, and a headless run of any of them is the same program on
+  the same gateway; Codex's pane holds its own screen.
 - Which provider runs a piece of work is its road's, judged for quota and whether it can answer now
   (`docs/provider-order.md`, 「Whether a road can answer」), so a program is picked in exactly one place.
 - **A runner line's apart session goes out on any road.** A consumer
@@ -379,7 +382,7 @@
   under a home of the registration's own, and the gateway's key is read from its file by the
   settings' key helper. Each run is that program in a pane of its own, on the session its role gives it
   (`docs/own-llm.md`, 「A run on the worker line is composed as on Claude」).
-- **A run of the worker line on a DeepSeek, OpenRouter or Codex model**: Claude Code on the gateway under
+- **A run of the worker line on a DeepSeek or OpenRouter model**: Claude Code on the gateway under
   the member the role's order entry or the repository's pin names, exactly as a run on a registration
   stands (`docs/own-llm.md`) — a turn into a standing checkout's program and a role session's turn in a
   place of its own alike: the worker line whole — the platform's harness opening with the role's
@@ -644,10 +647,11 @@
 
 - **A run is allowed what its line and its role give it, on every road.** The road a run goes out on changes
   its model, its endpoint, its login and its records home; it changes nothing of the permission mode, the
-  tools shown, the tools allowed or denied, or the MCP configuration. Every road a provider of this build
-  names runs Claude Code — under an account on Claude Code's own road, pointed at agency's gateway on
-  DeepSeek's, Codex's, OpenRouter's and the registry's — so the program on a gateway road takes every word
-  the program on the own road is started with, and no road is a case of its own.
+  tools shown, the tools allowed or denied, or the MCP configuration. Every road but Codex's runs Claude
+  Code — under an account on Claude Code's own road, pointed at agency's gateway on DeepSeek's,
+  OpenRouter's and the registry's — so the program on a gateway road takes every word the program on the own
+  road is started with, and no such road is a case of its own. Codex's program is a harness of its own and is
+  told its tools another way (「A program that is a harness of its own is told its tools another way」 below).
 - **One table, every road:**
 
   | Line | Its runs | Permission mode | Built-in tools shown | Allowed | MCP configuration |
@@ -664,7 +668,7 @@
   on a run, since its tools are no part of the line and the firewall in front of the API refuses requests
   carrying some connectors' descriptions outright.
 - **A supervisor is allowed the same on every road.** Its resident program is started on the chat line's one
-  set of words on Claude Code's own road and on DeepSeek's, Codex's, OpenRouter's and the registry's gateway
+  set of words on Claude Code's own road and on DeepSeek's, OpenRouter's and the registry's gateway
   roads alike: bypass-permissions, the chat line's denied list as its only restriction, and its chat
   configuration whole. These are the words a role's run is started with on the
   worker line, the line's own denied list in place of the chat line's.
@@ -686,10 +690,10 @@
   serve is the CLI's own web search, which runs on Anthropic's side, and it is denied on every line that shows
   built-ins and shown on none that does not; the web reaches every line through the tool host's `web`
   namespace.
-- **A program that is a harness of its own is told its tools another way.** dsh and Codex, carried for a
-  rollback and named by no provider of this build, take a shown and an allowed list rather than a permission
-  mode over every built-in: a run of the worker line on one of them is handed its line's MCP configuration and
-  allowed its servers; a supervisor is shown the chat line's shown tools (`policy/chat-line.toml`, `shown`) and
+- **A program that is a harness of its own is told its tools another way.** Codex, and dsh, which is carried
+  for a rollback and named by no provider of this build, take a shown and an allowed list rather than a
+  permission mode over every built-in: a run of the worker line on one of them is handed its line's MCP
+  configuration and allowed its servers; a supervisor is shown the chat line's shown tools (`policy/chat-line.toml`, `shown`) and
   allowed every one it is shown, with no allow list of its own.
 
 ## What a room's words may make a supervisor do

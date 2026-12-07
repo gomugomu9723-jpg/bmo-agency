@@ -235,6 +235,117 @@ function harnessRun(overrides: Partial<HarnessRun>): HarnessRun {
 // are guards against a hang, never a wait, so they are wide.
 setDefaultTimeout(300_000);
 
+describe("a turn of Codex's program, by either side", () => {
+  const codex: Surface = {
+    provider: "codex",
+    bun: (request) => residentCodexTurn({ ...request, surface: codexResident, pollMs: 5, userHome: join(userHome, ".codex") }),
+    command: (run) => codexResident.command(run),
+    clocks: { pollMs: 5 },
+  };
+  // Each side's own thread, in one directory of threads both read.
+  const thread = (staged: Staged) => `019a1b2c-${staged.agent}`;
+  const rollout = (staged: Staged) => join(sessions, `rollout-2026-09-21T12-03-04-${thread(staged)}.jsonl`);
+  const own = (staged: Staged) => ({ [thread(staged)]: "<thread>" });
+  const run = (staged: Staged, overrides: Partial<HarnessRun> = {}) =>
+    harnessRun({ model: "gpt-5.6-luna", effort: "high", cwd: staged.cwd, env: { PATH: "/usr/bin:/bin", BMO_TURN_CHAT: "-1" }, ...overrides });
+  // The lines a turn writes to its thread's rollout, in the shape a recorded rollout carries them.
+  const turnLines = (text: string): unknown[] => [
+    { type: "turn_context", payload: { model: "gpt-5.6-luna" } },
+    { type: "event_msg", payload: { type: "task_started" } },
+    { type: "event_msg", payload: { type: "agent_message", message: text } },
+    {
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: { last_token_usage: { input_tokens: 1000, cached_input_tokens: 900, cache_write_input_tokens: 0, output_tokens: 12 } },
+        rate_limits: { limit_id: "codex", primary: { used_percent: 12, window_minutes: 300, resets_at: 1790000000 } },
+      },
+    },
+    { type: "event_msg", payload: { type: "task_complete", last_agent_message: text } },
+  ];
+
+  test("opens its thread, is relabelled onto it, and the next turn resumes it in the same program", async () => {
+    const seen = await twin(
+      "codex-two",
+      codex,
+      (staged) => {
+        let told = 0;
+
+        return {
+          record: () => rollout(staged),
+          ending: [],
+          answer: async ({ text }) => {
+            told += 1;
+
+            const opening = told === 1 ? [{ type: "session_meta", payload: { id: thread(staged), cwd: staged.cwd } }] : [];
+
+            return [...opening, ...turnLines(text.endsWith("next") ? "the second answer" : "the first answer")];
+          },
+        };
+      },
+      (staged) => [
+        { name: "bmo:codex:1", run: run(staged) },
+        { name: "bmo:codex:2", run: run(staged, { prompt: "next", resumeSessionId: thread(staged), env: { PATH: "/usr/bin:/bin", BMO_TURN_CHAT: "42" } }) },
+      ],
+      { own },
+    );
+
+    expect(seen.turns.map((one) => ("reply" in one.came ? (one.came.reply as { text: string }).text : one.came))).toEqual(["the first answer", "the second answer"]);
+    expect(seen.turns.map((one) => one.starts)).toEqual([1, 1]);
+  }, 300_000);
+
+  test("a program showing the folder trust question is left for a person, and a turn ended on the program's own error says why", async () => {
+    const trust = await twin(
+      "codex-trust",
+      codex,
+      () => ({ record: () => null, ending: [], answer: async () => null, screen: "  Do you trust the contents of this\n  directory? Working with untrusted contents\n\n› 1. Yes, continue" }),
+      (staged) => [{ name: "bmo:codex:trust", run: run(staged) }],
+    );
+    const failed = await twin(
+      "codex-failed",
+      codex,
+      (staged) => {
+        writeFileSync(rollout(staged), `${JSON.stringify({ type: "session_meta", payload: { id: thread(staged), cwd: staged.cwd } })}\n`);
+
+        return {
+          record: () => rollout(staged),
+          ending: [],
+          answer: async () => [
+            { type: "event_msg", payload: { type: "task_started" } },
+            { type: "event_msg", payload: { type: "task_complete", error: { codex_error_info: "usage_limit_exceeded", message: "You've hit your usage limit" } } },
+          ],
+        };
+      },
+      (staged) => [{ name: "bmo:codex:failed", run: run(staged, { resumeSessionId: thread(staged) }) }],
+      { own },
+    );
+
+    expect((trust.turns[0]?.came as { error: string }).error).toStartWith("codex's program is waiting on a person");
+    expect(trust.turns[0]?.row?.state).toBe("cancelled");
+    expect(failed.turns[0]?.came).toEqual({ error: "usage_limit_exceeded: You've hit your usage limit" });
+  }, 300_000);
+
+  // A bound of its own is no surface's: a turn past its clock is the transcript door's affair, and no
+  // surface door of this build keeps one, so only a stop cuts a working turn short here.
+  test("told to stop, is cut short with the surface's interrupt", async () => {
+    const working = (staged: Staged): HerdrOptions => ({
+      record: () => rollout(staged),
+      ending: [],
+      after: ["working"],
+      answer: async () => {
+        await staged.archive.settings().setSetting(executionCancelKey("bmo:codex:stop"), "1");
+
+        return [{ type: "session_meta", payload: { id: thread(staged), cwd: staged.cwd } }, { type: "event_msg", payload: { type: "task_started" } }];
+      },
+    });
+    const stopped = await twin("codex-stop", codex, working, (staged) => [{ name: "bmo:codex:stop", run: run(staged) }], { own });
+
+    expect(stopped.turns[0]?.came).toEqual({ error: "the turn was stopped" });
+    expect(stopped.turns[0]?.row?.state).toBe("cancelled");
+    expect(stopped.put.some((one) => one.method === "pane.send_keys")).toBe(true);
+  }, 300_000);
+});
+
 describe("a turn of the registry's Claude Code on the gateway, by either side", () => {
   const model = { home: registered, name: "qwen-test" };
   const endpoint = { provider: "registered", model: async () => model } as unknown as ClaudeEndpoint;

@@ -228,10 +228,12 @@ pub async fn owner_named(
   )
 }
 
-/// Whether a road on `provider` may name a key: a gateway road, whose credentials are rows of personal supply. Claude
-/// Code names its logins, and the registry's provider its registrations by the model.
+/// Whether a road on `provider` may name a key: a member road of agency's gateway, whose credentials are rows of
+/// personal supply. Claude Code names its logins, the registry's provider its registrations by the model, and a
+/// provider whose program goes out on a login of its own names no credential at all.
 pub fn keyed_road(provider: &str) -> bool {
-  provider != crate::supply::CLAUDE_CODE && provider != crate::supply::REGISTERED
+  provider != crate::supply::REGISTERED
+    && harness_providers::provider(provider).is_some_and(|found| found.models_on_gateway())
 }
 
 /// The holder a row of `owner` or `unit` stands for: the platform for a row of neither, a person with their path

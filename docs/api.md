@@ -1475,7 +1475,7 @@ states none (`docs/usage-windows.md`, 「Balances」), and `resetsAt` in epoch s
 window names one. The quota is the provider's as a whole and names no model, so a spent balance reads as
 no quota left although a run on a model the provider says costs nothing still goes out on it
 (`docs/provider-order.md`, 「Quota: what a provider has left」). `gateway` says its models are served by
-agency's model gateway — the registry's registrations and the member roads of Codex, OpenRouter and
+agency's model gateway — the registry's registrations and the member roads of OpenRouter and
 DeepSeek — and `registered` says the models are the registry's registrations alone. `ownersEngine` says its
 engine is the owner's own, so what a session on it reads stays with the owner: the provider's own declaration
 (`docs/provider-presence.md`), true for the registry's registrations and Claude Code on the owner's logins and
@@ -1859,7 +1859,7 @@ member's figures, and a member's read answers no `contextTokens`, whose sessions
 reader's work (「Who a caller acts for」).
 
 **Personal supply** (`docs/supply.md`, 「What a person brings」) is a person's own keys for the gateway's roads.
-`GET /personal-supply` answers, for a person's call, `items`, each key's `id`, `road` (`codex`, `deepseek` or
+`GET /personal-supply` answers, for a person's call, `items`, each key's `id`, `road` (`deepseek` or
 `openrouter`), `secret`, `place`, `enabled`, `refusedAt` and `addedAt`; and for the administrator's or the
 deployment's own, `people`, each person's `user` and the `roads` their keys serve, and no key's secret. `POST`
 takes `road` and `secret`, one plain file name in the person's secret space (`docs/tools.md`, 「Whose secret space」), and answers 201 with
@@ -1943,7 +1943,9 @@ or its key, and for a person's call on `registered`, `local` in place of `model`
 `url`, `modelName` and `keyName`; it
 answers 200 with `road`, `ok`, whether the source answers now, and where it does not `reasonCode`, its kebab-case
 code, and `reason`, the English sentence, both null where it does: `off` where the owner switched the road's
-provider off, `no-source` where no credential of the road is on (a person's call on `registered` among them),
+provider off, `no-source` where no credential of the road is on (a person's call on `registered`, and on
+`codex`, whose program stands on the deployment's own machine and is no person's supply, among them; on
+`codex` the deployment's own call too, where its program is missing or signed in to no account),
 `login-needed` where Claude logins are on and none of them is signed in, `not-ready` where the gateway does not
 serve the key's member yet and the test is worth asking again in a few seconds, `refused` where the provider
 refused the key, and `failed` where the test reached no answer; a person's local AI answers besides `withheld`

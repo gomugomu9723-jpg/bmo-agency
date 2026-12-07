@@ -4,13 +4,18 @@
 
 use agency_server::worker_session::warmth::{lifetime_ms, set_aside_lifetime_ms};
 use policy::providers::claude_code::CLAUDE_CODE;
+use policy::providers::codex::CODEX;
 
 #[test]
 fn the_lifetime_is_the_one_the_provider_declares_for_the_model() {
   let declared = CLAUDE_CODE.cache.ttl_minutes * 60_000;
 
   assert_eq!(lifetime_ms("claude-code", "model-a"), Some(declared));
-  assert_eq!(lifetime_ms("codex", "gpt-5.6-sol"), None, "a member road declares none");
+  assert_eq!(
+    lifetime_ms("codex", "gpt-5.6-sol"),
+    Some(CODEX.cache.of("gpt-5.6-sol").unwrap().ttl_minutes * 60_000)
+  );
+  assert_eq!(lifetime_ms("codex", "gpt-5.5"), None, "none for a model it declares none for");
   assert_eq!(lifetime_ms("no-such-provider", "model-a"), None);
 }
 

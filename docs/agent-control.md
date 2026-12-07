@@ -439,7 +439,7 @@ surface in the pane its run opens. The surface answers, in the provider's own te
 | Provider | Resident program | A turn goes in by | Words mid-turn | Turn end, answer, tokens | Money and windows | Interrupt | Fold and clear |
 |---|---|---|---|---|---|---|---|
 | claude-code | Claude Code's interactive screen | `agent.prompt` | Taken, measured | Transcript, and the `Stop` or `StopFailure` hook | Status line | Escape, measured | `/compact` and `/clear`, measured |
-| codex | Claude Code's interactive screen on the gateway under the member's name, its records under `claude-roads/codex/<member>` | `agent.prompt` | Taken | Transcript | None | Escape | `/compact` and `/clear`; a conversation is handed over by a turn asking for its note |
+| codex | Codex's own interactive screen, under a Codex home of agency's own whose login and threads link into the user's | `agent.prompt` | Taken, measured | Its thread's rollout | Its own primary and secondary windows | Escape, measured | The Codex CLI compacts its own thread |
 | openrouter | Claude Code's interactive screen on the gateway under the member's name, its records under `claude-roads/openrouter/<member>` | `agent.prompt` | Taken | Transcript | None | Escape | `/compact` and `/clear`; a conversation is handed over by a turn asking for its note |
 | deepseek | Claude Code's interactive screen on the gateway under the member's name, its records under `claude-roads/deepseek/<member>` | `agent.prompt` | Taken | Transcript | None | Escape | `/compact` and `/clear`; a conversation is handed over by a turn asking for its note |
 | registered | Claude Code's interactive screen on the gateway under the registration's name, its records under a home of the registration's own | `agent.prompt`; a supervisor's turn on its scope's session, a role's run on the session its role's setting gives it | Taken | Transcript | None | Escape | `/compact` and `/clear`; a conversation is handed over by a turn asking for its note rather than folded, the program folds itself before the registration's window, and a turn at the limit fails |
@@ -3580,7 +3580,7 @@ pane. So the earlier investigation's conclusion holds under herdr too.
 | Provider | The road to put words into a running run |
 |---|---|
 | claude-code | **Works** — the resident program takes them with `agent.prompt` at the next tool result (measured) |
-| codex | **Works** — Claude Code's resident program takes them with `agent.prompt` at the next tool result |
+| codex | **Works** — the program holds them on its screen and takes them inside the same task, after its next tool call or as the task's next request (measured) |
 | openrouter | **Works** — Claude Code's resident program takes them with `agent.prompt` at the next tool result |
 | deepseek | **Works** — Claude Code's resident program takes them with `agent.prompt` at the next tool result |
 | registered | **Works** — Claude Code's resident program on the gateway takes them with `agent.prompt` at the next tool result |

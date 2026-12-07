@@ -125,16 +125,16 @@ describe("the providers there are, and the programs that carry them", () => {
     expect(providerImplementations().map((one) => [one.name, one.label, one.adapter.name])).toEqual([
       ["claude-code", "Claude Code", "claude-code"],
       ["registered", "Registered models", "claude-code:registered"],
-      ["codex", "Codex", "claude-code:codex"],
+      ["codex", "Codex", "codex"],
       ["openrouter", "OpenRouter", "claude-code:openrouter"],
       ["deepseek", "DeepSeek", "claude-code:deepseek"],
     ]);
-    // The registry, Codex, OpenRouter and DeepSeek are each Claude Code on the gateway under a model of
-    // their own.
+    // The registry, OpenRouter and DeepSeek are each Claude Code on the gateway under a model of their
+    // own; Codex is a harness of its own, the CLI installed on this machine.
     expect(harnessImplementations()).toEqual([
       claudeCode,
       provider("registered").adapter,
-      provider("codex").adapter,
+      codex,
       provider("openrouter").adapter,
       provider("deepseek").adapter,
     ]);
@@ -147,14 +147,14 @@ describe("the providers there are, and the programs that carry them", () => {
     }
   });
 
-  // What each program says it can carry. Claude Code was written for every line; Codex and dsh
-  // carry a judgement, a room's turn and a job, and neither carries a
+  // What each program says it can carry. Claude Code was written for every line, and so is every road it
+  // carries on the gateway; Codex and dsh carry a judgement, a room's turn and a job, and neither carries a
   // runner, whose tools are agency's own MCP wiring and co-worker gate.
   test("each carries the lines its program offers what they need", () => {
     const carried = (harness: typeof claudeCode) => runLines.filter((line) => carriesRunLine(harness, line)).toSorted();
 
     expect(carried(claudeCode)).toEqual([...runLines].toSorted());
-    expect(carried(provider("codex").adapter)).toEqual([...runLines].toSorted());
+    expect(carried(provider("codex").adapter)).toEqual(["chat", "gate", "worker"]);
     expect(carried(provider("openrouter").adapter)).toEqual([...runLines].toSorted());
     expect(carried(dsh)).toEqual(["chat", "gate", "worker"]);
   });
@@ -166,7 +166,7 @@ describe("the providers there are, and the programs that carry them", () => {
     expect(providerImplementations().map((one) => [one.name, one.capsAnswerTokens, one.logins !== null])).toEqual([
       ["claude-code", false, true],
       ["registered", true, false],
-      ["codex", true, false],
+      ["codex", false, false],
       ["openrouter", true, false],
       ["deepseek", true, false],
     ]);
@@ -199,6 +199,7 @@ describe("the providers there are, and the programs that carry them", () => {
     }
 
     expect(provider("claude-code").effortFault(null)).toBe("This harness requires explicit effort");
+    expect(provider("codex").effortFault(null)).toBe("This harness requires explicit effort");
     expect(provider("codex").effortFault("low")).toBeNull();
     expect(provider("openrouter").effortFault("low")).toBeNull();
     expect(provider("registered").effortFault(null)).toBeNull();
