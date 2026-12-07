@@ -1886,7 +1886,7 @@ impl HerdrSessions {
     let at = now_ms();
     let last = self
       .turns
-      .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| Some(at.max(last + 1)))
+      .try_update(Ordering::Relaxed, Ordering::Relaxed, |last| Some(at.max(last + 1)))
       .unwrap_or(0);
 
     at.max(last + 1)
