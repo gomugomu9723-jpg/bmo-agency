@@ -120,11 +120,37 @@ async fn a_run_on_the_node_asks_the_home_bridge_and_ends_as_the_run_at_home_ende
   assert_eq!(String::from_utf8_lossy(&err), "said\n");
 }
 
+// Whether this machine holds the `acl` package's two programs, which lay an access list and read one back.
+// A machine without them can be asked nothing about an access list.
+fn acl_programs_stand() -> bool {
+  ["setfacl", "getfacl"].iter().all(|program| {
+    std::process::Command::new(program)
+      .arg("--version")
+      .stdout(std::process::Stdio::null())
+      .stderr(std::process::Stdio::null())
+      .status()
+      .is_ok()
+  })
+}
+
 // On an account's isolation node every folder the far end makes on the way is opened to this machine's user through
 // its access list, its default with it, so what the account's programs make in it later is opened too
 // (docs/account-isolation.md, 「The isolation node」); on any other node it is the account's alone.
+//
+// The check stands down where the `acl` programs are not installed: there is no access list to lay or to read,
+// so a failure there would name the machine rather than the code. It says so on the error stream, so a run that
+// stood it down is never read as a run that made the check.
 #[test]
 fn a_folder_made_on_an_isolation_node_is_opened_to_this_machine_s_user() {
+  if !acl_programs_stand() {
+    eprintln!(
+      "a_folder_made_on_an_isolation_node_is_opened_to_this_machine_s_user: \
+       setfacl and getfacl are not installed here, so the check stands down"
+    );
+
+    return;
+  }
+
   let dir = tempfile::tempdir().unwrap();
   let shared = dir.path().join("shared/home");
   let alone = dir.path().join("alone");
