@@ -33,7 +33,7 @@ platform pays for takes it.
 | Road | A login | A key |
 |---|---|---|
 | Claude Code | a subscription login of the person's own, signed in on their node | an Anthropic API key, an account of the kind `api-key` |
-| Codex | none | an OpenAI key, a personal member of the gateway |
+| Codex | its own logins, the Codex accounts | — |
 | DeepSeek | none | a DeepSeek key, a personal member of the gateway |
 | OpenRouter | none | an OpenRouter key, a personal member of the gateway |
 | The registry's provider | none | a local AI of their own on their PC, an OpenAI-compatible address with an optional key (「A person's local AI」) |
@@ -41,11 +41,11 @@ platform pays for takes it.
 - **A key is the person's secret in the console's secret store,** the file of its name in
   their secret space under the data root's `env/` (`docs/tools.md`, 「Whose secret space」); agency is handed the name alone and reads the file only where a run or the gateway hands its key
   on. Its value never enters the store, a log line, a response or a command line.
-- **A Claude login or an `api-key` account of a person is a Claude account whose `owner_account` is that person**
-  (`docs/cache-fallback.md`, 「The Claude Code provider's accounts」). A login is signed in on the person's
+- **A login of a person on a road that holds logins is an account whose `owner_account` is that person**
+  (`docs/cache-fallback.md`, 「A provider that holds logins」). A login is signed in on the person's
   node (「Signing a person's login in」 below) and kept in a configuration directory there.
-- **A gateway key of a person is a row of personal supply:** the person, the road it serves (`codex`,
-  `deepseek` or `openrouter`), the secret's name, its place among that person's keys of the road, an on/off and
+- **A gateway key of a person is a row of personal supply:** the person, the road it serves (`deepseek` or
+  `openrouter`), the secret's name, its place among that person's keys of the road, an on/off and
   the moment it was found refused. The gateway serves it as a personal member of its own (`docs/own-llm.md`,
   「Personal members」).
 - **Several on one road are taken in their order,** as a person's logins and keys were placed; one refused waits
@@ -54,9 +54,9 @@ platform pays for takes it.
   person's own headers (`docs/api.md`, 「Who a caller acts for」 and 「personal supply」). A platform administrator
   sees of another person's supply only which roads it serves, and the Claude accounts list they read holds their
   own accounts and the platform's alone.
-- **A person off-boarded has their personal supply switched off:** each of their Claude accounts, keys, local
+- **A person off-boarded has their personal supply switched off:** each of their accounts, keys, local
   AIs and usage sources (`docs/usage-sources.md`) is turned off and their gateway call key is revoked. Their secrets stay sealed where the console keeps them.
-- **A person removed for good has their supply taken:** their Claude accounts, keys, local AIs, reservations, call
+- **A person removed for good has their supply taken:** their accounts, keys, local AIs, reservations, call
   key and the gateway's records of their requests, and an organisation unit removed for good its keys and Claude
   accounts (`docs/api.md`, 「owners and organisation units removed for good」). Their secrets are the console's to take.
 
@@ -120,7 +120,7 @@ platform pays for takes it.
 - **A person's new login is named by agency** where the start names none: `u<account>-claude-NN`, the person's own
   account in front and `NN` one past the highest number among that person's own logins so named, so a person's
   first login is their `-claude-01` whoever else holds logins. A name the person gives is held apart from their
-  own accounts' names alone (`docs/cache-fallback.md`, 「The Claude Code provider's accounts」): a name one of their
+  own accounts' names alone (`docs/cache-fallback.md`, 「A provider that holds logins」): a name one of their
   own accounts already holds is refused 409 `name-taken`, and another person's holding it refuses nothing.
 - **A sign-in runs on the person's isolation node on this machine,** never on their PC (`docs/person-nodes.md`,
   「A person's PC」), so whether their PC is attached to its hub, which the node list shows, says nothing of it. The
@@ -198,7 +198,7 @@ platform pays for takes it.
   usage」), so the console can tell a person, or the administrator setting the platform up, that the login or key
   just added works before any run needs it. A road whose provider the owner switched off answers `off` first.
 - **For a person it tests their own supply on the road,** as personal supply is taken (「What a person brings」):
-  - on Claude Code, their own Claude accounts that are on: it answers where one's login stands — signed in and not
+  - on a road that holds logins, their own accounts of it that are on: it answers where one's login stands — signed in and not
     ended, or an `api-key` account whose key file stands — `no-source` where none of theirs is on, and
     `login-needed` where every one waits to be signed in. A window full or a rest does not fail it, since the
     credential stands;
@@ -416,7 +416,7 @@ platform pays for takes it.
 - **A named key is sent under its own member,** `<member>@k<row>`, laid by the gateway for every open key
   (`docs/own-llm.md`, 「Personal members」), so a person holding several keys of one road runs on the one the road
   names.
-- **One read names every credential a row may use:** `GET /credentials` answers the Claude accounts and keys the
+- **One read names every credential a row may use:** `GET /credentials` answers the accounts and keys the
   caller's rows, or a unit's declarations, may name, each with its owner and state, and for a person whether
   their order holds its source (`docs/api.md`, 「The credentials a road may name」).
 - **A named key that is switched off, refused by its provider or no longer held closes its road** with a clear

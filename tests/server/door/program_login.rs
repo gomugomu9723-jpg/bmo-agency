@@ -13,6 +13,7 @@ const MACHINE_HOME: &str = "/machine/.claude";
 
 fn account(id: &str, credential: Credential, node: Option<&str>) -> Account {
   Account {
+    provider: "claude-code".into(),
     workspace: None,
     id: id.into(),
     name: id.into(),

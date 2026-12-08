@@ -6,6 +6,7 @@ use agency_server::lines::claude::*;
 
 fn account(id: &str, credential: Credential) -> Account {
   Account {
+    provider: "claude-code".into(),
     workspace: None,
     id: id.into(),
     name: id.into(),

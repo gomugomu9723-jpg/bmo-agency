@@ -41,6 +41,29 @@ const SPARE: Slot<'static> = Slot {
   account: "spare",
 };
 
+// The account whose windows the rest reader is asked about: a Claude login of that id, registered nowhere,
+// since the reader reads its slot and its settings alone.
+fn spare() -> Account {
+  Account {
+    provider: "claude-code".into(),
+    workspace: None,
+    id: "spare".into(),
+    name: "spare".into(),
+    place: 1,
+    enabled: true,
+    credential: Credential::Directory {
+      home: "/nonexistent".into(),
+    },
+    needs_login_at: None,
+    owner_account: None,
+    owner_unit: None,
+    node: None,
+    lendable: false,
+    base_prompt: None,
+    node_token_gone: None,
+  }
+}
+
 // A full window that names its reset closes its login until that reset however old its reading is, since
 // only a newer reading can say it came back early; one that names none closes it only while its reading
 // stands (docs/cache-fallback.md, 「The account judgement」).
@@ -68,7 +91,7 @@ async fn a_login_rests_until_a_full_window_s_reset_and_on_one_naming_none_only_w
         windows,
         data_root: Path::new("/nonexistent"),
       },
-      "spare",
+      &spare(),
     )
     .await
     .unwrap()
@@ -319,6 +342,7 @@ fn a_setting_reads_as_parseint_would() {
 fn the_earliest_moment_under_an_expiring_name_answers_in_milliseconds() {
   let dir = tempfile::tempdir().unwrap();
   let account = Account {
+    provider: "claude-code".into(),
     workspace: None,
     id: "a".into(),
     name: "a".into(),

@@ -116,6 +116,12 @@ pub struct AccountsWords {
   pub name_needed: String,
   /// An account added names no owner, a person or an organisation unit.
   pub owner_needed: String,
+  /// An account named a provider this build does not carry.
+  pub provider_unknown: String,
+  /// An account named a provider that holds no logins of agency's.
+  pub provider_no_logins: String,
+  /// An account was given a credential kind its provider's program does not take.
+  pub kind_not_taken: String,
   pub which_to_change: String,
   pub which_to_remove: String,
   pub choice: String,

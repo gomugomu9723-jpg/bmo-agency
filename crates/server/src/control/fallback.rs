@@ -88,13 +88,13 @@ pub(super) async fn account_headlines(
   windows: &Keeping,
   account: &Account,
 ) -> Result<(Value, Value), Refused> {
-  if account.credential.window_credential().is_none() {
+  if account.window_credential().is_none() {
     return Ok((Value::Null, Value::Null));
   }
 
   let id = if account.id.is_empty() { SEED_ACCOUNT } else { account.id.as_str() };
 
-  headline_windows(windows, cache_siren::claude::MODE, Some(id), account.needs_login_at).await
+  headline_windows(windows, &account.provider, Some(id), account.needs_login_at).await
 }
 
 // A balance as the routes answer it: what is left, its currency, when it was seen and the request allowance
@@ -122,7 +122,7 @@ fn unread(what: &str) -> impl FnOnce(store::Fault) -> Refused + '_ {
 /// 「Balances」); null for a directory or token account, which is paid by its subscription, and where none
 /// was read.
 pub(super) async fn account_balance(windows: &Keeping, account: &Account) -> Result<Value, Refused> {
-  if account.credential.window_credential().is_some() {
+  if account.window_credential().is_some() {
     return Ok(Value::Null);
   }
 
@@ -152,7 +152,7 @@ pub(super) async fn active_agent_usage(judging: Judging<'_>) -> Result<Value, Re
   let provider = named(&name)?;
   // The login the supervisor's next turn walks to is its owner's.
   let account = if provider.holds_logins() {
-    walk_for_user(judging, owner, None).await?.into_iter().next()
+    walk_for_user(judging, &name, owner, None).await?.into_iter().next()
   } else {
     None
   };
@@ -392,7 +392,14 @@ async fn own_change(
         node: None,
       };
 
-      let added = changes::add_owned(db, name, &given, base_prompt_given(body)?, &owning).await?;
+      // The provider whose logins the account is one of; Claude Code's where the call names none, so a
+      // console that knows only its accounts goes on adding them.
+      let provider = body
+        .get("provider")
+        .and_then(Value::as_str)
+        .map_or_else(|| crate::supply::CLAUDE_CODE.to_owned(), |given| given.trim().to_owned());
+      let added =
+        changes::add_owned(db, &provider, name, &given, base_prompt_given(body)?, &owning).await?;
 
       if let Some(workspace) = body.get("workspace").and_then(Value::as_str) {
         changes::set_workspace(db, &added, Some(workspace)).await?;

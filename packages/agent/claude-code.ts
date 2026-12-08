@@ -403,7 +403,7 @@ function argsFor(run: HarnessRun): string[] {
 // launching environment already names. An endpoint account clears every credential the launching
 // process carried, because any of them would answer for the run instead of its key, and names the
 // model family variables outright, an unmapped family included, so a stale one cannot reach the
-// endpoint (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」).
+// endpoint (docs/cache-fallback.md, 「A provider that holds logins」).
 function accountEnv(account: AgentAccount | null | undefined): Record<string, string | undefined> {
   if (account === null || account === undefined) {
     return {};

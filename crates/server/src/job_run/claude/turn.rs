@@ -618,7 +618,7 @@ impl Renewing for JobWaits<'_> {
 }
 
 /// What a job's turn makes of a login the walk passed over for its own failure (docs/cache-fallback.md,
-/// 「The Claude Code road is a list of accounts」): a note in the job's log naming that login, its own words
+/// 「A provider that holds logins」): a note in the job's log naming that login, its own words
 /// and the login the turn goes out on next, or that none is left; that next login kept among the job's roads,
 /// the login passed over and its words its reason; and the prompt the turn goes out with on it, opened with
 /// the line saying it continues the work, since the session it was on belongs to the login it left.

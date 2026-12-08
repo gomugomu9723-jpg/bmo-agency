@@ -74,6 +74,9 @@ pub struct AgentsArgs {
   pub account_off: Option<String>,
   #[arg(long)]
   pub account_add: Option<String>,
+  /// The provider whose logins an account added is one of; Claude Code's where none is named.
+  #[arg(long)]
+  pub account_provider: Option<String>,
   /// The person an account added belongs to, by their account id: no login stands without an owner.
   #[arg(long)]
   pub owner: Option<i64>,
@@ -574,9 +577,10 @@ async fn account_switch(judging: Judging<'_>, args: &AgentsArgs) -> Result<Said,
 // credential.
 fn account_line(account: &claude_accounts::Account) -> String {
   format!(
-    "account {} ({}) {} at {}",
+    "account {} ({}) on {}, {} at {}",
     account.id,
     account.name,
+    account.provider,
     account.credential.kind().word(),
     account.credential.path().display()
   )
@@ -650,7 +654,9 @@ async fn account_change(ground: &crate::places::Ground, args: &AgentsArgs) -> Re
       node: None,
     };
 
-    if let Err(refused) = changes::add_owned(db, name, &given, base.clone(), &owning).await {
+    let provider = args.account_provider.as_deref().unwrap_or(crate::supply::CLAUDE_CODE);
+
+    if let Err(refused) = changes::add_owned(db, provider, name, &given, base.clone(), &owning).await {
       return Ok(said.refused(refused.error));
     }
 
@@ -751,7 +757,15 @@ async fn header(judging: Judging<'_>) -> Result<Vec<String>, Refused> {
   let held = accounts(db).await?;
   let order: Vec<String> = held
     .iter()
-    .map(|one| format!("{} ({}, {})", one.id, one.name, if one.enabled { "on" } else { "off" }))
+    .map(|one| {
+      format!(
+        "{} ({}, {}, {})",
+        one.id,
+        one.name,
+        one.provider,
+        if one.enabled { "on" } else { "off" }
+      )
+    })
     .collect();
 
   Ok(vec![

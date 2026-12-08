@@ -30,6 +30,7 @@ use crate::keepalive::logins;
 use crate::now_ms;
 use crate::places::Ground;
 use crate::rest::{self, RestKind};
+use crate::supply::CLAUDE_CODE as CLAUDE_CODE_ROAD;
 use policy::providers::claude_code::CLAUDE_CODE;
 
 /// What the walk stands on: the ground, whose bus a login gone and the rest that silenced the deployment
@@ -97,16 +98,18 @@ pub async fn on_accounts<T, A: Attempt<T>>(
   let named = !walking.accounts.is_empty();
   // A road naming a login offers it only to a run that may go out on it (docs/supply.md, 「Who owns a login」).
   let usable = if named {
-    usable_named(walking.judging(), user).await.map_err(refused)?
+    usable_named(walking.judging(), CLAUDE_CODE_ROAD, user).await.map_err(refused)?
   } else {
     Default::default()
   };
   let mut walk = if named {
-    walk_named(walking.judging(), walking.accounts, Some(walking.model))
+    walk_named(walking.judging(), CLAUDE_CODE_ROAD, walking.accounts, Some(walking.model))
       .await
       .map_err(refused)?
   } else {
-    walk_for_user(walking.judging(), user, Some(walking.model)).await.map_err(refused)?
+    walk_for_user(walking.judging(), CLAUDE_CODE_ROAD, user, Some(walking.model))
+      .await
+      .map_err(refused)?
   };
 
   if named {
@@ -117,12 +120,12 @@ pub async fn on_accounts<T, A: Attempt<T>>(
 
   if walk.is_empty() {
     let carried = if named {
-      let mut named = named_accounts(db, walking.accounts).await.map_err(refused)?;
+      let mut named = named_accounts(db, CLAUDE_CODE_ROAD, walking.accounts).await.map_err(refused)?;
 
       named.retain(|account| usable.contains(&account.id));
       named
     } else {
-      carried_for_user(walking.judging(), user).await.map_err(refused)?
+      carried_for_user(walking.judging(), CLAUDE_CODE_ROAD, user).await.map_err(refused)?
     };
     let (taken, passed): (Vec<Account>, Vec<Account>) =
       carried.into_iter().partition(|account| attempt.takes(account));
@@ -319,7 +322,7 @@ async fn rest_limit(walking: &Walking<'_>, account: &Account, failed: &mut Failu
   if !one_model {
     let ceiling = match *resets_at {
       Some(at) => Some(at),
-      None => full_window_until(windows, &account.id, now).await,
+      None => full_window_until(windows, account, now).await,
     };
 
     if let Some(until) = ceiling {
@@ -332,7 +335,7 @@ async fn rest_limit(walking: &Walking<'_>, account: &Account, failed: &mut Failu
 
   let until = match *resets_at {
     Some(at) => Some(at),
-    None if one_model => next_reset(windows, &account.id, now).await,
+    None if one_model => next_reset(windows, account, now).await,
     None => None,
   };
 

@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { machineConfigDir, SEED_ACCOUNT_ID } from "@agency/archive/account-seed";
 
 import type { Archive } from "@agency/archive/archive";
+import { CLAUDE_CODE } from "@agency/archive/claude-account-store";
 import type { ClaudeAccountRow } from "@agency/archive/claude-account-store";
 import type { AgentAccount } from "./harness";
 
@@ -469,11 +470,17 @@ export function claudeAccountChangeFault(
 
 export const lastAccountOffReason: string = controlAnswers.accounts.last_off;
 
-/** The accounts as the owner ordered them, whether they are on or off. */
+/**
+ * The Claude Code accounts as the owner ordered them, whether they are on or off. An account of another
+ * provider that holds its own logins stands in the same table and is that provider's to walk, never this
+ * road's (docs/cache-fallback.md, 「A provider that holds logins」).
+ */
 export async function claudeAccounts(archive: Archive): Promise<ClaudeAccount[]> {
   const held: ClaudeAccount[] = [];
 
   for (const row of await archive.claudeAccounts().claudeAccounts()) {
+    if (row.provider !== CLAUDE_CODE) continue;
+
     const account = accountOf(row);
 
     if (account === null) {

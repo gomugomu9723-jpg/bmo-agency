@@ -2123,7 +2123,7 @@ async fn kept_roads(
 }
 
 /// A road a job's turn moved to inside its provider — the next Claude account, the one before it passed over
-/// for its own failure (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」) — added to
+/// for its own failure (docs/cache-fallback.md, 「A provider that holds logins」) — added to
 /// the job's roads with why the one before was left.
 pub async fn add_road(ground: &Ground, id: i64, taken: &Road, reason: &str) {
   let mut values = roads_kept(ground, id).await.map(|(_, values)| values).unwrap_or_default();

@@ -353,7 +353,7 @@ pub fn account_env(
         .ok_or_else(|| fault(format!("The key of account {} cannot be read.", account.id)))?;
 
       // The workspace its requests are spent in goes out as the header every request names it in, where the
-      // account names one (docs/cache-fallback.md, 「The Claude Code provider's accounts」).
+      // account names one (docs/cache-fallback.md, 「A provider that holds logins」).
       Ok(BTreeMap::from([
         ("CLAUDE_CONFIG_DIR".to_owned(), Some(home.to_string_lossy().into_owned())),
         ("ANTHROPIC_API_KEY".to_owned(), Some(key)),
@@ -486,12 +486,12 @@ pub fn line_environment(
 
   env.extend(CLAUDE_CODE.launch.variables.clone());
 
-  let login: Vec<&str> = match account {
-    Some(account) => account.credential.variables().to_vec(),
-    None => CLAUDE_CODE.launch.login_variables.iter().map(String::as_str).collect(),
+  let login: Vec<String> = match account {
+    Some(account) => account.variables(),
+    None => CLAUDE_CODE.launch.login_variables.clone(),
   };
 
-  for variable in login {
+  for variable in &login {
     if let Some(value) = set(variable) {
       env.insert(variable.to_owned(), value);
     }

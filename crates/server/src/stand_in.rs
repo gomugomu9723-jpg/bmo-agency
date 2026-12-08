@@ -24,6 +24,10 @@ pub struct Step {
   pub effort: String,
   pub thinking: bool,
   pub answer_tokens: Option<i64>,
+  /// The login the road's walk chose for this step, on a provider that holds logins: what the run is handed
+  /// its home in, and what its windows are kept under (docs/cache-fallback.md, 「A provider that holds
+  /// logins」). None where the provider holds none, or where the step was made for no road of its own.
+  pub account: Option<String>,
 }
 
 /// A step's model and effort, as the key is mapped on the provider with its agent's own thinking and
@@ -73,6 +77,7 @@ pub async fn step_of(
       thinking,
       effort,
       answer_tokens: mapping.answer_tokens,
+      account: None,
     });
   }
 
@@ -161,6 +166,7 @@ async fn registered_step(db: &DatabaseConnection, key: &str, asked: &Mapping) ->
     effort: settings.effort.clone().unwrap_or_default(),
     thinking: settings.thinking,
     answer_tokens: Some(settings.answer_tokens.max(floor)),
+    account: None,
   })
 }
 

@@ -166,7 +166,7 @@ describe("the providers there are, and the programs that carry them", () => {
     expect(providerImplementations().map((one) => [one.name, one.capsAnswerTokens, one.logins !== null])).toEqual([
       ["claude-code", false, true],
       ["registered", true, false],
-      ["codex", false, false],
+      ["codex", false, true],
       ["openrouter", true, false],
       ["deepseek", true, false],
     ]);

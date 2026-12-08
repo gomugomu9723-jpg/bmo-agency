@@ -6,7 +6,7 @@ import declaredTurn from "@agency/policy/resident-turn.toml";
 
 import { processBirth } from "./agent-host";
 import { agentPlace, beginPlaceRun, endPlaceRun, residentEnvironment, runVariables } from "./agent-place";
-import { codexResidentHome, codexSessionsRoot, codexUserHome, prepareCodexHome } from "./codex-local";
+import { codexHomesFor, codexSessionsRoot, prepareCodexHome } from "./codex-local";
 import { beginExecution, executionCancelled, executionRoot } from "./execution-identity";
 import { herdrCall, RUN_NAME_VARIABLE } from "./herdr";
 import { guardPanePrompt } from "./live-claude-guard";
@@ -124,11 +124,17 @@ export async function residentCodexTurn(options: ResidentTurnRequest & {
   const surface = options.surface;
   const run = options.run;
   const place = agentPlace(options.home.agent);
-  const codexHome = options.codexHome ?? codexResidentHome();
+  // The homes this run keeps: the login its road chose, where it named one, and the machine's own
+  // otherwise (docs/cache-fallback.md, 「A provider that holds logins」). `userHome` names the machine's own
+  // where the caller holds it, which a run naming a login never takes.
+  const login = run.account?.credential.path;
+  const homes = codexHomesFor(login);
+  const user = login === undefined ? options.userHome ?? homes.user : homes.user;
+  const codexHome = options.codexHome ?? homes.resident;
   const root = codexSessionsRoot(codexHome);
   const every = options.pollMs ?? pollMs;
 
-  prepareCodexHome(run.cwd, codexHome, options.userHome ?? codexUserHome());
+  prepareCodexHome(run.cwd, codexHome, user);
 
   const command = residentCommand(await surface.command(run));
   // The program stands across many runs, so it is started without this run's own variables and with

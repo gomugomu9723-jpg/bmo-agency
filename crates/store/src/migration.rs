@@ -54,6 +54,7 @@ mod m20271214_000001_supervisors_no_unit;
 mod m20271215_000001_builtin_holds;
 mod m20271216_000001_owner_relations;
 mod m20271217_000001_custom_provider_owners;
+mod m20271218_000001_account_providers;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -193,6 +194,10 @@ pub const BUILTIN_HOLDS: &str = m20271215_000001_builtin_holds::NAME;
 pub const OWNER_RELATIONS: &str = m20271216_000001_owner_relations::NAME;
 /// The migration that gives a custom provider its owner.
 pub const CUSTOM_PROVIDER_OWNERS: &str = m20271217_000001_custom_provider_owners::NAME;
+
+/// The migration that gives every account the provider whose logins it is one of (`docs/store.md`,
+/// 「Its tables」).
+pub const ACCOUNT_PROVIDERS: &str = m20271218_000001_account_providers::NAME;
 
 /// The migration that marks a room's session whose program is the room's own, and keeps the session a supervisor
 /// of the agent scope holds in such a room.
@@ -453,6 +458,7 @@ impl MigratorTrait for Migrator {
       Box::new(m20271215_000001_builtin_holds::Migration),
       Box::new(m20271216_000001_owner_relations::Migration),
       Box::new(m20271217_000001_custom_provider_owners::Migration),
+      Box::new(m20271218_000001_account_providers::Migration),
     ]
   }
 

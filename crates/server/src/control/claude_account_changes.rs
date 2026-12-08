@@ -1,5 +1,6 @@
-//! What the owner changes about the Claude accounts from the fallback screen (docs/cache-fallback.md,
-//! 「The Claude Code road is a list of accounts」): an account added, renamed, moved to another
+//! What the owner changes about the accounts from the fallback screen (docs/cache-fallback.md,
+//! 「A provider that holds logins」): an account added under the provider whose logins it is one of, renamed,
+//! moved to another
 //! credential, turned on or off, put in order, removed, and chosen to run on now. What is kept is where
 //! a credential is reached, never a credential.
 
@@ -103,7 +104,7 @@ impl CredentialGiven {
   /// `env/`, in the first of `spaces`, the account owner's secret spaces in the order they are read, that holds it,
   /// the first where none does (docs/tools.md, 「Whose secret space」): a change names the secret by its plain name,
   /// or by its whole address in that space, never another path
-  /// (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」). A key file given for another kind is
+  /// (docs/cache-fallback.md, 「A provider that holds logins」). A key file given for another kind is
   /// left as it was given; `held` is the kind of the account changed, none for one added.
   pub fn with_secret_under(
     mut self,
@@ -266,9 +267,10 @@ impl Names {
   }
 
   /// The names of the accounts of `held` standing among these, every one but `but`'s.
-  pub fn held<'a>(self, held: &'a [Account], but: Option<&str>) -> Vec<&'a str> {
+  pub fn held<'a>(self, held: &'a [Account], provider: &str, but: Option<&str>) -> Vec<&'a str> {
     held
       .iter()
+      .filter(|one| one.provider == provider)
       .filter(|one| Self::of(one.owner_account, one.owner_unit) == self)
       .filter(|one| but != Some(one.id.as_str()))
       .map(|one| one.name.as_str())
@@ -373,6 +375,33 @@ fn columns(credential: &Credential) -> [sea_orm::Value; 5] {
 const CREDENTIAL_COLUMNS: [&str; 5] =
   ["credential_kind", "credential_path", "endpoint_url", "key_file", "endpoint_models"];
 
+/// Why an account cannot be the provider's, or nothing: a provider this build does not carry, and one that
+/// holds no logins of agency's, hold no accounts (docs/cache-fallback.md, 「A provider that holds logins」).
+pub fn provider_fault(provider: &str) -> Option<String> {
+  let words = &CONTROL_WORDS.accounts;
+
+  match harness_providers::provider(provider) {
+    Some(held) if held.holds_logins() => None,
+    Some(_) => Some(fill_marks(&words.provider_no_logins, &[("provider", provider)])),
+    None => Some(fill_marks(&words.provider_unknown, &[("provider", provider)])),
+  }
+}
+
+/// Why a credential of this kind cannot be one of the provider's logins, or nothing: each provider answers the
+/// kinds its own program takes.
+pub fn kind_fault(provider: &str, kind: CredentialKind) -> Option<String> {
+  let taken = harness_providers::provider(provider)?.credential_kinds();
+
+  if taken.contains(&kind.word()) {
+    return None;
+  }
+
+  Some(fill_marks(
+    &CONTROL_WORDS.accounts.kind_not_taken,
+    &[("provider", provider), ("kind", kind.word()), ("kinds", &taken.join(", "))],
+  ))
+}
+
 /// One account by its id, or by the name its owner calls it where one account alone holds that name: names stand
 /// apart within an owner's own, so a name two owners hold names neither.
 pub async fn account_named(db: &DatabaseConnection, named: &str) -> Result<Option<Account>, Refused> {
@@ -408,11 +437,16 @@ pub struct Owning {
 /// is held to being absolute alone.
 pub async fn add_owned(
   db: &DatabaseConnection,
+  provider: &str,
   name: &str,
   given: &CredentialGiven,
   base_prompt: BasePromptGiven,
   owning: &Owning,
 ) -> Result<String, Refused> {
+  if let Some(fault) = provider_fault(provider) {
+    return Err(Refused::failed(fault));
+  }
+
   if owning.owner_account.is_none() && owning.owner_unit.is_none() {
     return Err(
       Refused::new(StatusCode::UNPROCESSABLE_ENTITY, CONTROL_WORDS.accounts.owner_needed.clone())
@@ -422,9 +456,14 @@ pub async fn add_owned(
 
   let held = accounts(db).await?;
   let ids: Vec<&str> = held.iter().map(|one| one.id.as_str()).collect();
-  let names = Names::of(owning.owner_account, owning.owner_unit).held(&held, None);
+  let names = Names::of(owning.owner_account, owning.owner_unit).held(&held, provider, None);
   let id = minted_id(name, &ids).map_err(Refused::failed)?;
   let asked = given.over(None).map_err(Refused::failed)?;
+
+  if let Some(fault) = kind_fault(provider, asked.kind()) {
+    return Err(Refused::failed(fault));
+  }
+
   let reached = |credential: &Credential| match owning.node {
     Some(_) => (!credential.path().is_absolute()).then(|| CONTROL_WORDS.accounts.path_relative.clone()),
     None => credential_fault(credential),
@@ -446,6 +485,7 @@ pub async fn add_owned(
 
   let mut values: Vec<sea_orm::Value> = vec![
     id.clone().into(),
+    provider.into(),
     name.trim().into(),
     (last.unwrap_or(0) + 1).into(),
     now_ms().div_euclid(1000).into(),
@@ -459,8 +499,8 @@ pub async fn add_owned(
   run(
     &written,
     &format!(
-      "INSERT INTO claude_accounts (id, name, place, enabled, added_at, {}, base_prompt, owner_account, node, owner_unit)
-       VALUES ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+      "INSERT INTO claude_accounts (id, provider, name, place, enabled, added_at, {}, base_prompt, owner_account, node, owner_unit)
+       VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
       CREDENTIAL_COLUMNS.join(", ")
     ),
     values,
@@ -576,7 +616,7 @@ pub async fn update(
   };
 
   let others: Vec<&Account> = held.iter().filter(|one| one.id != id).collect();
-  let names = Names::of(account.owner_account, account.owner_unit).held(&held, Some(id));
+  let names = Names::of(account.owner_account, account.owner_unit).held(&held, &account.provider, Some(id));
   let credential = given
     .filter(|given| !given.is_empty())
     .map(|given| given.over(Some(&account.credential)))
@@ -647,7 +687,7 @@ pub async fn update(
   // Another home, token file or endpoint is another login: the windows read of the one before are not this
   // account's any more (docs/usage-windows.md, 「What reads the windows」).
   if credential.as_ref().is_some_and(|credential| *credential != account.credential) {
-    super::claude_accounts::forget_windows(db, id).await?;
+    super::claude_accounts::forget_windows(db, account).await?;
   }
 
   Ok(())

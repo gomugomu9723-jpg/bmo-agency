@@ -266,7 +266,7 @@ async function twoAccounts(): Promise<Archive> {
 }
 
 // An endpoint account is Claude Code run against another provider's Anthropic-compatible endpoint
-// (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」): a configuration home of
+// (docs/cache-fallback.md, 「A provider that holds logins」): a configuration home of
 // its own that holds no login, the endpoint's base URL, the file its key sits in and the model ids
 // its family words stand for.
 describe("an endpoint account", () => {

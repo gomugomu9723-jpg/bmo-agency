@@ -1,7 +1,7 @@
 import { codexTurnRequestUsages } from "./codex-request-usage";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { codexResidentHome, codexRolloutWindows } from "./codex-local";
+import { codexHomesFor, codexRolloutWindows } from "./codex-local";
 import { commandDigest } from "./resident";
 import { PLACE_VARIABLE, withoutTurnVariables } from "./agent-place";
 import { levelReasoning, levelsIn } from "./reasoning";
@@ -12,7 +12,7 @@ import declaredCodex from "@agency/policy/providers/codex.toml";
 
 import type { AgentReply } from "./agent-reply";
 import { allowsWhatItShows, handedRules } from "./harness";
-import type { AgentAdapter, HarnessCommand, HarnessOutput, HarnessRun, NativeChildReader, AgentProvider, ResidentSurface, ResidentTurnInput, ResidentTurnReading } from "./harness";
+import type { AgentAdapter, AgentLogins, HarnessCommand, HarnessOutput, HarnessRun, NativeChildReader, AgentProvider, ResidentSurface, ResidentTurnInput, ResidentTurnReading } from "./harness";
 
 // What the installed Codex CLI offers to a chooser. The CLI owns this catalogue: agency keeps only
 // the few fields a screen needs and never carries a second list that can age beside it, and the
@@ -341,7 +341,12 @@ async function residentCommandFor(given: HarnessRun): Promise<HarnessCommand> {
     config("features.hooks", false),
   );
 
-  return { args, cwd: run.cwd, env: { ...run.env, CODEX_HOME: codexResidentHome() }, stdin: null };
+  // The program runs under the home agency keeps for the login the run's road chose, and under the one it
+  // keeps for the machine's own login where the road named none (docs/cache-fallback.md, 「A provider that
+  // holds logins」).
+  const home = codexHomesFor(run.account?.credential.path).resident;
+
+  return { args, cwd: run.cwd, env: { ...run.env, CODEX_HOME: home }, stdin: null };
 }
 
 // One line of the rollout file the interactive program writes for its thread.
@@ -612,9 +617,24 @@ export const codex: AgentAdapter = {
   },
 };
 
-// The owner's Codex subscription, reached through the installed CLI. The executable and the login it goes
-// out on are the whole of what this machine has to hold for it: the account is signed in once, outside
-// agency.
+// The logins agency holds for Codex, each a home of its own holding the sign-in `codex login` wrote there
+// (docs/cache-fallback.md, 「A provider that holds logins」). A deployment that has registered none files its
+// readings under no login, as every reading of it was filed before one was added.
+const codexLogins: AgentLogins = {
+  held: async (archive) =>
+    (await archive.claudeAccounts().claudeAccounts())
+      .filter((row) => row.provider === "codex" && row.enabled)
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        credential: { kind: row.credentialKind, path: row.credentialPath },
+      })),
+  recorded: (account) => (typeof account === "string" ? account : account?.id) ?? "",
+};
+
+// The owner's Codex subscription, reached through the installed CLI. The executable and the login a run goes
+// out on are the whole of what this machine has to hold for it: each account is signed in once, outside
+// agency, into a home of its own.
 export const codexProvider: AgentProvider = {
   name: "codex",
   label: declared.label,
@@ -626,6 +646,6 @@ export const codexProvider: AgentProvider = {
   // An agent's level is `model_reasoning_effort`, and its thinking off is `low`.
   reasoning: levelReasoning(async () => levelsIn(codexEfforts)),
   capsAnswerTokens: declared.capsAnswerTokens,
-  logins: null,
+  logins: codexLogins,
   resident: codexResident,
 };

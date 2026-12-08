@@ -110,6 +110,7 @@ fn chat_run(home: &std::path::Path) -> ChatRun {
 
 fn step(provider: &str, model: &str) -> Step {
   Step {
+    account: None,
     provider: provider.into(),
     model: model.into(),
     effort: "medium".into(),
@@ -432,6 +433,7 @@ async fn a_claude_code_step_stands_claude_code_on_its_login_and_not_on_the_gatew
   let ground = ground_on(DatabaseConnection::Disconnected, home.path(), &[]);
   let login_home = home.path().join("login");
   let login = Account {
+    provider: "claude-code".into(),
     workspace: None,
     id: "main".into(),
     name: "main".into(),

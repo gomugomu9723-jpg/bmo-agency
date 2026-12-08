@@ -204,6 +204,10 @@ pub async fn road_step(
     step.model.clone_from(&taken.model);
   }
 
+  // The login the walk chose, so the run goes out on that account's own home and its windows are kept
+  // under it (docs/cache-fallback.md, 「A provider that holds logins」).
+  step.account.clone_from(&taken.account);
+
   Ok(step)
 }
 
@@ -319,6 +323,7 @@ pub async fn gate_turn_on(
     effort: run.effort.clone(),
     thinking: run.thinking,
     answer_tokens: gate.answer_tokens,
+    account: None,
   };
 
   carried_on(ground, log, run, &step, answers, began, shown).await
@@ -398,6 +403,7 @@ async fn step_on(
       effort,
       thinking,
       answer_tokens: None,
+      account: None,
     });
   }
 
@@ -509,7 +515,12 @@ async fn codex_road(
     outcome = deliver(ground, machine, run, step, &on(None), log, answers, began, shown).await?;
   }
 
-  let Ok(reply) = outcome else { return Ok(outcome) };
+  let Ok(mut reply) = outcome else { return Ok(outcome) };
+
+  // The windows the turn read are the login it went out on (docs/usage-windows.md, 「Where readings come
+  // from」), which the walk chose before the turn.
+  reply.account.clone_from(&step.account);
+
   let stored = run.stand_in(&step.model, &step.effort, "input", true).stored();
 
   written(
@@ -706,7 +717,7 @@ async fn claude_road(
 ) -> Result<Result<Reply, String>, NoAnswer> {
   let place = Place::of(&ground.roots.data, &run.agent);
   let on_node = matches!(Runs::of_place(&ground.roots.data, &place.path), Runs::OnNode { .. });
-  let login = match walked_login_for(ground, &run.agent, on_node).await {
+  let login = match walked_login_for(ground, CLAUDE, &run.agent, on_node).await {
     Ok(login) => login,
     Err(why) => return Ok(Err(why.detail)),
   };

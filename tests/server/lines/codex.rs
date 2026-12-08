@@ -78,3 +78,40 @@ fn only_a_missing_rollout_loses_the_thread() {
   assert!(lost_thread("Error: No rollout found for thread id 019a"));
   assert!(!lost_thread("You've hit your usage limit"));
 }
+
+// A run goes out on the login its road's walk chose, so one account's sign-in never answers for another's
+// road (docs/cache-fallback.md, 「A provider that holds logins」). A program standing in a pane is told that
+// login by its file, and the home it runs under is agency's own for it, which the door names as it stands
+// the program; a run of `exec` stands under the login's home itself. A run naming no login is told none, and
+// takes the machine's own home as every Codex run did before any account was registered.
+#[test]
+fn a_run_goes_out_on_the_login_its_road_chose() {
+  use std::path::Path;
+
+  let env: BTreeMap<String, String> = [("PATH".to_owned(), "/bin".to_owned())].into_iter().collect();
+  let shape = Shape::of_line("chat", "gpt-5.6-sol", "high", true, "/w", None, None, "", "");
+  let home = Path::new("/logins/codex-01");
+
+  let named = resident_command_of(&shape, None, &env, Some(home)).unwrap();
+
+  assert_eq!(named.login_file.as_deref(), Some(Path::new("/logins/codex-01/auth.json")));
+  assert_eq!(
+    named.env.get("CODEX_HOME"),
+    None,
+    "the pane's home is the door's to name, not the command's"
+  );
+
+  let unnamed = resident_command_of(&shape, None, &env, None).unwrap();
+
+  assert_eq!(unnamed.login_file, None, "a run naming no login is told none");
+
+  // A run of `exec` stands under the login's own home, and carried no home at all before.
+  let worker = Shape::of_line("worker", "gpt-5.6-sol", "high", true, "/w", None, None, "", "");
+  let run = exec_command_of(&worker, true, None, "say", &env, Some(home)).unwrap();
+
+  assert_eq!(run.env.get("CODEX_HOME").map(String::as_str), Some("/logins/codex-01"));
+  assert_eq!(
+    exec_command_of(&worker, true, None, "say", &env, None).unwrap().env.get("CODEX_HOME"),
+    None
+  );
+}

@@ -12,7 +12,9 @@ state of the addresses (「One model at several addresses」 below).
 - **A provider** answers where a model is served and on what terms. Every provider but Codex is the same
   program, Claude Code over agency's model gateway, so every one but Codex answers the same form
   (「The form」 below). Codex is another program, and stands outside the form: it answers its switch and
-  what it has left, and nothing of the form.
+  what it has left, and nothing of the form. Claude Code and Codex each hold logins of their own, the
+  accounts a road of theirs names (`docs/cache-fallback.md`, 「A provider that holds logins」); every other
+  road goes out on a key or on a registration.
 - **A model** holds its own settings once: its window, its answer size, its thinking default and the rest a
   registration holds (`docs/own-llm.md`, 「What a registration holds」). One model is registered once for one
   owner, so two providers serving one model never disagree about it: a provider's model list names the model,
@@ -32,8 +34,9 @@ Every provider in the form answers the same fields (`docs/api.md`, 「providers,
   address ending in `/chat/completions`, or `anthropic`, an Anthropic-compatible messages address ending in
   `/v1/messages`.
 - **Its key,** the name of a file under the data root's `env/`, a secret the console saved there or the key
-  file a model's own address held, or none for an address that takes none. Its value is never given, shown or kept anywhere else. A Claude provider's key is the login account
-  its road names (`docs/cache-fallback.md`).
+  file a model's own address held, or none for an address that takes none. Its value is never given, shown or
+  kept anywhere else. A provider that holds logins has no key of this kind: what its road goes out on is the
+  account it names (`docs/cache-fallback.md`, 「A provider that holds logins」).
 - **Its addresses,** one or more, each with a node label unique within the provider, the address itself and
   **its most requests at once**, `mostRuns`, a whole number from 1, or none for no limit of its own.
 - **Its models,** each a model of the registry with its window, its answer size and its thinking default.
@@ -44,7 +47,8 @@ Every provider in the form answers the same fields (`docs/api.md`, 「providers,
 ## Built-in and custom providers
 
 - **A built-in provider** is one the system carries from the start, each declared by its own policy file
-  (`policy/providers/`): Claude Code on the owner's logins, the Anthropic API, OpenRouter, DeepSeek, and the
+  (`policy/providers/`): Claude Code on the owner's logins, Codex on its own, the Anthropic API, OpenRouter,
+  DeepSeek, and the
   registry's provider, which serves the cards the arbiter places and every registered model. Its addresses and
   its protocol are its declaration's; it is switched on and off (`docs/provider-order.md`, 「The owner's switch
   on a provider」), and the one that takes a workspace has it chosen (`docs/provider-presence.md`, 「A

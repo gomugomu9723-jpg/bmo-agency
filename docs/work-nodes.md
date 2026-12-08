@@ -99,7 +99,7 @@ side of a remote agent, the rotation, and what a dropped node does.
     token; on an account's isolation node, where the person signs in on the node itself, a login not made yet
     is said and is nothing missing (`docs/account-isolation.md`, 「Standing it up」);
   - pushing to the repository's remote is the node's own credential, and the setup tries it;
-  - an endpoint account (`docs/cache-fallback.md`, 「The Claude Code provider's accounts」) is
+  - an endpoint account (`docs/cache-fallback.md`, 「A provider that holds logins」) is
     not offered on a node at all: its key file is a credential file, it has no token for the nodes,
     and its runs stand on this machine alone.
 - **The row says what is missing,** one thing per line, and a node with anything missing is not ready:
@@ -232,7 +232,7 @@ side of a remote agent, the rotation, and what a dropped node does.
 
 - **A program on a node reaches the deployment's model gateway as a program here does,** at the address its
   launch names and with the key its settings' key helper reads (`docs/own-llm.md`, 「The gateway」, 「The
-  keys」), so a supervisor or a run on a gateway road — a registration, DeepSeek, OpenRouter, Codex — answers
+  keys」), so a supervisor or a run on a gateway road — a registration, DeepSeek, OpenRouter — answers
   from a node as it answers here.
 - **The address is carried by the link,** where the gateway's address here is on this machine's loopback:
   its port on the node's loopback joined to the gateway's port here, the same number at both ends, so the

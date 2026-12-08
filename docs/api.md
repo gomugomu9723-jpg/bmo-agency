@@ -197,7 +197,7 @@ a field's exact shape matters, the OpenAPI document is the one to read.
   platform's own agents, filed under no account and no unit.
 - **A person's own supply is theirs alone** (`docs/supply.md`, 「What a person brings」). On `/fallback`,
   `/accounts`, `/claude-logins` and `/personal-supply`, a call naming a member with `Owner-Key`, whatever its
-  `Owner-Role`, acts on that person's own Claude accounts and keys alone: what it reads holds no other
+  `Owner-Role`, acts on that person's own accounts and keys alone: what it reads holds no other
   account, an account it adds is pinned to that person, a change naming another's account is answered 404
   `unknown-account` as if it stood nowhere, and the actions that order the accounts or choose one are refused 403
   `forbidden`. The administrator's call and the deployment's own read every account in the lists,
@@ -615,7 +615,7 @@ both. `road-verbs` is what agency asks a room's road, for a caller that holds it
   agent that follows its asker」), with `followsSupervisor`, true where it names no road or follows its asker by its
   own setting or its role's, `carries`, whether a run stands let in on it now, `busy`, whether it takes no other run now as a launch reads it, a
   job of it standing in the machine's turn leaving it free (`docs/role-agents.md`, 「When an agent is busy」), and `roads`, its roads in order, each `provider`, `account`
-  (the Claude account's id, a gateway road's `key:<row>`, or null), `model`, `effort`, `thinking`, `answerTokens` and `advisor`, an empty
+  (the account's id on a provider that holds logins, a gateway road's `key:<row>`, or null), `model`, `effort`, `thinking`, `answerTokens` and `advisor`, an empty
   list where it holds none (`docs/role-agents.md`, 「An agent's roads」). A role's `agents` are answered
   the same way. `POST /role-agents` takes `role` and
   may add any other field, `name` being the role and a number where none is named, and answers 201 with the
@@ -1455,8 +1455,8 @@ node's link keeps of that checkout instead.
 | GET | `/provider-models/{providerName}` | The models a provider holds, for an order's chooser. |
 | GET | `/model-catalogue` | The model files the deployment's engines serve, and each engine's latest choice. |
 | POST | `/model-catalogue` | Save or remove a model file's entry, or choose one for its engine. |
-| GET | `/fallback` | The Claude accounts, the account in use and the chosen one. |
-| PATCH | `/fallback` | Add, change, order, switch or choose the Claude accounts. |
+| GET | `/fallback` | The accounts of every provider that holds logins, the account in use and the chosen one. |
+| PATCH | `/fallback` | Add, change, order, switch or choose the accounts. |
 | POST | `/claude-logins` | Start a Claude account's sign-in through the CLI: an account there by `account`, or a new one by `name` or named by agency where the start names neither; answers the sign-in's `login`, the `url` to approve it at and the account's `name`. |
 | POST | `/claude-logins/{login}/code` | Hand the sign-in the code its page showed; answers the accounts as the fallback's change does once the login is written. |
 | DELETE | `/claude-logins/{login}` | Give a sign-in up, ending the CLI it holds. |
@@ -1620,13 +1620,15 @@ serve, each with its sizes, its source, its nodes and the registration it stands
 choice for each engine (`docs/model-catalogue.md`). Its entries are not models, and `/models` neither lists
 nor changes them.
 
-The fallback's view answers `accounts`, every Claude account with its kind, path, workspace where an `api-key`
+The fallback's view answers `accounts`, every account with its `provider`, kind, path, workspace where an `api-key`
 account names one, switch, login standing, `onToken` — whether its runs here go out on its token for the work nodes
 now (`docs/cache-fallback.md`, 「A directory account carries on by its token」) —, its rest and its own `session`,
 `week` and `balance`, the same the accounts list answers (「accounts, rest and usage」), and `roads`, how many roads
 of supervisors and agents name it. Its change takes the account actions `add-account`, `update-account`,
-`remove-account` and `set-account-enabled` (`docs/cache-fallback.md`, 「The Claude Code provider's accounts」), an
-`api-key` account's `workspace` among the fields the first two take; `add-account` adds a person's account to them,
+`remove-account` and `set-account-enabled` (`docs/cache-fallback.md`, 「A provider that holds logins」), an
+`api-key` account's `workspace` among the fields the first two take; `add-account` takes `provider`, the
+provider whose logins the account is one of, Claude Code's where it names none, and is refused where that
+provider holds no logins or does not take the credential's kind; `add-account` adds a person's account to them,
 the deployment's own hand naming its owner with `owner`, a person's id, or `unit`, and is refused 422 `owner-needed`
 where it names neither (`docs/supply.md`, 「Who owns a login」); `remove-account` is refused 409 `account-in-use`
 while a road names the account, naming the rows. No order of accounts and no choice of one is any part of it.
@@ -1754,17 +1756,21 @@ notice that holds nothing is withdrawn.
 | POST | `/organisation-supply/{unit}` | Add a key of the unit's for a gateway road, or an Anthropic API key. |
 | PATCH | `/organisation-supply/{unit}/{supplyId}` | Turn one of the unit's keys or accounts on or off. |
 | DELETE | `/organisation-supply/{unit}/{supplyId}` | Remove one of the unit's keys or accounts. |
-| GET | `/credentials` | Every Claude account and gateway key the caller's rows, or a unit's declarations, may name on a road. |
+| GET | `/credentials` | Every account and gateway key the caller's rows, or a unit's declarations, may name on a road. |
 | GET | `/supply-sources` | The supply sources the order the signed-in person's runs walk holds. |
 | GET | `/withheld-models` | The models of every provider the chain withholds for a unit or a person. |
 | POST | `/withheld-models/judge` | Judge one provider's list of withheld models, which the console then writes on its chain. |
 | POST | `/supply-test` | Test whether a supply source of a road answers now: the person's own, or the platform's. |
 | POST | `/people/{user}/off-boarding` | Switch a person's supply off and revoke their call key. |
 
-An account is reached one of four ways: a directory holding a login, a token file, an endpoint — an
-Anthropic-compatible base URL with a key file and an optional map from the `opus`, `sonnet` and `haiku`
-family words to the endpoint's model ids — or an Anthropic API key, `api-key`, its secret under the data
-root's `env/`. Each carries `userId`, the person it belongs to or null for the platform's, `unitId`, the
+An account carries `provider`, the provider whose logins it is one of (`docs/cache-fallback.md`, 「A provider
+that holds logins」): `claude-code` on every account written before providers were told apart, and on an
+account added by a call naming none. A road of one provider walks that provider's accounts alone. An account
+is reached one of four ways, whichever of them its provider takes: a directory holding a login, a token file,
+an endpoint — an Anthropic-compatible base URL with a key file and an optional map from the `opus`, `sonnet`
+and `haiku` family words to the endpoint's model ids — or an Anthropic API key, `api-key`, its secret under
+the data root's `env/`. Claude Code takes all four; Codex takes a directory and nothing else, a kind it does
+not take refused as the account is added. Each carries `userId`, the person it belongs to or null for the platform's, `unitId`, the
 organisation unit it belongs to where a unit owns it, `node`, the node a
 person's login stands on or null, and `lendable`, whether the account goes out for another person's run on a
 platform source (`docs/supply.md`, 「The lendable accounts」); `update-account` takes `lendable` for any account,
@@ -1788,7 +1794,7 @@ change and null on the list. A report's usage rests its login only where a windo
 `weeklyResetsAt`, or the rest policy's fallback from now where the week names none; the answer's
 `restUntil` is that moment, or null where no window reads full. Accounts are added and changed through
 `PATCH /fallback`'s `add-account` and `update-account` actions, and with `bmo-agency agent --account-add`, which
-names the owner with `--owner`, and `--account-set`.
+names the owner with `--owner` and the provider with `--account-provider`, and `--account-set`.
 
 The deployment rests while the service's own outage rest stands, or while every enabled Claude account a person
 or an organisation unit owns (`docs/supply.md`, 「Who owns a login」) is closed for its limit — a rest written
@@ -1943,10 +1949,10 @@ or its key, and for a person's call on `registered`, `local` in place of `model`
 `url`, `modelName` and `keyName`; it
 answers 200 with `road`, `ok`, whether the source answers now, and where it does not `reasonCode`, its kebab-case
 code, and `reason`, the English sentence, both null where it does: `off` where the owner switched the road's
-provider off, `no-source` where no credential of the road is on (a person's call on `registered`, and on
-`codex`, whose program stands on the deployment's own machine and is no person's supply, among them; on
-`codex` the deployment's own call too, where its program is missing or signed in to no account),
-`login-needed` where Claude logins are on and none of them is signed in, `not-ready` where the gateway does not
+provider off, `no-source` where no credential of the road is on (a person's call on `registered` among them; on `codex`
+with no account registered, whose program then stands on the deployment's own machine and is no person's
+supply, a person's call and the deployment's own where its program is missing or signed in to no account),
+`login-needed` where logins of the road are on and none of them is signed in, `not-ready` where the gateway does not
 serve the key's member yet and the test is worth asking again in a few seconds, `refused` where the provider
 refused the key, and `failed` where the test reached no answer; a person's local AI answers besides `withheld`
 where their chain forbids it, `no-pc` where they hold no PC of their own, and `unreachable` where their PC or the
@@ -3193,7 +3199,7 @@ service.
   order — each `provider`, `model`, `account` (null off a provider that holds logins), `at` in epoch
   milliseconds and `reason`, why the road before it was left, null on the first — and its report ends
   saying where it ran and why it moved. A turn that went on on the next road of its agent's list because the
-  account before refused it (`docs/cache-fallback.md`, 「The Claude Code provider's accounts」) adds that road,
+  account before refused it (`docs/cache-fallback.md`, 「A provider that holds logins」) adds that road,
   its `reason` the refused account and its own words. Where none of its role's agents has quota, the job stays `running`
   and answers `heldFor`, the reason it waits; it goes out again as soon as a provider has quota, and
   `heldFor` is null whenever a turn is out and not waiting for its card. A job on its item's model or

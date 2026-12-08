@@ -1,15 +1,18 @@
-//! The Claude accounts as agency reads them: the order the owner set, which of them would answer now, and
-//! the login an automatic run goes out on (docs/cache-fallback.md, 「The Claude Code road is a list of
-//! accounts」). A login marked as waiting for a person is asked once more of its own credential, and the
-//! mark goes where the owner has signed in again. An account's windows are agency's own keeping, read with
-//! how long its reader says a reading stands and its unread mark (docs/usage-windows.md).
+//! The accounts of every provider that holds logins of its own as agency reads them (docs/cache-fallback.md,
+//! 「A provider that holds logins」): the order the owner set, which of them would answer now, and the login
+//! an automatic run goes out on. Each account names its provider, and a road of one provider is offered that
+//! provider's accounts alone; what differs between them — the variable a run is handed its home in, the file
+//! the login stands in, the kinds of credential it takes and the moments that file states — each provider
+//! answers for itself. A login marked as waiting for a person is asked once more of its own credential, and
+//! the mark goes where the owner has signed in again. An account's windows are agency's own keeping, read
+//! with how long its reader says a reading stands and its unread mark (docs/usage-windows.md).
 
 use std::path::{Path, PathBuf};
 
 use cache_siren::claude::{Credential as WindowCredential, MODE as CLAUDE_CODE_MODE};
 use cache_siren::{Keeping, Slot};
 use harness_providers::Machine;
-use harness_providers::claude_code::ClaudeCode;
+use harness_providers::claude_code::{CONFIG_DIR, ClaudeCode};
 use policy::providers::claude_code::CLAUDE_CODE;
 use policy::rest::REST;
 use sea_orm::DatabaseConnection;
@@ -229,19 +232,23 @@ impl Credential {
   /// for a directory or token account, an endpoint account's configuration home, base URL, key and model
   /// ids, and an `api-key` account's configuration home and key (docs/cache-fallback.md, 「The Claude Code
   /// road is a list of accounts」).
-  pub fn variables(&self) -> &'static [&'static str] {
+  pub fn variables(&self, home_var: &str) -> Vec<String> {
+    let home = || home_var.to_owned();
+
     match self {
-      Self::Directory { .. } => &["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"],
-      Self::Token { .. } => &["CLAUDE_CODE_OAUTH_TOKEN"],
-      Self::Endpoint { .. } => &[
-        "CLAUDE_CONFIG_DIR",
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      Self::Directory { .. } => vec![home(), "CLAUDE_CODE_OAUTH_TOKEN".to_owned()],
+      Self::Token { .. } => vec!["CLAUDE_CODE_OAUTH_TOKEN".to_owned()],
+      Self::Endpoint { .. } => vec![
+        home(),
+        "ANTHROPIC_BASE_URL".to_owned(),
+        "ANTHROPIC_AUTH_TOKEN".to_owned(),
+        "ANTHROPIC_DEFAULT_OPUS_MODEL".to_owned(),
+        "ANTHROPIC_DEFAULT_SONNET_MODEL".to_owned(),
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL".to_owned(),
       ],
-      Self::ApiKey { .. } => &["CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"],
+      Self::ApiKey { .. } => {
+        vec![home(), "ANTHROPIC_API_KEY".to_owned(), "ANTHROPIC_CUSTOM_HEADERS".to_owned()]
+      }
     }
   }
 
@@ -286,10 +293,11 @@ impl Credential {
     }
   }
 
-  /// The file its login sits in, none for an endpoint or `api-key` account, which holds no login.
-  pub fn login_file(&self) -> Option<PathBuf> {
+  /// The file its login sits in, under the name its provider's program keeps the login in; none for an
+  /// endpoint or `api-key` account, which holds no login.
+  pub fn login_file(&self, credential_file: &str) -> Option<PathBuf> {
     match self {
-      Self::Directory { home } => Some(home.join(CREDENTIAL_FILE)),
+      Self::Directory { home } => Some(home.join(credential_file)),
       Self::Token { file } => Some(file.clone()),
       Self::Endpoint { .. } | Self::ApiKey { .. } => None,
     }
@@ -305,9 +313,9 @@ impl Credential {
 
   /// The credential the Claude account reader asks the provider's usage of, none for an endpoint or
   /// `api-key` account, which is paid by the request and has no windows (docs/usage-windows.md).
-  pub fn window_credential(&self) -> Option<WindowCredential> {
+  pub fn window_credential(&self, credential_file: &str) -> Option<WindowCredential> {
     match self {
-      Self::Directory { home } => Some(WindowCredential::Directory(home.join(CREDENTIAL_FILE))),
+      Self::Directory { home } => Some(WindowCredential::Directory(home.join(credential_file))),
       Self::Token { file } => Some(WindowCredential::Token(file.clone())),
       Self::Endpoint { .. } | Self::ApiKey { .. } => None,
     }
@@ -355,8 +363,8 @@ impl Credential {
   /// Whether a login stands to be handed to a run (docs/cache-fallback.md, 「The account judgement」): a
   /// directory account's credentials file or a token account's token file present and not empty, never
   /// opened; an endpoint or `api-key` account holds no login, its key being judged apart.
-  pub fn login_held(&self) -> bool {
-    self.login_file().is_none_or(|file| filled(&file))
+  pub fn login_held(&self, credential_file: &str) -> bool {
+    self.login_file(credential_file).is_none_or(|file| filled(&file))
   }
 }
 
@@ -369,6 +377,9 @@ fn filled(path: &Path) -> bool {
 #[derive(Clone, Debug)]
 pub struct Account {
   pub id: String,
+  /// The provider whose logins it is one of (docs/cache-fallback.md, 「A provider that holds logins」): its
+  /// windows, its sessions and the roads that may name it are all that provider's.
+  pub provider: String,
   pub name: String,
   pub place: i64,
   pub enabled: bool,
@@ -442,15 +453,66 @@ impl Account {
       .map_or_else(|| machine_config_dir(machine), Path::to_path_buf)
   }
 
+  /// The provider whose logins it is one of, where this build carries it.
+  pub fn provider(&self) -> Option<&'static dyn harness_providers::Provider> {
+    harness_providers::provider(&self.provider)
+  }
+
+  /// The file its provider's program keeps a login in, under a login home: its provider's word, and Claude
+  /// Code's where the provider is not carried, since every account written before providers were told apart
+  /// is one of its.
+  pub fn credential_file_name(&self) -> &'static str {
+    self
+      .provider()
+      .and_then(harness_providers::Provider::login_credential_file)
+      .unwrap_or(CREDENTIAL_FILE)
+  }
+
+  /// The variable a run on it is handed its home in: its provider's word.
+  pub fn home_variable(&self) -> &'static str {
+    self
+      .provider()
+      .and_then(harness_providers::Provider::login_home_var)
+      .unwrap_or(CONFIG_DIR)
+  }
+
+  /// Every variable a run is handed this account's credential in.
+  pub fn variables(&self) -> Vec<String> {
+    self.credential.variables(self.home_variable())
+  }
+
+  /// Whether a login of it stands to be handed to a run.
+  pub fn login_held(&self) -> bool {
+    self.credential.login_held(self.credential_file_name())
+  }
+
+  /// The credential its provider's window reader asks its usage of, none where it holds no windows.
+  pub fn window_credential(&self) -> Option<WindowCredential> {
+    self.credential.window_credential(self.credential_file_name())
+  }
+
+  /// The slot its windows stand in: its provider and itself (docs/usage-windows.md, 「A window and its slot」).
+  pub fn slot(&self) -> Slot<'_> {
+    Slot {
+      mode: &self.provider,
+      account: &self.id,
+    }
+  }
+
   /// Where its login sits, none for an endpoint account.
   pub fn credential_file(&self) -> Option<PathBuf> {
-    self.credential.login_file()
+    self.credential.login_file(self.credential_file_name())
   }
 
   /// Where this machine keeps its token for the work nodes (docs/work-nodes.md, 「The logins on a
   /// node」): a token account's own file, a file named by its id under the data root's env directory for
-  /// a directory account, and none for an endpoint or `api-key` account.
+  /// a directory account, and none for an endpoint or `api-key` account. The token is Claude Code's own, so
+  /// an account of another provider holds none: no login of one is ever handed it.
   pub fn node_token_file(&self, data_root: &Path) -> Option<PathBuf> {
+    if self.provider != CLAUDE_CODE_MODE {
+      return None;
+    }
+
     match &self.credential {
       Credential::Token { file } => Some(file.clone()),
       Credential::Directory { .. } => {
@@ -580,7 +642,7 @@ pub fn machine_config_dir(machine: &Machine) -> PathBuf {
 pub async fn accounts(db: &DatabaseConnection) -> Result<Vec<Account>, Refused> {
   let rows = all(
     db,
-    r#"SELECT a.id, a.name, a.place, a.enabled, a.credential_kind, a.credential_path, a.endpoint_url,
+    r#"SELECT a.id, a.provider, a.name, a.place, a.enabled, a.credential_kind, a.credential_path, a.endpoint_url,
        a.key_file, a.endpoint_models, a.needs_login_at, a.owner_account, a.owner_unit, a.node, a.lendable, a.base_prompt,
        a.workspace, s."value" AS node_token_gone
      FROM claude_accounts a
@@ -604,6 +666,7 @@ pub async fn accounts(db: &DatabaseConnection) -> Result<Vec<Account>, Refused> 
     match credential {
       Ok(credential) => held.push(Account {
         id,
+        provider: row.try_get("", "provider")?,
         name: row.try_get("", "name")?,
         place: row.try_get("", "place")?,
         enabled: row.try_get::<i64>("", "enabled")? == 1,
@@ -661,11 +724,12 @@ pub use store::settings::leading_integer;
 /// whether or not a run has met the refusal, and whatever became of the rest written for it; a reading
 /// nothing renewed closes nothing, so the next run renews the login's token or meets the refusal that rests
 /// it.
-pub async fn rest_until(judging: Judging<'_>, account: &str) -> Result<Option<i64>, Refused> {
+pub async fn rest_until(judging: Judging<'_>, account: &Account) -> Result<Option<i64>, Refused> {
   let db = judging.db;
-  let own = match moment(db, &format!("rest_until:{account}")).await? {
+  let id = &account.id;
+  let own = match moment(db, &format!("rest_until:{id}")).await? {
     Some(own) => Some(own),
-    None if account == SEED_ACCOUNT && setting(db, "rest_kind").await?.as_deref() != Some("outage") => {
+    None if id == SEED_ACCOUNT && setting(db, "rest_kind").await?.as_deref() != Some("outage") => {
       moment(db, "rest_until").await?
     }
     None => None,
@@ -683,17 +747,11 @@ pub async fn rest_until(judging: Judging<'_>, account: &str) -> Result<Option<i6
 /// closes a login whose usage credits a reading that stands found paying, since they pay for its runs past
 /// it. A keeping that cannot be read is said with its cause and closes nothing: the next run meets the
 /// refusal that rests the login.
-pub async fn full_window_until(windows: &Keeping, account: &str, now: i64) -> Option<i64> {
-  let reading = match windows
-    .read(Slot {
-      mode: CLAUDE_CODE_MODE,
-      account,
-    })
-    .await
-  {
+pub async fn full_window_until(windows: &Keeping, account: &Account, now: i64) -> Option<i64> {
+  let reading = match windows.read(account.slot()).await {
     Ok(reading) => reading,
     Err(fault) => {
-      eprintln!("claude account {account}: its windows could not be read: {fault}");
+      eprintln!("account {}: its windows could not be read: {fault}", account.id);
       return None;
     }
   };
@@ -727,15 +785,11 @@ pub async fn full_window_until(windows: &Keeping, account: &str, now: i64) -> Op
 /// The soonest moment, after `now`, any window kept of an account resets: what the account's windows say of
 /// when its usage next moves, read whatever the reading's age, since a reset moment stays true until it
 /// passes. None where no window kept names one ahead.
-pub async fn next_reset(windows: &Keeping, account: &str, now: i64) -> Option<i64> {
-  let slot = Slot {
-    mode: CLAUDE_CODE_MODE,
-    account,
-  };
-  let reading = match windows.read(slot).await {
+pub async fn next_reset(windows: &Keeping, account: &Account, now: i64) -> Option<i64> {
+  let reading = match windows.read(account.slot()).await {
     Ok(reading) => reading,
     Err(fault) => {
-      eprintln!("claude account {account}: its windows could not be read: {fault}");
+      eprintln!("account {}: its windows could not be read: {fault}", account.id);
       return None;
     }
   };
@@ -749,32 +803,8 @@ pub async fn next_reset(windows: &Keeping, account: &str, now: i64) -> Option<i6
 }
 
 /// Whether an account answers nothing until its own window resets.
-pub async fn resting(judging: Judging<'_>, account: &str, now: i64) -> Result<bool, Refused> {
+pub async fn resting(judging: Judging<'_>, account: &Account, now: i64) -> Result<bool, Refused> {
   Ok(rest_until(judging, account).await?.is_some_and(|until| until > now.div_euclid(1000)))
-}
-
-// Every moment a credential file states under a name that speaks of expiring and that `named` takes, read as
-// seconds or milliseconds by its own size.
-fn expiries(value: &Value, found: &mut Vec<f64>, named: &dyn Fn(&str) -> bool) {
-  if let Value::Object(fields) = value {
-    for (name, held) in fields {
-      let name = name.to_lowercase();
-
-      if let Some(number) = held.as_f64()
-        && name.contains("expir")
-        && named(&name)
-        && number > 1_000_000_000.0
-      {
-        found.push(if number > 1_000_000_000_000.0 { number } else { number * 1000.0 });
-      }
-
-      expiries(held, found, named);
-    }
-  } else if let Value::Array(items) = value {
-    for held in items {
-      expiries(held, found, named);
-    }
-  }
 }
 
 /// The moment a credential states: the earliest expiry in its file, or for a token that states none,
@@ -782,19 +812,29 @@ fn expiries(value: &Value, found: &mut Vec<f64>, named: &dyn Fn(&str) -> bool) {
 /// nothing for an endpoint account, whose key states no ending.
 pub fn credential_expiry(account: &Account) -> Option<f64> {
   let path = account.credential_file()?;
-  let text = std::fs::read_to_string(&path).ok()?;
-  let said = serde_json::from_str::<Value>(&text).ok().and_then(|held| {
-    let mut found = Vec::new();
-
-    expiries(&held, &mut found, &|_| true);
-    found.into_iter().reduce(f64::min)
-  });
+  let said = login_moments(account, &path).expires_at;
 
   if !account.credential.stands_a_year() || said.is_some() {
     return said;
   }
 
   written_ms(&path).map(|written| written + token_life_ms())
+}
+
+/// What the login in `path` states, as the account's provider reads the shape its program writes: nothing
+/// where the file cannot be read or is not the JSON its provider expects. The file's body goes no further
+/// than this call (docs/cache-fallback.md, 「Only moments are read, never the credential」).
+fn login_moments(account: &Account, path: &Path) -> harness_providers::LoginMoments {
+  let Some(provider) = account.provider() else {
+    return harness_providers::LoginMoments::default();
+  };
+  let Ok(text) = std::fs::read_to_string(path) else {
+    return harness_providers::LoginMoments::default();
+  };
+
+  serde_json::from_str::<Value>(&text)
+    .map(|held| provider.login_moments(&held))
+    .unwrap_or_default()
 }
 
 /// Whether a login is waiting for a person. One marked so is asked once more of its own credential:
@@ -818,7 +858,7 @@ async fn needs_login(judging: Judging<'_>, account: &Account, now: i64) -> Resul
   )
   .await?;
   // The login signed in again may be another one than the login read before it went.
-  forget_windows(db, &account.id).await?;
+  forget_windows(db, account).await?;
   eprintln!("claude account {}: its login is standing again", account.id);
 
   Ok(false)
@@ -827,15 +867,11 @@ async fn needs_login(judging: Judging<'_>, account: &Account, now: i64) -> Resul
 /// An account's kept windows and its unread mark let go, as its login changes under it: the login that
 /// answers next is read afresh before the account reports a window again (docs/usage-windows.md, 「What
 /// reads the windows」).
-pub async fn forget_windows(db: &DatabaseConnection, account: &str) -> Result<(), Refused> {
+pub async fn forget_windows(db: &DatabaseConnection, account: &Account) -> Result<(), Refused> {
   let keeping = Keeping::new(db.clone(), vec![]);
-  let slot = Slot {
-    mode: CLAUDE_CODE_MODE,
-    account,
-  };
 
-  keeping.replace(slot, &[], now_ms().div_euclid(1000)).await?;
-  keeping.lift_unread(account).await?;
+  keeping.replace(account.slot(), &[], now_ms().div_euclid(1000)).await?;
+  keeping.lift_unread(&account.id).await?;
 
   Ok(())
 }
@@ -916,17 +952,10 @@ impl LoginClosed {
   /// configuration directory, as the login notice words it, or where the balance of the provider whose
   /// endpoint the account stands on is topped up. None where it opens on its own or by the owner's switch.
   pub fn command(&self, account: &Account, machine: &Machine) -> Option<String> {
-    let wording = &CLAUDE_CODE.login;
-
     match (self, &account.credential) {
-      (Self::Person | Self::NoLogin, Credential::Directory { .. }) => Some(
-        wording
-          .directory_command
-          .replace("{path}", &account.credential.path().to_string_lossy()),
-      ),
-      (Self::Person | Self::NoLogin, Credential::Token { .. }) => {
-        Some(wording.token_command.replace("{path}", &account.credential.path().to_string_lossy()))
-      }
+      (Self::Person | Self::NoLogin, Credential::Directory { .. } | Credential::Token { .. }) => account
+        .provider()?
+        .sign_in_command(account.credential.kind().word(), &account.credential.path().to_string_lossy()),
       (Self::Person | Self::Balance, Credential::Endpoint { url, .. }) => harness_providers::providers()
         .into_iter()
         .filter_map(|provider| provider.balance())
@@ -965,7 +994,7 @@ pub async fn closed_why(
     return Ok(Some(LoginClosed::Key));
   }
 
-  if !account.on_own_node() && !account.credential.login_held() {
+  if !account.on_own_node() && !account.login_held() {
     return Ok(Some(LoginClosed::NoLogin));
   }
 
@@ -974,8 +1003,7 @@ pub async fn closed_why(
     return Ok(Some(LoginClosed::Person));
   }
 
-  if let Some(until) = rest_until(judging, &account.id).await?.filter(|until| *until > now.div_euclid(1000))
-  {
+  if let Some(until) = rest_until(judging, account).await?.filter(|until| *until > now.div_euclid(1000)) {
     return Ok(Some(LoginClosed::Resting(until)));
   }
 
@@ -1012,11 +1040,11 @@ async fn open_now(
 /// The logins the road offers a run pinned to none, in order: the account the owner chose where one was
 /// chosen and it can answer, then the login in use while it can, then the open ones in the owner's order.
 /// A login that cannot answer is never offered, so where none is open none is.
-pub async fn open_accounts(judging: Judging<'_>) -> Result<Vec<Account>, Refused> {
+pub async fn open_accounts(judging: Judging<'_>, provider: &str) -> Result<Vec<Account>, Refused> {
   let now = now_ms();
   let mut open = Vec::new();
 
-  for account in road_order(judging.db).await? {
+  for account in road_order(judging.db).await?.into_iter().filter(|one| one.provider == provider) {
     if open_now(judging, &account, None, now).await? {
       open.push(judged(account, judging.data_root, now));
     }
@@ -1047,7 +1075,7 @@ pub fn object(account: &Account) -> String {
   crate::relations::Kind::ClaudeLogin.object(&account.id)
 }
 
-/// The logins a run may go out on (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」).
+/// The logins a run may go out on (docs/cache-fallback.md, 「A provider that holds logins」).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Carrying {
   /// A run no person and no organisation unit stands behind: it carries no login.
@@ -1095,6 +1123,7 @@ impl From<Option<i64>> for Carrying {
 /// nobody stands behind. A login that names no owner is carried for no run.
 pub async fn carried_for_user(
   judging: Judging<'_>,
+  provider: &str,
   user: impl Into<Carrying>,
 ) -> Result<Vec<Account>, Refused> {
   let carrying = user.into();
@@ -1107,7 +1136,12 @@ pub async fn carried_for_user(
     return Ok(Vec::new());
   }
 
-  let ordered: Vec<Account> = road_order(db).await?.into_iter().filter(owned).collect();
+  let ordered: Vec<Account> = road_order(db)
+    .await?
+    .into_iter()
+    .filter(|one| one.provider == provider)
+    .filter(owned)
+    .collect();
   let usable = match carrying {
     Carrying::Lent(borrower) => usable_by(judging.ground, borrower, &ordered).await,
     _ => Default::default(),
@@ -1130,9 +1164,10 @@ pub async fn carried_for_user(
 /// login」).
 pub async fn usable_named(
   judging: Judging<'_>,
+  provider: &str,
   carrying: Carrying,
 ) -> Result<std::collections::BTreeSet<String>, Refused> {
-  let mut usable: std::collections::BTreeSet<String> = carried_for_user(judging, carrying)
+  let mut usable: std::collections::BTreeSet<String> = carried_for_user(judging, provider, carrying)
     .await?
     .into_iter()
     .map(|account| account.id)
@@ -1144,7 +1179,7 @@ pub async fn usable_named(
       _ => Carrying::Own(user),
     };
 
-    usable.extend(carried_for_user(judging, other).await?.into_iter().map(|account| account.id));
+    usable.extend(carried_for_user(judging, provider, other).await?.into_iter().map(|account| account.id));
   }
 
   Ok(usable)
@@ -1183,21 +1218,26 @@ async fn usable_by(ground: &Ground, user: i64, accounts: &[Account]) -> std::col
 
 /// The logins of others that `borrower`'s run on a platform source may go out on, in the order the road takes them
 /// (docs/supply.md, 「The lendable accounts」).
-pub async fn lent_accounts(judging: Judging<'_>, borrower: i64) -> Result<Vec<Account>, Refused> {
-  carried_for_user(judging, Carrying::Lent(borrower)).await
+pub async fn lent_accounts(
+  judging: Judging<'_>,
+  provider: &str,
+  borrower: i64,
+) -> Result<Vec<Account>, Refused> {
+  carried_for_user(judging, provider, Carrying::Lent(borrower)).await
 }
 
 /// The logins a run on `model` is offered for whom it carries: of the logins it may go out on, those that
 /// answer that model now, or any model where none is named.
 pub async fn walk_for_user(
   judging: Judging<'_>,
+  provider: &str,
   user: impl Into<Carrying>,
   model: Option<&str>,
 ) -> Result<Vec<Account>, Refused> {
   let now = now_ms();
   let mut open = Vec::new();
 
-  for account in carried_for_user(judging, user).await? {
+  for account in carried_for_user(judging, provider, user).await? {
     if open_now(judging, &account, model, now).await? {
       open.push(judged(account, judging.data_root, now));
     }
@@ -1206,15 +1246,53 @@ pub async fn walk_for_user(
   Ok(open)
 }
 
+/// Whether a run of this provider goes out on an account of agency's: it holds logins, and either one is
+/// registered or its runs never fall back to the login the machine itself holds. A provider that falls back
+/// and has none registered goes out on that login, naming no account, as every run of it did before one was
+/// added (docs/cache-fallback.md, 「A provider that holds logins」).
+pub async fn walks_accounts<C: sea_orm::ConnectionTrait>(db: &C, provider: &str) -> Result<bool, Refused> {
+  let Some(held) = harness_providers::provider(provider).filter(|held| held.holds_logins()) else {
+    return Ok(false);
+  };
+
+  if !held.runs_on_machine_login() {
+    return Ok(true);
+  }
+
+  any_registered(db, provider).await
+}
+
+/// Whether any account of a provider is registered at all, on or off.
+pub async fn any_registered<C: sea_orm::ConnectionTrait>(db: &C, provider: &str) -> Result<bool, Refused> {
+  Ok(
+    !store::all(
+      db,
+      r#"SELECT 1 AS "held" FROM "claude_accounts" WHERE "provider" = $1 LIMIT 1"#,
+      vec![provider.into()],
+    )
+    .await?
+    .is_empty(),
+  )
+}
+
 /// The accounts a road names, in its order, whether or not they answer now: each registered one of `ids` that is
-/// on (docs/cache-fallback.md, 「The Claude Code provider's accounts」).
-pub async fn named_accounts(db: &DatabaseConnection, ids: &[String]) -> Result<Vec<Account>, Refused> {
+/// on (docs/cache-fallback.md, 「A provider that holds logins」).
+pub async fn named_accounts(
+  db: &DatabaseConnection,
+  provider: &str,
+  ids: &[String],
+) -> Result<Vec<Account>, Refused> {
   let held = accounts(db).await?;
 
   Ok(
     ids
       .iter()
-      .filter_map(|id| held.iter().find(|one| one.id == *id && one.enabled).cloned())
+      .filter_map(|id| {
+        held
+          .iter()
+          .find(|one| one.id == *id && one.enabled && one.provider == provider)
+          .cloned()
+      })
       .collect(),
   )
 }
@@ -1223,13 +1301,14 @@ pub async fn named_accounts(db: &DatabaseConnection, ids: &[String]) -> Result<V
 /// judgement」).
 pub async fn walk_named(
   judging: Judging<'_>,
+  provider: &str,
   ids: &[String],
   model: Option<&str>,
 ) -> Result<Vec<Account>, Refused> {
   let now = now_ms();
   let mut open = Vec::new();
 
-  for account in named_accounts(judging.db, ids).await? {
+  for account in named_accounts(judging.db, provider, ids).await? {
     if open_now(judging, &account, model, now).await? {
       open.push(judged(account, judging.data_root, now));
     }
@@ -1250,7 +1329,7 @@ pub async fn reopens_at(
   let mut first = None;
 
   for account in closed {
-    let own = rest_until(judging, &account.id).await?.filter(|until| *until > now);
+    let own = rest_until(judging, account).await?.filter(|until| *until > now);
     let until = match (own, model) {
       (Some(until), _) => until,
       (None, Some(model)) => match crate::rest::model_rest_until(judging, &account.id, model, now).await? {
@@ -1275,43 +1354,20 @@ pub async fn account_open(judging: Judging<'_>, id: &str, now: i64) -> Result<bo
   open_now(judging, &account, None, now).await
 }
 
-// Whether a credential file holds something to renew itself with: a name that speaks of refreshing
-// with a value under it, which is never read.
-fn renews(value: &Value) -> bool {
-  match value {
-    Value::Object(fields) => fields.iter().any(|(name, held)| {
-      (name.to_lowercase().contains("refresh") && held.as_str().is_some_and(|text| !text.is_empty()))
-        || renews(held)
-    }),
-    Value::Array(items) => items.iter().any(renews),
-    _ => false,
-  }
-}
-
-// The earliest moment a credential file states under a name that speaks of refreshing and of expiring: when
-// its refresh itself stops being taken.
-fn refresh_end(value: &Value) -> Option<f64> {
-  let mut found = Vec::new();
-
-  expiries(value, &mut found, &|name| name.contains("refresh"));
-  found.into_iter().reduce(f64::min)
-}
-
 /// When a login ends in the only sense worth telling the owner: where its file holds a refresh, which the
 /// CLI renews the login by for itself, the moment the file states that refresh stops being taken, and
 /// nothing where it states none; the moment its credential states otherwise; nothing for an endpoint
 /// account, which has no login to end.
 pub fn login_end(account: &Account) -> Option<f64> {
-  let held = account
+  let stated = account
     .credential
     .may_renew()
     .then(|| account.credential_file())
     .flatten()
-    .and_then(|file| std::fs::read_to_string(file).ok())
-    .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    .map(|file| login_moments(account, &file));
 
-  match held {
-    Some(held) if renews(&held) => refresh_end(&held),
+  match stated {
+    Some(stated) if stated.renews => stated.renewal_ends_at,
     _ => credential_expiry(account),
   }
 }
@@ -1326,7 +1382,7 @@ fn notice_ahead_ms() -> f64 {
 /// waits for a person or is past its end, ending inside the notice window, standing otherwise, a login whose
 /// end nothing can read included.
 pub fn login_standing(account: &Account, now: i64) -> &'static str {
-  if !account.on_own_node() && !account.credential.login_held() {
+  if !account.on_own_node() && !account.login_held() {
     return "none";
   }
 
@@ -1359,13 +1415,14 @@ pub async fn views_of(
   let mut views = Vec::new();
 
   for account in accounts(judging.db).await?.into_iter().filter(|one| shown(one)) {
-    let rest = rest_until(judging, &account.id).await?.filter(|until| until * 1000 > now);
+    let rest = rest_until(judging, &account).await?.filter(|until| until * 1000 > now);
     let (endpoint, _, models) = account.credential.endpoint_parts();
     let (session, week) = super::fallback::account_headlines(judging.windows, &account).await?;
     let balance = super::fallback::account_balance(judging.windows, &account).await?;
 
     views.push(json!({
       "id": account.id,
+      "provider": account.provider,
       "name": account.name,
       "place": account.place,
       "enabled": account.enabled,
@@ -1398,10 +1455,10 @@ pub async fn views_of(
 /// first, or of the first login that is on where none answers now, or the machine's where no account is
 /// registered (docs/model-tiers.md, 「The Claude catalogue」).
 pub async fn catalogue_dir(judging: Judging<'_>, machine: &Machine) -> Result<PathBuf, Refused> {
-  let open = open_accounts(judging).await?;
+  let open = open_accounts(judging, CLAUDE_CODE_MODE).await?;
   let first = match open.into_iter().next() {
     Some(account) => Some(account),
-    None => road_order(judging.db).await?.into_iter().next(),
+    None => road_order(judging.db).await?.into_iter().find(|one| one.provider == CLAUDE_CODE_MODE),
   };
 
   Ok(first.map_or_else(|| machine_config_dir(machine), |account| account.records_dir(machine)))

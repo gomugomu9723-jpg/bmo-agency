@@ -1478,11 +1478,13 @@ pub struct FallbackActive {
   pub balance: Option<Balance>,
 }
 
-/// One Claude account as the fallback's view shows it.
+/// One account as the fallback's view shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FallbackAccount {
   pub id: String,
+  /// The provider whose logins it is one of: `claude-code`, `codex`.
+  pub provider: String,
   pub name: String,
   pub place: i64,
   pub enabled: bool,

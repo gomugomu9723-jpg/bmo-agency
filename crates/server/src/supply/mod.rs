@@ -34,6 +34,17 @@ pub const CLAUDE_CODE: &str = "claude-code";
 /// The provider whose models are the deployment's own registrations, which no person brings.
 pub const REGISTERED: &str = "registered";
 
+/// Whether a run on a road of this provider goes out on an account of agency's rather than on a key or on a
+/// model somebody owns (docs/cache-fallback.md, 「A provider that holds logins」). A provider that falls back
+/// to the login the machine itself holds, and has no account registered, goes out on no one's supply, so
+/// supply answers of it as of a provider that holds none — the way every run of it was answered before an
+/// account was added.
+pub async fn walks_logins(ground: &Ground, provider: &str) -> Result<bool, Refusal> {
+  crate::control::claude_accounts::walks_accounts(&ground.db, provider)
+    .await
+    .map_err(|refused| Refusal::failed(refused.error))
+}
+
 /// The source a run goes out on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -386,7 +397,7 @@ pub fn personal_member(
 /// (docs/supply.md, 「Owned supply」).
 pub async fn model_unit(ground: &Ground, provider: &str, model: &str) -> Result<Option<i64>, Refusal> {
   match provider {
-    CLAUDE_CODE => Ok(None),
+    _ if walks_logins(ground, provider).await? => Ok(None),
     REGISTERED => Ok(
       one(
         &ground.db,
@@ -411,7 +422,7 @@ pub async fn model_unit(ground: &Ground, provider: &str, model: &str) -> Result<
 /// of its logins (docs/supply.md, 「Owned supply」).
 pub async fn owner_of(ground: &Ground, provider: &str, model: &str) -> Result<Option<i64>, Refusal> {
   match provider {
-    CLAUDE_CODE => Ok(None),
+    _ if walks_logins(ground, provider).await? => Ok(None),
     REGISTERED => Ok(
       one(
         &ground.db,
@@ -440,8 +451,8 @@ pub async fn personal_source(
   provider: &str,
   model: &str,
 ) -> Result<Option<Source>, Refusal> {
-  if provider == CLAUDE_CODE {
-    let open = !walk_for_user(Judging::of(ground), Carrying::Own(account), Some(model))
+  if walks_logins(ground, provider).await? {
+    let open = !walk_for_user(Judging::of(ground), provider, Carrying::Own(account), Some(model))
       .await
       .map_err(|refused| Refusal::failed(refused.error))?
       .is_empty();
@@ -504,7 +515,7 @@ async fn own_local_withheld(
 
 /// Whether the person holds a key of their own for the road that its provider refused, where none of theirs is open.
 async fn own_key_refused(ground: &Ground, account: i64, provider: &str) -> Result<bool, Refusal> {
-  if provider == CLAUDE_CODE || provider == REGISTERED {
+  if walks_logins(ground, provider).await? || provider == REGISTERED {
     return Ok(false);
   }
 
@@ -532,10 +543,12 @@ pub async fn organisation_source(
 ) -> Result<Option<i64>, Refusal> {
   for unit in units {
     let open = match provider {
-      CLAUDE_CODE => !walk_for_user(Judging::of(ground), Carrying::Organisation(*unit), Some(model))
-        .await
-        .map_err(|refused| Refusal::failed(refused.error))?
-        .is_empty(),
+      _ if walks_logins(ground, provider).await? => {
+        !walk_for_user(Judging::of(ground), provider, Carrying::Organisation(*unit), Some(model))
+          .await
+          .map_err(|refused| Refusal::failed(refused.error))?
+          .is_empty()
+      }
       // A registration answers the walk by its filing alone, as a person's own one answers personal supply;
       // whether the engine behind it stands is the gateway's to answer at the request.
       REGISTERED => model_unit(ground, REGISTERED, model).await? == Some(*unit),
@@ -570,14 +583,14 @@ pub async fn platform_open(
   provider: &str,
   model: &str,
 ) -> Result<bool, Refusal> {
-  if provider != CLAUDE_CODE {
+  if !walks_logins(ground, provider).await? {
     // What a person or a unit owns stands with their things: no platform source (docs/supply.md, 「Owned
     // supply」).
     return deployment_open(ground, provider, model).await;
   }
 
   Ok(
-    !walk_for_user(Judging::of(ground), Carrying::Lent(account), Some(model))
+    !walk_for_user(Judging::of(ground), provider, Carrying::Lent(account), Some(model))
       .await
       .map_err(|refused| Refusal::failed(refused.error))?
       .is_empty(),
@@ -588,7 +601,7 @@ pub async fn platform_open(
 /// road other than Claude Code's a model no person and no unit owns; on Claude Code's none, since every login is a
 /// person's or a unit's and one that names no owner carries no run (docs/supply.md, 「Who owns a login」).
 async fn deployment_open(ground: &Ground, provider: &str, model: &str) -> Result<bool, Refusal> {
-  if provider == CLAUDE_CODE {
+  if walks_logins(ground, provider).await? {
     return Ok(false);
   }
 
@@ -1120,14 +1133,14 @@ async fn offer(
     return Ok(Ok(Offer::Platform));
   }
 
-  let shared = chosen.provider == CLAUDE_CODE
+  let shared = walks_logins(ground, &chosen.provider).await?
     && crate::person_nodes::co_owned_node(&ground.db, &account.to_string()).await?.is_some();
   let (why, reason) = if shared {
     (
       Shortfall::SharedNode,
       fill_marks(&SUPPLY.words.shared_node, &[("provider", &chosen.provider)]),
     )
-  } else if chosen.provider == CLAUDE_CODE {
+  } else if walks_logins(ground, &chosen.provider).await? {
     (
       Shortfall::NoLendable,
       fill_marks(&SUPPLY.words.no_lendable, &[("provider", &chosen.provider)]),
@@ -1203,9 +1216,9 @@ async fn granted_carrying(
     return Ok(Ok(Carrying::Own(account)));
   }
 
-  if asked.provider == CLAUDE_CODE
+  if walks_logins(ground, asked.provider).await?
     && asked.credential.is_none()
-    && !carried_for_user(Judging::of(ground), Carrying::Own(account))
+    && !carried_for_user(Judging::of(ground), asked.provider, Carrying::Own(account))
       .await
       .map_err(|refused| Refusal::failed(refused.error))?
       .is_empty()
@@ -1260,7 +1273,7 @@ pub async fn refuse_personal_key(ground: &Ground, chosen: &Chosen) -> Result<Opt
     (Source::Organisation { unit, .. }, Some(_)) => ("owner_unit", *unit),
     _ => return Ok(None),
   };
-  if chosen.provider == CLAUDE_CODE {
+  if walks_logins(ground, &chosen.provider).await? {
     return Ok(None);
   }
   let road = chosen.provider.as_str();

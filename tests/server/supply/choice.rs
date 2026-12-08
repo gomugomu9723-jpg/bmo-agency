@@ -317,7 +317,7 @@ async fn carried(scratch: &Scratch, carrying: Carrying) -> Vec<String> {
   let home = tempfile::tempdir().unwrap();
   let ground = ground_on(scratch.db().clone(), home.path());
 
-  carried_for_user(Judging::of(&ground), carrying)
+  carried_for_user(Judging::of(&ground), "claude-code", carrying)
     .await
     .unwrap()
     .into_iter()

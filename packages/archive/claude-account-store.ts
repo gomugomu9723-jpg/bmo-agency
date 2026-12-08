@@ -9,11 +9,18 @@ import type { ArchiveSql } from "./archive-sql";
 // account's own with the key its file holds.
 export type ClaudeCredentialKind = "directory" | "token" | "endpoint";
 
+/** The provider an account names where its row names none: every account written before they were told apart. */
+export const CLAUDE_CODE = "claude-code";
+
 // One Claude account agency holds. The row says where its credential is reached and nothing about
 // what is in there; `packages/agent/claude-account.ts` is what says which ids, names and paths may be
 // written into one.
 export interface ClaudeAccountRow {
   id: string;
+  // The provider whose logins the account is one of: "claude-code", or another provider that holds its own
+  // (docs/cache-fallback.md, 「A provider that holds logins」). Every account written before providers were
+  // told apart is Claude Code's.
+  provider: string;
   name: string;
   place: number;
   enabled: boolean;
@@ -38,6 +45,8 @@ export interface ClaudeAccountRow {
 
 export interface NewClaudeAccountRow {
   id: string;
+  /** The provider whose logins it is one of; Claude Code's where none is named. */
+  provider?: string;
   name: string;
   enabled: boolean;
   credentialKind: ClaudeCredentialKind;
@@ -51,6 +60,7 @@ export interface NewClaudeAccountRow {
 
 interface ClaudeAccountDbRow {
   id: string;
+  provider?: string | null;
   name: string;
   place: number;
   enabled: number;
@@ -100,11 +110,11 @@ export class ClaudeAccountStore {
 
       await this.sql.run(`
           INSERT INTO claude_accounts (
-            id, name, place, enabled, credential_kind, credential_path,
+            id, provider, name, place, enabled, credential_kind, credential_path,
             endpoint_url, key_file, endpoint_models, base_prompt, added_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, account.id, account.name, (last.place ?? 0) + 1, account.enabled ? 1 : 0, account.credentialKind, account.credentialPath, account.endpointUrl ?? null, account.keyFile ?? null, account.endpointModels ?? null, account.basePrompt ?? null, Math.floor(now / 1000));
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, account.id, account.provider ?? CLAUDE_CODE, account.name, (last.place ?? 0) + 1, account.enabled ? 1 : 0, account.credentialKind, account.credentialPath, account.endpointUrl ?? null, account.keyFile ?? null, account.endpointModels ?? null, account.basePrompt ?? null, Math.floor(now / 1000));
     });
   }
 
@@ -187,6 +197,7 @@ export class ClaudeAccountStore {
   private claudeAccountOf(row: ClaudeAccountDbRow): ClaudeAccountRow {
     return {
       id: row.id,
+      provider: row.provider ?? CLAUDE_CODE,
       name: row.name,
       place: row.place,
       enabled: row.enabled === 1,

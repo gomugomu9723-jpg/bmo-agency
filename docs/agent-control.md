@@ -698,9 +698,13 @@ surface in the pane its run opens. The surface answers, in the provider's own te
     argument (measured), so it reads a Codex home's `config.toml`. It runs under a Codex home of
     agency's own under the data root, named by `CODEX_HOME` on its command. The home's `config.toml` is
     agency's alone, so the user's configuration never rides along and nothing the program writes into
-    its configuration lands in the user's. The login file and the sessions directory are links into
-    the user's own Codex home: the program goes out on the login `exec` goes out on, resumes the
-    threads `exec` opened, and writes its rollouts where every reader of a rollout looks.
+    its configuration lands in the user's. The login file and the sessions directory are links into the
+    home of the login the run's road chose (`docs/cache-fallback.md`, 「A provider that holds logins」),
+    and into the machine's own Codex home where the road named none: the program goes out on that
+    login, resumes the threads it opened, and writes its rollouts where every reader of that login's
+    rollouts looks. Each login keeps a home of agency's own beside the others rather than over them, so
+    two accounts never share one home's configuration or its links, and a link left pointing at another
+    login's home is laid again before the program starts.
   - Of the screens it raises before its input box, two are switched off by configuration:
     `check_for_update_on_startup=false` takes the update offer away and `features.hooks=false` the
     hooks review (measured). The folder trust stands even with a trust entry given as a `--config`
@@ -745,7 +749,7 @@ surface in the pane its run opens. The surface answers, in the provider's own te
     the registration's where its records home is that registration's or it is pointed at agency's
     gateway, and the Claude Code road's otherwise — a program on an endpoint account, pointed at
     another provider's endpoint under that account's own home, included (`docs/cache-fallback.md`,
-    「The Claude Code provider's accounts」). An endpoint of its own does not take a program off
+    「A provider that holds logins」). An endpoint of its own does not take a program off
     the Claude Code road: it is closed when Claude Code is off, like any of that road's.
   - It is read the way Claude Code's program is: the turn goes in with `agent.prompt` and its answer
     is read out of the transcript. A supervisor's turn goes on in its scope's session, and a role's run

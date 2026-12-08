@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use cache_siren::balance::{Asking, Balance, BalanceAsk, BalanceReader, BalanceSource, Requests};
 use cache_siren::claude::{ClaudeAccounts, Login, Logins, Renewals};
-use cache_siren::codex::CodexReader;
+use cache_siren::codex::{CodexReader, Login as CodexLogin, Logins as CodexLogins};
 use cache_siren::{Keeping, Reader, Slot, Window};
 use harness_providers::balance::{OffersBalance, key_in_file};
 use harness_providers::{Machine, Provider};
@@ -30,12 +30,47 @@ use crate::places::{Ground, locks};
 const CODEX: &str = "codex";
 
 /// Every registered Claude account with usage windows, on or off, as the store holds it now: an endpoint
-/// account is paid by the request and is never asked of the reader.
+/// account is paid by the request and is never asked of the reader, and an account of another provider is
+/// asked by that provider's own reader.
 struct StoreLogins(DatabaseConnection);
 
 impl Logins for StoreLogins {
   fn logins(&self) -> Pin<Box<dyn Future<Output = Result<Vec<Login>, String>> + Send + '_>> {
-    Box::pin(async move { Ok(window_logins(accounts(&self.0).await.map_err(|refused| refused.error)?)) })
+    Box::pin(async move {
+      let held = accounts(&self.0).await.map_err(|refused| refused.error)?;
+
+      Ok(window_logins(
+        held
+          .into_iter()
+          .filter(|account| account.provider == crate::supply::CLAUDE_CODE)
+          .collect(),
+      ))
+    })
+  }
+}
+
+/// Every registered Codex account, on or off, as the store holds it now, each under its own home: a login
+/// signed in on a person's node is read off its turns' answers alone, as a Claude login there is.
+struct StoreCodexLogins(DatabaseConnection);
+
+impl CodexLogins for StoreCodexLogins {
+  fn logins(&self) -> Pin<Box<dyn Future<Output = Result<Vec<CodexLogin>, String>> + Send + '_>> {
+    Box::pin(async move {
+      let held = accounts(&self.0).await.map_err(|refused| refused.error)?;
+
+      Ok(
+        held
+          .into_iter()
+          .filter(|account| account.provider == CODEX && !account.on_own_node())
+          .filter_map(|account| {
+            Some(CodexLogin {
+              account: window_account(&account).to_owned(),
+              home: account.credential.own_home()?.to_path_buf(),
+            })
+          })
+          .collect(),
+      )
+    })
   }
 }
 
@@ -48,7 +83,7 @@ pub fn window_logins(held: Vec<Account>) -> Vec<Login> {
     .filter(|account| !account.on_own_node())
     .filter_map(|account| {
       Some(Login {
-        credential: account.credential.window_credential()?,
+        credential: account.window_credential()?,
         account: window_account(&account).to_owned(),
       })
     })
@@ -252,10 +287,9 @@ fn readers(db: &DatabaseConnection, machine: &Machine, renewals: &LoginRenewals)
     .filter(|codex| !codex.models_on_gateway() && codex.missing(machine).is_none());
 
   if codex.is_some() {
-    let sessions = PathBuf::from(machine.var("HOME").unwrap_or_default()).join(".codex").join("sessions");
     let program = machine.program(CODEX).unwrap_or_else(|| PathBuf::from(CODEX));
 
-    readers.push(Arc::new(CodexReader::new(sessions, program)));
+    readers.push(Arc::new(CodexReader::new(Arc::new(StoreCodexLogins(db.clone())), program)));
   }
 
   readers
@@ -271,13 +305,17 @@ pub fn keeping(db: &DatabaseConnection, machine: &Machine, renewals: &LoginRenew
 /// empty account on a provider that holds no logins of agency's, and nothing written where the provider
 /// holds logins and the answer names none. An answer that read no windows leaves the slot as it was, and a
 /// keeping that cannot be written is said with its cause rather than failing the turn.
-pub async fn keep_reply(keeping: &Keeping, reply: &Reply, at: i64) {
+pub async fn keep_reply(db: &impl sea_orm::ConnectionTrait, keeping: &Keeping, reply: &Reply, at: i64) {
   if reply.windows.is_empty() {
     return;
   }
 
-  let holds_logins =
-    harness_providers::provider(&reply.mode).is_some_and(|provider| provider.holds_logins());
+  // A provider whose runs fall back to the login the machine itself holds, and that has none registered,
+  // answers on that login, whose windows stand under the empty account as a provider holding none keeps its
+  // own.
+  let holds_logins = harness_providers::provider(&reply.mode)
+    .is_some_and(harness_providers::Provider::holds_logins)
+    && claude_accounts::walks_accounts(db, &reply.mode).await.unwrap_or(true);
   let account = match reply.account.as_deref().filter(|account| !account.is_empty()) {
     Some(account) if holds_logins => account,
     None if holds_logins => return,

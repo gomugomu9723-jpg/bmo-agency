@@ -275,7 +275,9 @@ async fn add_account(ground: &Ground, unit: i64, secret: &str) -> Result<Respons
     owner_unit: Some(unit),
     node: None,
   };
-  let id = changes::add_owned(db, &name, &given, BasePromptGiven::Keep, &owning).await?;
+  let id =
+    changes::add_owned(db, crate::supply::CLAUDE_CODE, &name, &given, BasePromptGiven::Keep, &owning)
+      .await?;
   let added = items(ground, unit)
     .await?
     .into_iter()

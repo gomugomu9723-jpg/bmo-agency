@@ -34,6 +34,20 @@ login_file = ".codex/auth.json"
 logged_out_code = "codex-logged-out"
 logged_out = "Codex is installed but signed in to no account: run `codex login` on this machine."
 
+[login]
+# Each account of it is a login of its own: a home of its own holding the sign-in `codex login` wrote there
+# (docs/cache-fallback.md, 「A provider that holds logins」). The home is handed to a run in home_variable, and
+# the sign-in itself stands in credential_file under it, which is also the entry that tells a folder under the
+# data root's env directory as a login home.
+home_variable = "CODEX_HOME"
+credential_file = "auth.json"
+home_mark = "auth.json"
+# The one command a person runs to sign this account in again, with its own home in front of it: the account's
+# own home, so the sign-in lands there and no other account's is touched (docs/cache-fallback.md, 「A login
+# that is about to end」). It is passed over verbatim rather than reworded, because a command reworded is a
+# command that does not run.
+sign_in_command = "CODEX_HOME={path} codex login"
+
 [catalogue]
 # The catalogue bundled with the installed executable, which needs neither a network request nor a
 # model run, and how long it is given to answer: an order is judged against it, so a program that does not

@@ -180,6 +180,20 @@ pub struct RecordDigest {
   pub mistaken: Option<String>,
 }
 
+/// What a login's own file states, as its provider reads the shape its program writes: the moments alone,
+/// never anything of the credential itself (docs/cache-fallback.md, 「Only moments are read, never the
+/// credential」).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoginMoments {
+  /// When the login stops being taken, in epoch milliseconds; none where the file states none this side reads.
+  pub expires_at: Option<f64>,
+  /// When what renews the login stops being taken, in epoch milliseconds: the login's own end, where the file
+  /// states one; none where it states none.
+  pub renewal_ends_at: Option<f64>,
+  /// Whether the file holds something the program renews the login with for itself.
+  pub renews: bool,
+}
+
 /// One provider as the machine's questions are put to it.
 pub trait Provider: Sync {
   /// The name the owner chooses it by, as the archive stores it.
@@ -324,6 +338,52 @@ pub trait Provider: Sync {
   /// holds no secret」).
   fn login_home_mark(&self) -> Option<&'static str> {
     None
+  }
+
+  /// Whether a run of it goes out on the login the machine itself holds where no account of it is
+  /// registered, as every run of it did before agency held accounts for it. A provider whose every run must
+  /// name a login of agency's answers false, and a road of it carries no run until one is registered
+  /// (docs/cache-fallback.md, 「A provider that holds logins」).
+  fn runs_on_machine_login(&self) -> bool {
+    false
+  }
+
+  /// The variable a run on one of its logins is handed that login's home in; none for a provider that holds
+  /// no logins under a home of their own (docs/cache-fallback.md, 「A provider that holds logins」).
+  fn login_home_var(&self) -> Option<&'static str> {
+    None
+  }
+
+  /// The file under a login home its program keeps the login itself in; none for a provider that holds no
+  /// logins. A directory account's login is read for its moments at this path and nowhere else.
+  fn login_credential_file(&self) -> Option<&'static str> {
+    None
+  }
+
+  /// The kinds of credential a login of it may be reached by, by the word each is stored under; none where it
+  /// holds no logins. A provider answers the kinds its own program takes, so no account is written in a shape
+  /// its provider cannot be handed (docs/cache-fallback.md, 「A provider that holds logins」).
+  fn credential_kinds(&self) -> &'static [&'static str] {
+    &[]
+  }
+
+  /// The one command a person runs to sign a login of it in again, with the login's own home or file standing
+  /// in the line; none where a person cannot open it by hand. It is handed over verbatim rather than
+  /// reworded, because a command reworded is a command that does not run.
+  fn sign_in_command(&self, kind: &str, path: &str) -> Option<String> {
+    let _ = (kind, path);
+
+    None
+  }
+
+  /// What a login's own file states, read out of the shape its program writes it in: when the login stops
+  /// being taken, when what renews it stops, and whether it holds anything to renew itself with. The file's
+  /// body goes no further than this call — only moments are ever kept (docs/cache-fallback.md, 「Only moments
+  /// are read, never the credential」).
+  fn login_moments(&self, held: &serde_json::Value) -> LoginMoments {
+    let _ = held;
+
+    LoginMoments::default()
   }
 
   /// Where under a login home its program keeps each session's own record, the digest a line of one names

@@ -18224,6 +18224,10 @@
           "id": {
             "type": "string"
           },
+          "provider": {
+            "type": "string",
+            "description": "The provider whose logins it is one of: `claude-code`, `codex`."
+          },
           "name": {
             "type": "string"
           },
@@ -18372,6 +18376,7 @@
         },
         "required": [
           "id",
+          "provider",
           "name",
           "place",
           "enabled",
@@ -18394,7 +18399,7 @@
           "week",
           "balance"
         ],
-        "description": "One Claude account as the fallback's view shows it."
+        "description": "One account as the fallback's view shows it."
       },
       "EndpointModels": {
         "type": "object",

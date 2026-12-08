@@ -242,3 +242,67 @@ fn a_codex_run_that_must_not_think_goes_out_at_low() {
   );
   assert!(Codex.run_thinks(None, "low", None));
 }
+
+// Codex holds logins of its own, and answers for itself what a run is handed its home in, where its program
+// keeps the login, and which kinds of credential a login of it may be reached by (docs/cache-fallback.md,
+// 「A provider that holds logins」).
+#[test]
+fn codex_answers_its_own_login_home_its_credential_file_and_the_one_kind_it_takes() {
+  assert!(Codex.holds_logins());
+  assert_eq!(Codex.login_home_var(), Some("CODEX_HOME"));
+  assert_eq!(Codex.login_credential_file(), Some("auth.json"));
+  assert_eq!(Codex.login_home_mark(), Some("auth.json"));
+  assert_eq!(Codex.credential_kinds(), ["directory"]);
+  assert_eq!(
+    Codex.sign_in_command("directory", "/logins/codex-01").as_deref(),
+    Some("CODEX_HOME=/logins/codex-01 codex login")
+  );
+  assert_eq!(Codex.sign_in_command("token", "/logins/codex-01"), None);
+}
+
+// The sign-in states its moments inside the access token it carries, so they are read out of the token's
+// claims rather than out of a field of the file's own; what renews it is the refresh token beside it. Nothing
+// of the credential itself leaves the reading.
+#[test]
+fn a_codex_sign_in_states_its_end_inside_its_access_token() {
+  use base64::Engine;
+
+  let token = |exp: i64| {
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+      .encode(serde_json::json!({ "exp": exp, "sub": "someone" }).to_string());
+
+    format!("head.{claims}.signature")
+  };
+  let held = serde_json::json!({
+    "auth_mode": "chatgpt",
+    "tokens": { "access_token": token(1_797_523_786), "refresh_token": "r" },
+  });
+  let moments = Codex.login_moments(&held);
+
+  assert_eq!(moments.expires_at, Some(1_797_523_786_000.0));
+  assert!(moments.renews, "a refresh token beside it is what renews the sign-in");
+  assert_eq!(moments.renewal_ends_at, None, "the file states no end for the refresh itself");
+
+  // A sign-in with no refresh renews nothing, and one whose token states no claims states no moment.
+  let no_refresh = serde_json::json!({ "tokens": { "access_token": token(1), "refresh_token": "" } });
+
+  assert!(!Codex.login_moments(&no_refresh).renews);
+
+  let unreadable = serde_json::json!({ "tokens": { "access_token": "not-a-token" } });
+
+  assert_eq!(Codex.login_moments(&unreadable).expires_at, None);
+  assert_eq!(Codex.login_moments(&serde_json::json!({})).expires_at, None);
+}
+
+// A deployment that has registered no Codex account goes out on the login this machine holds, as every run
+// of it did before agency held accounts for it; Claude Code answers otherwise, since a run of it never goes
+// out on the machine's own login in place of an account (docs/cache-fallback.md, 「A provider that holds
+// logins」).
+#[test]
+fn codex_falls_back_to_the_machine_s_own_login_and_claude_code_does_not() {
+  use harness_providers::claude_code::ClaudeCode;
+
+  assert!(Codex.runs_on_machine_login());
+  assert!(ClaudeCode.holds_logins());
+  assert!(!ClaudeCode.runs_on_machine_login());
+}

@@ -28,6 +28,7 @@ use super::claude_accounts::{CREDENTIAL_FILE, Credential, CredentialKind, Judgin
 use super::fallback::accounts_answer;
 use super::{Call, Refused, Route, answer};
 use crate::access::Acting;
+use crate::supply::CLAUDE_CODE as CLAUDE_CODE_ROAD;
 
 /// The variables a sign-in's CLI is never handed: a login the launching process carries would answer for the
 /// sign-in in place of the one being made.
@@ -389,7 +390,7 @@ async fn target_of(db: &DatabaseConnection, data_root: &Path, body: &Value) -> R
       }
     }
     (None, given) => {
-      let names = changes::Names::Platform.held(&held, None);
+      let names = changes::Names::Platform.held(&held, CLAUDE_CODE_ROAD, None);
       let name = new_login_name(given, &names, Some(data_root))?;
       let home = new_home(data_root, &name);
       if holds_files(&home) || home == data_root.join("env") {
@@ -571,7 +572,8 @@ impl Route for ClaudeLoginCode {
         node: None,
       };
 
-      changes::add_owned(call.store(), name, &given, BasePromptGiven::Keep, &owning).await?;
+      changes::add_owned(call.store(), CLAUDE_CODE_ROAD, name, &given, BasePromptGiven::Keep, &owning)
+        .await?;
     }
 
     accounts_answer(Judging::of(call.ground()), acting).await
@@ -889,7 +891,7 @@ async fn start_on_node(
   let name = match &again {
     Some((_, name, ..)) => name.clone(),
     None => {
-      let names = changes::Names::of(Some(user), None).held(&held, None);
+      let names = changes::Names::of(Some(user), None).held(&held, CLAUDE_CODE_ROAD, None);
 
       match text(body, "name") {
         Some(given) => new_login_name(Some(given), &names, None)?,
@@ -1024,7 +1026,11 @@ async fn code_on_node(
       vec![account.as_str().into()],
     )
     .await?;
-    super::claude_accounts::forget_windows(&ground.db, account).await?;
+    if let Some(held) =
+      accounts(&ground.db).await?.into_iter().find(|one| one.id.as_str() == account.as_str())
+    {
+      super::claude_accounts::forget_windows(&ground.db, &held).await?;
+    }
 
     return accounts_answer(Judging::of(ground), Acting::Person(sign_in.user)).await;
   }
@@ -1040,7 +1046,8 @@ async fn code_on_node(
     node: Some(sign_in.node.clone()),
   };
 
-  changes::add_owned(&ground.db, &sign_in.name, &given, BasePromptGiven::Keep, &owning).await?;
+  changes::add_owned(&ground.db, CLAUDE_CODE_ROAD, &sign_in.name, &given, BasePromptGiven::Keep, &owning)
+    .await?;
 
   accounts_answer(Judging::of(ground), Acting::Person(sign_in.user)).await
 }

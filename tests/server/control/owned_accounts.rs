@@ -240,12 +240,13 @@ async fn a_member_changes_their_own_accounts_alone_and_a_platform_account_alone_
     .await
     .unwrap();
 
-  let lendable: Vec<String> = lent_accounts(Judging::of(&ground_on(scratch.db().clone(), home.path())), 8)
-    .await
-    .unwrap()
-    .into_iter()
-    .map(|account| account.id)
-    .collect();
+  let lendable: Vec<String> =
+    lent_accounts(Judging::of(&ground_on(scratch.db().clone(), home.path())), "claude-code", 8)
+      .await
+      .unwrap()
+      .into_iter()
+      .map(|account| account.id)
+      .collect();
 
   assert_eq!(lendable, ["owner"]);
   assert!(

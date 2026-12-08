@@ -5,8 +5,9 @@ start, folded when its window fills and replaced when its prompt documents or it
 role's runs keep and reuse their sessions by role, path, provider and model. Clearing a session on the
 owner's ask is `docs/session-resets.md`.
 
-**Every agent session of this build is Claude Code.** No provider names dsh or the Codex CLI; the
-statements below about either are kept for a rollback to the road a deployment left.
+**Most agent sessions of this build are Claude Code's.** A provider that stands its own program in a pane
+names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such a road are that program's
+(`docs/cache-fallback.md`, 「The Codex road is the Codex CLI」).
 
 ## One session per chat
 

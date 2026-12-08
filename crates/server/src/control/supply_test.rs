@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use store::one;
 
 use super::claude_accounts::{
-  Account, Carrying, Judging, LoginClosed, accounts, carried_for_user, closed_why,
+  Account, Carrying, Judging, LoginClosed, accounts, carried_for_user, closed_why, walks_accounts,
 };
 use super::harness::{named, provider_enabled};
 use super::{Call, Refused, Route, answer, registry};
@@ -236,18 +236,22 @@ fn login_stands(closed: Option<&LoginClosed>) -> bool {
   )
 }
 
-// The Claude accounts that are on for whom the test acts: a person's own, or for the deployment's own hand those
-// marked lendable (docs/supply.md, 「Owned supply」 and 「The lendable accounts」).
-async fn logins_on(ground: &Ground, acting: Acting) -> Result<Vec<Account>, Refused> {
+// The accounts of the road's provider that are on for whom the test acts: a person's own, or for the
+// deployment's own hand those marked lendable (docs/supply.md, 「Owned supply」 and 「The lendable accounts」).
+async fn logins_on(ground: &Ground, provider: &str, acting: Acting) -> Result<Vec<Account>, Refused> {
   let carrying = match acting {
     Acting::Person(person) => Carrying::Own(person),
     Acting::Platform => Carrying::Nobody,
   };
-  let mut on = carried_for_user(Judging::of(ground), carrying).await?;
+  let mut on = carried_for_user(Judging::of(ground), provider, carrying).await?;
 
   if acting == Acting::Platform {
     for account in accounts(&ground.db).await? {
-      if account.enabled && account.lendable && !on.iter().any(|one| one.id == account.id) {
+      if account.provider == provider
+        && account.enabled
+        && account.lendable
+        && !on.iter().any(|one| one.id == account.id)
+      {
         on.push(account);
       }
     }
@@ -256,8 +260,15 @@ async fn logins_on(ground: &Ground, acting: Acting) -> Result<Vec<Account>, Refu
   Ok(on)
 }
 
-async fn logins(ground: &Ground, acting: Acting) -> Result<Outcome, Refused> {
-  let on = logins_on(ground, acting).await?;
+async fn logins(ground: &Ground, provider: &str, acting: Acting) -> Result<Outcome, Refused> {
+  // A provider whose runs fall back to the login the machine itself holds, and that has none registered,
+  // answers on that login, so what stands is its program (docs/cache-fallback.md, 「A provider that holds
+  // logins」).
+  if !walks_accounts(&ground.db, provider).await? {
+    return Ok(program(ground, acting, provider));
+  }
+
+  let on = logins_on(ground, provider, acting).await?;
 
   if on.is_empty() {
     return Ok(Outcome::NoSource);
@@ -453,7 +464,7 @@ impl Route for SupplyTest {
       Outcome::Off
     } else {
       match (stands, acting, local) {
-        (Stands::Logins, ..) => logins(&ground, acting).await?,
+        (Stands::Logins, ..) => logins(&ground, &road, acting).await?,
         (Stands::Members, ..) => members(&ground, acting, &road).await?,
         (Stands::Program, ..) => program(&ground, acting, &road),
         (Stands::Registrations, Acting::Person(person), Some(Some(tried))) => {

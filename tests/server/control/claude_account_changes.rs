@@ -127,6 +127,7 @@ fn a_credential_given_in_part_keeps_the_rest_of_the_one_held() {
 fn a_name_is_held_apart_within_its_owner_s_own_accounts_alone() {
   let account = |id: &str, name: &str, owner_account: Option<i64>, owner_unit: Option<i64>| {
     agency_server::control::claude_accounts::Account {
+      provider: "claude-code".into(),
       workspace: None,
       id: id.into(),
       name: name.into(),
@@ -155,12 +156,12 @@ fn a_name_is_held_apart_within_its_owner_s_own_accounts_alone() {
   assert_eq!(Names::of(None, None), Names::Platform);
   assert_eq!(Names::of(Some(65), None), Names::Person(65));
   assert_eq!(Names::of(Some(65), Some(3)), Names::Unit(3));
-  assert_eq!(Names::Platform.held(&held, None), ["key"]);
-  assert_eq!(Names::Person(1).held(&held, None), ["claude-01"]);
-  assert_eq!(Names::Person(65).held(&held, None), ["my-key"]);
-  assert_eq!(Names::Person(68).held(&held, None), Vec::<&str>::new());
-  assert_eq!(Names::Person(67).held(&held, Some("mine-2")), Vec::<&str>::new());
+  assert_eq!(Names::Platform.held(&held, "claude-code", None), ["key"]);
+  assert_eq!(Names::Person(1).held(&held, "claude-code", None), ["claude-01"]);
+  assert_eq!(Names::Person(65).held(&held, "claude-code", None), ["my-key"]);
+  assert_eq!(Names::Person(68).held(&held, "claude-code", None), Vec::<&str>::new());
+  assert_eq!(Names::Person(67).held(&held, "claude-code", Some("mine-2")), Vec::<&str>::new());
   // Another person's name refuses nothing; the person's own does.
-  assert!(name_fault("my-key", &Names::Person(68).held(&held, None)).is_none());
-  assert!(name_fault("my-key", &Names::Person(65).held(&held, None)).is_some());
+  assert!(name_fault("my-key", &Names::Person(68).held(&held, "claude-code", None)).is_none());
+  assert!(name_fault("my-key", &Names::Person(65).held(&held, "claude-code", None)).is_some());
 }

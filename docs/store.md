@@ -64,10 +64,13 @@ seeds. The other crates and the server reach the store only through it.
   - the supervisor's own documents the owner keeps a text of: `chat_documents`, one row a document's
     name and its text, with when and by whom it was last saved (`docs/agent-documents.md`,
     「A supervisor of the window shape」);
-  - the accounts: `claude_accounts`, one row an account of the Claude Code provider — its id, name, its place among
+  - the accounts: `claude_accounts`, one row a login of a provider that holds its own
+    (`docs/cache-fallback.md`, 「A provider that holds logins」) — its `provider`, `claude-code` on every row
+    written before providers were told apart; its id, name, its place among
     its owner's accounts, which a person's run on personal supply takes them in (`docs/supply.md`), on/off, when it
     was added and when its login was found gone; its `credential_kind`,
-    `directory`, `token`, `endpoint` or `api-key`, and its `credential_path`, the configuration directory, the
+    `directory`, `token`, `endpoint` or `api-key`, whichever of them its provider takes, and its
+    `credential_path`, the configuration directory, the
     token file or the endpoint or `api-key` account's own configuration home; for an endpoint account its
     `endpoint_url`, its `key_file` and its `endpoint_models`, a JSON object from the family words
     `opus`, `sonnet` and `haiku` to the endpoint's model ids, empty on the other kinds; for an `api-key`
@@ -77,8 +80,10 @@ seeds. The other crates and the server reach the store only through it.
     node a person's login was signed in on and stands on, or none; whether it is `lendable` to another person's
     run; and its
     `base_prompt`, the name of a kept base prompt or none, which a kept prompt cannot be removed
-    from under (`docs/cache-fallback.md`, 「The Claude Code provider's accounts」,
-    `docs/base-prompts.md`, `docs/supply.md`);
+    from under (`docs/cache-fallback.md`, 「A provider that holds logins」,
+    `docs/base-prompts.md`, `docs/supply.md`). A name stands apart within one owner's accounts of one
+    provider, so an owner may call their Claude login and their Codex login alike; an id stands apart across
+    every owner and every provider;
   - a person's own usage sources (`docs/usage-sources.md`): `usage_sources`, one row a source — the person, its
     name, address, the secret's name or none, on/off, when it was added, the last reading's meters as JSON and when
     it was read, and the last failure and when it was met;

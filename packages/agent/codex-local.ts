@@ -1,5 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 
 import { dataPath, homeDir } from "@agency/support/roots";
 
@@ -21,6 +22,19 @@ export function codexResidentHome(): string {
 // The user's own Codex home, whose login and threads the resident home shares.
 export function codexUserHome(): string {
   return join(homeDir(), ".codex");
+}
+
+// The two homes a run under `login` keeps: the login's own, whose sign-in and threads it shares, and a
+// resident home of its own beside the others, so two accounts never share one home's settings and links
+// (docs/cache-fallback.md, 「A provider that holds logins」). A run naming no login keeps the one resident home
+// over the machine's own login, as every run of Codex did before an account was registered.
+export function codexHomesFor(login?: string): { resident: string; user: string } {
+  if (!login) return { resident: codexResidentHome(), user: codexUserHome() };
+
+  const kept = basename(login).replace(/[^A-Za-z0-9-]/g, "").slice(0, 24);
+  const digest = createHash("sha256").update(login).digest("hex").slice(0, 12);
+
+  return { resident: join(codexResidentHome(), `${kept}-${digest}`), user: login };
 }
 
 // Where every Codex thread's rollout is written, under whichever of the two homes it is read from.
@@ -45,6 +59,23 @@ export function prepareCodexHome(cwd: string, home: string = codexResidentHome()
       present = true;
     } catch {
       present = false;
+    }
+
+    // The link stands for whichever login the run is under, so one pointing at another login's home is
+    // laid again rather than left to answer for this one.
+    if (present) {
+      let at: string | null = null;
+
+      try {
+        at = readlinkSync(link);
+      } catch {
+        at = null;
+      }
+
+      if (at !== null && at !== join(user, shared)) {
+        rmSync(link);
+        present = false;
+      }
     }
 
     if (!present) symlinkSync(join(user, shared), link);

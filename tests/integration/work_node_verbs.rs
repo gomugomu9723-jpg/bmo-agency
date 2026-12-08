@@ -760,6 +760,7 @@ fn a_node_is_offered_only_the_logins_whose_runs_go_out_on_it() {
   use agency_server::verbs::work_node::offered_on_node;
 
   let login = |owner: Option<i64>, credential: Credential| Account {
+    provider: "claude-code".into(),
     workspace: None,
     id: "login".into(),
     name: "login".into(),

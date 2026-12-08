@@ -94,6 +94,7 @@ async fn a_prompt_an_account_names_is_listed_with_it_and_cannot_be_removed() {
   create(port, token, "harness-base").await;
   changes::add_owned(
     scratch.db(),
+    "claude-code",
     "deep",
     &directory(logins.path()),
     BasePromptGiven::Named("harness-base".into()),
@@ -178,6 +179,7 @@ async fn an_account_names_a_kept_base_prompt_or_none() {
   // A prompt that is not kept cannot be named, and no account is written.
   let refused = changes::add_owned(
     scratch.db(),
+    "claude-code",
     "deep",
     &directory(logins.path()),
     BasePromptGiven::Named("nowhere".into()),
@@ -195,6 +197,7 @@ async fn an_account_names_a_kept_base_prompt_or_none() {
   create(port, token, "harness-base").await;
   changes::add_owned(
     scratch.db(),
+    "claude-code",
     "deep",
     &directory(logins.path()),
     BasePromptGiven::Named(" harness-base ".into()),
@@ -244,6 +247,7 @@ async fn saving_the_text_of_a_base_an_account_names_asks_no_reset_for_the_accoun
   create(port, token, "harness-base").await;
   changes::add_owned(
     scratch.db(),
+    "claude-code",
     "deep",
     &directory(logins.path()),
     BasePromptGiven::Named("harness-base".into()),

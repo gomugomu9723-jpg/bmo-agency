@@ -63,11 +63,18 @@ impl Route for UsageRest {
 
     let mut rest = None;
     let ground = call.ground();
+    // The provider whose login it is, so its windows are read in that provider's own slot; Claude Code's
+    // where no account is registered under the id, as the record of a run of its own names one.
+    let held = super::claude_accounts::accounts(call.store())
+      .await?
+      .into_iter()
+      .find(|one| one.id == account);
+    let provider = held.as_ref().map_or_else(|| CLAUDE_CODE_MODE.to_owned(), |one| one.provider.clone());
     // A login whose usage credits pay goes on past a full window, so its usage rests nothing.
     let paying = ground
       .windows
       .read(Slot {
-        mode: CLAUDE_CODE_MODE,
+        mode: &provider,
         account: &account,
       })
       .await
@@ -84,7 +91,7 @@ impl Route for UsageRest {
       StatusCode::OK,
       json!({
         "id": account,
-        "provider": "claude-code",
+        "provider": provider,
         "userName": Value::Null,
         "held": true,
         "home": Value::Null,
@@ -137,7 +144,7 @@ impl Route for AccountHeld {
 
       items.push(json!({
         "id": account.id,
-        "provider": "claude-code",
+        "provider": account.provider,
         "userName": account.owner_account,
         "held": held,
         "home": account.records_dir(machine).to_string_lossy(),

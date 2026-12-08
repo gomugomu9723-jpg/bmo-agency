@@ -175,11 +175,94 @@ impl Provider for Codex {
   fn run_thinks(&self, switch: Option<bool>, effort: &str, held: Option<bool>) -> bool {
     switch.unwrap_or_else(|| effort != NO_THINKING && crate::level_thinks(effort, held))
   }
+
+  // Its logins are the Codex accounts, each a home of its own, walked as Claude Code's are.
+  fn holds_logins(&self) -> bool {
+    true
+  }
+
+  // A deployment that has registered no account of it goes out on the login `codex login` left on this
+  // machine, as every run of it did before agency held accounts for it.
+  fn runs_on_machine_login(&self) -> bool {
+    true
+  }
+
+  // A login home holds the sign-in itself, as its policy file names it.
+  fn login_home_mark(&self) -> Option<&'static str> {
+    Some(CODEX.login.home_mark.as_str())
+  }
+
+  // The program's own home, which a run that names no login writes under.
+  fn machine_login_home(&self, machine: &Machine) -> Option<PathBuf> {
+    Some(machine_home(machine))
+  }
+
+  // A run is handed the login's home in the variable the CLI reads its own home from, which carries the
+  // sign-in, the sessions and the settings of that login together.
+  fn login_home_var(&self) -> Option<&'static str> {
+    Some(CODEX.login.home_variable.as_str())
+  }
+
+  // The CLI keeps the sign-in in one file under its home.
+  fn login_credential_file(&self) -> Option<&'static str> {
+    Some(CODEX.login.credential_file.as_str())
+  }
+
+  // A login of it is a ChatGPT sign-in standing in a home of its own, and nothing else: agency holds no key
+  // of its, and the CLI takes no endpoint of another provider's.
+  fn credential_kinds(&self) -> &'static [&'static str] {
+    &["directory"]
+  }
+
+  // An account is signed in by the CLI's own login under that account's home, and no other kind is held.
+  fn sign_in_command(&self, kind: &str, path: &str) -> Option<String> {
+    (kind == "directory").then(|| CODEX.login.sign_in_command.replace("{path}", path))
+  }
+
+  // The sign-in states its moments inside the access token it carries, a JSON web token whose middle part
+  // holds them, so they are read from there rather than from a field of the file's own. What renews it is the
+  // refresh token beside it, which states no end of its own.
+  fn login_moments(&self, held: &Value) -> crate::LoginMoments {
+    let tokens = held.get("tokens");
+    let claim = |name: &str| {
+      tokens
+        .and_then(|tokens| tokens.get("access_token"))
+        .and_then(Value::as_str)
+        .and_then(|token| token_claim(token, name))
+    };
+
+    crate::LoginMoments {
+      expires_at: claim("exp").map(|seconds| seconds * 1000.0),
+      renewal_ends_at: None,
+      renews: tokens
+        .and_then(|tokens| tokens.get("refresh_token"))
+        .and_then(Value::as_str)
+        .is_some_and(|token| !token.is_empty()),
+    }
+  }
+}
+
+// One claim of a JSON web token, where it states a number: its middle part read as unpadded URL-safe base64
+// and that one name taken out of it. Nothing else of the token is read, and none of it is kept.
+fn token_claim(token: &str, name: &str) -> Option<f64> {
+  use base64::Engine;
+
+  let claims = token.split('.').nth(1)?;
+  let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims).ok()?;
+  let held: Value = serde_json::from_slice(&decoded).ok()?;
+
+  held.get(name)?.as_f64()
 }
 
 /// The login file the installed program goes out on, under the asking process's home.
 pub fn login_file(machine: &Machine) -> PathBuf {
   PathBuf::from(machine.var("HOME").unwrap_or_default()).join(&CODEX.presence.login_file)
+}
+
+/// The program's own home on this machine, which a run naming no login of agency's writes under: the folder
+/// the machine's own login file stands in.
+pub fn machine_home(machine: &Machine) -> PathBuf {
+  login_file(machine).parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
 /// Whether an account is signed in to the installed program: its login file stands and holds something.

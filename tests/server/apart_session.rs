@@ -1130,6 +1130,7 @@ async fn stood_on(
     cards: Default::default(),
   });
   let step = agency_server::stand_in::Step {
+    account: None,
     provider: provider.into(),
     model: apart.model.clone(),
     effort: "high".into(),

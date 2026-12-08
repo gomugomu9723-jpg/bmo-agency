@@ -22,6 +22,8 @@ use super::stand::{interrupt_program, stand_resident};
 use super::surface::{Execution, Run, SurfaceEnding, SurfaceTurn, interrupt_of};
 use super::turn::{Watch, run_header};
 use crate::lines::place::{Place, Program, command_digest};
+use policy::providers::codex::CODEX;
+
 use crate::now_ms;
 use crate::places::Ground;
 
@@ -30,20 +32,54 @@ const RUN_NAME: &str = "BMO_RUN_NAME";
 const OPENED_DAYS: usize = 2;
 static NOTHING: Value = Value::Null;
 
-/// The two Codex homes: the one the program runs under, agency's own under the data root, and the user's,
-/// whose login and threads it shares.
+/// The two Codex homes: the one the program runs under, agency's own under the data root, and the login's,
+/// whose sign-in and threads it shares. The login's is the account the run's road chose, where it named one,
+/// and the machine's own otherwise; the program's own home stands beside it, one for each login, so two
+/// accounts never share the settings and the links of one (docs/cache-fallback.md, 「A provider that holds
+/// logins」).
 pub struct Homes {
   pub resident: PathBuf,
   pub user: PathBuf,
 }
 
 impl Homes {
-  pub fn of(ground: &Ground) -> Self {
-    Self {
-      resident: ground.roots.data.join("codex-home"),
-      user: PathBuf::from(ground.machine().var("HOME").unwrap_or_default()).join(".codex"),
+  /// The homes a run under `login` keeps: a home of agency's own for that login, beside the others; and the
+  /// one home of agency's own over the machine's own login where the run names none.
+  pub fn of(ground: &Ground, login: Option<&Path>) -> Self {
+    let under = ground.roots.data.join("codex-home");
+
+    match login {
+      Some(login) => Self {
+        resident: under.join(folder_of(login)),
+        user: login.to_path_buf(),
+      },
+      None => Self {
+        resident: under,
+        user: PathBuf::from(ground.machine().var("HOME").unwrap_or_default()).join(".codex"),
+      },
     }
   }
+
+  /// The homes a run keeps under the login its command names: the folder that login's own file stands in,
+  /// and the machine's own where the command names no login.
+  pub fn of_command(ground: &Ground, command: &ResidentCommand) -> Self {
+    let login = command.login_file.as_deref().and_then(Path::parent);
+
+    Self::of(ground, login)
+  }
+}
+
+// A folder of its own for one login home, named for that home's last part with the rest of its path
+// digested in, so two logins whose homes end alike never share one and no path of a person's is written out.
+fn folder_of(login: &Path) -> String {
+  use sha2::{Digest, Sha256};
+
+  let last = login.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+  let kept: String =
+    last.chars().filter(|one| one.is_ascii_alphanumeric() || *one == '-').take(24).collect();
+  let digest = format!("{:x}", Sha256::digest(login.as_os_str().as_encoded_bytes()));
+
+  format!("{kept}-{}", &digest[..12])
 }
 
 /// The resident home made ready for a program started in `cwd`: the shared login and threads linked,
@@ -54,11 +90,18 @@ pub fn prepare_home(cwd: &str, homes: &Homes) -> std::io::Result<()> {
   agent_host::disk::private_dir(&homes.resident)?;
   agent_host::disk::private_dir(&homes.user.join("sessions"))?;
 
-  for shared in ["auth.json", "sessions"] {
+  for shared in [CODEX.login.credential_file.as_str(), "sessions"] {
     let link = homes.resident.join(shared);
+    let held = homes.user.join(shared);
+
+    // The link stands for whichever login the run is under, so one pointing at another login's home is
+    // laid again rather than left to answer for this one.
+    if std::fs::read_link(&link).is_ok_and(|at| at != held) {
+      std::fs::remove_file(&link)?;
+    }
 
     if std::fs::symlink_metadata(&link).is_err() {
-      std::os::unix::fs::symlink(homes.user.join(shared), &link)?;
+      std::os::unix::fs::symlink(held, &link)?;
     }
   }
 
@@ -383,7 +426,7 @@ pub async fn turn<W: Watch>(
   turn: &SurfaceTurn,
   watch: &mut W,
 ) -> Result<SurfaceEnding, String> {
-  let homes = Homes::of(ground);
+  let homes = Homes::of_command(ground, &turn.command);
 
   prepare_home(&turn.run.cwd, &homes).map_err(|why| format!("{}: {why}", homes.resident.display()))?;
 
@@ -392,7 +435,7 @@ pub async fn turn<W: Watch>(
   // the place its processes read them from; the run puts them there before its prompt.
   let mut env = turn.command.env.clone();
 
-  env.insert("CODEX_HOME".to_owned(), homes.resident.to_string_lossy().into_owned());
+  env.insert(CODEX.login.home_variable.clone(), homes.resident.to_string_lossy().into_owned());
 
   let standing = ResidentCommand {
     env: resident_environment(&env, &place.path),
@@ -430,7 +473,7 @@ async fn put<W: Watch>(
 ) -> Result<SurfaceEnding, String> {
   let herdr = &turn.home.herdr;
   let every = turn.clocks.poll.unwrap_or(Duration::from_millis(RESIDENT_TURN.poll_ms));
-  let root = sessions_of(&Homes::of(ground).resident);
+  let root = sessions_of(&Homes::of_command(ground, &turn.command).resident);
   let interrupt = interrupt_of(resident);
   let shared: &Execution = execution;
   let stood = match stand_resident(

@@ -9,8 +9,10 @@
 //! asked for — is written here, since no maintained crate speaks the app-server's line protocol over a
 //! child's pipes.
 
+use std::future::Future;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
@@ -22,11 +24,23 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::reader::{Passing, Reader, Said};
 use crate::windows::{Keeping, Slot, Window};
 
-/// The provider the windows are kept under; Codex holds no logins of agency's.
-pub const SLOT: Slot<'static> = Slot {
-  mode: "codex",
-  account: "",
-};
+/// The provider its windows are kept under. Each of its logins keeps its own, under its own account
+/// (docs/usage-windows.md, 「The Codex reader」).
+pub const MODE: &str = "codex";
+
+/// One login of Codex's as the reader asks it: the account its windows are kept under, and the home its
+/// sign-in, its sessions and its settings stand in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Login {
+  pub account: String,
+  pub home: PathBuf,
+}
+
+/// Where the logins the reader passes over come from, read afresh on each pass, so an account added or
+/// removed is asked for, or no longer asked for, without a restart.
+pub trait Logins: Sync + Send {
+  fn logins(&self) -> Pin<Box<dyn Future<Output = Result<Vec<Login>, String>> + Send + '_>>;
+}
 
 // The id of the request the windows are asked with.
 const RATE_LIMITS_REQUEST: i64 = 2;
@@ -216,11 +230,13 @@ pub fn rollout_reading(root: &Path) -> Option<(Vec<Window>, i64)> {
   })
 }
 
-// The windows asked of the app-server, the process ended with the reading.
-async fn ask_app_server(program: &Path) -> Result<Vec<Window>, String> {
+// The windows asked of the app-server, the process ended with the reading. The app-server is started under
+// `home`, so the login it answers for is that account's and no other.
+async fn ask_app_server(program: &Path, home: &Path) -> Result<Vec<Window>, String> {
   let usage = &CODEX.usage;
   let mut child = tokio::process::Command::new(program)
     .args(&usage.app_server_args)
+    .env(&CODEX.login.home_variable, home)
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
@@ -332,36 +348,41 @@ async fn ask_app_server(program: &Path) -> Result<Vec<Window>, String> {
   Err(if said.trim().is_empty() { why } else { format!("{why}: {}", said.trim()) })
 }
 
-/// The reader on the clock: where Codex keeps its rollouts and its program, and the failure last said.
+/// The folder a login home keeps its threads' rollouts under.
+const SESSIONS: &str = "sessions";
+
+/// The reader on the clock: the logins it asks for, where its program stands, and the failure last said.
+/// Every registered login is asked on each pass, each under its own home, so one account's windows never
+/// stand for another's.
 pub struct CodexReader {
-  sessions: PathBuf,
+  logins: Arc<dyn Logins>,
   program: PathBuf,
   said: Said,
 }
 
 impl CodexReader {
-  /// The reader of the rollouts under `sessions` and of the program at `program`.
-  pub fn new(sessions: PathBuf, program: PathBuf) -> Self {
+  /// The reader of the logins `logins` names and of the program at `program`.
+  pub fn new(logins: Arc<dyn Logins>, program: PathBuf) -> Self {
     Self {
-      sessions,
+      logins,
       program,
       said: Said::default(),
     }
   }
 
-  /// The windows as they stand at `now_ms`: the rollout's where a turn wrote them lately, which costs no
-  /// process, and the account's otherwise.
-  pub async fn current(&self, now_ms: i64) -> Result<Vec<Window>, String> {
-    match rollout_reading(&self.sessions) {
+  /// The windows of one login as they stand at `now_ms`: its newest rollout's where a turn on it wrote them
+  /// lately, which costs no process, and its app-server's otherwise.
+  pub async fn current(&self, home: &Path, now_ms: i64) -> Result<Vec<Window>, String> {
+    match rollout_reading(&home.join(SESSIONS)) {
       Some((windows, at)) if now_ms - at <= CODEX.usage.rollout_fresh_seconds * 1000 => Ok(windows),
-      _ => ask_app_server(&self.program).await,
+      _ => ask_app_server(&self.program, home).await,
     }
   }
 }
 
 impl Reader for CodexReader {
   fn mode(&self) -> &str {
-    SLOT.mode
+    MODE
   }
 
   fn cadence(&self) -> Duration {
@@ -374,16 +395,31 @@ impl Reader for CodexReader {
 
   fn pass<'a>(&'a self, keeping: &'a Keeping, now_ms: i64) -> Passing<'a> {
     Box::pin(async move {
-      let outcome = match self.current(now_ms).await {
-        Ok(windows) if windows.is_empty() => Err("codex rate limits: no usable windows".to_owned()),
-        Ok(windows) => keeping
-          .replace(SLOT, &windows, now_ms.div_euclid(1000))
-          .await
-          .map_err(|fault| fault.detail),
-        Err(why) => Err(why),
+      let held = match self.logins.logins().await {
+        Ok(held) => held,
+        Err(why) => {
+          self.said.outcome("codex rate limits", &Err::<(), String>(why));
+
+          return;
+        }
       };
 
-      self.said.outcome("codex rate limits", &outcome);
+      for login in held {
+        let slot = Slot {
+          mode: MODE,
+          account: &login.account,
+        };
+        let outcome = match self.current(&login.home, now_ms).await {
+          Ok(windows) if windows.is_empty() => Err("no usable windows".to_owned()),
+          Ok(windows) => keeping
+            .replace(slot, &windows, now_ms.div_euclid(1000))
+            .await
+            .map_err(|fault| fault.detail),
+          Err(why) => Err(why),
+        };
+
+        self.said.outcome(&format!("codex rate limits of {}", login.account), &outcome);
+      }
     })
   }
 }

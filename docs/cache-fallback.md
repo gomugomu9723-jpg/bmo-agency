@@ -173,21 +173,41 @@ When a demotion first catches — when a healthy session first drops — two thi
 - **Outside the console:** `bmo-agency agent --provider-on <provider>` and `--provider-off <provider>`
   change a provider's switch, and with no argument the switches show at the top of the listing.
 
-### The Claude Code provider's accounts
+### A provider that holds logins
 
-- **Agency holds several Claude credentials, and each is an account:** a name the owner gives it, an on/off,
-  and where its credential is reached. The accounts are registered, and nothing more: they hold no order among
-  themselves, no account is chosen over the others and none is kept in use, and a run goes out on an account
-  only through a road naming it.
+- **A provider either holds logins of agency's or does not, and answers which for itself.** Claude Code and
+  Codex each hold theirs; every other road goes out on a key or on a registration instead. What follows is
+  one account of such a provider, how one is judged open, and what each provider answers for itself: the
+  variable a run is handed its home in, the file its program keeps the login in, the kinds of credential it
+  takes, the moments its login's file states, the one command a person signs it in again by, and whether its
+  runs go out on the login the machine itself holds where no account of it is registered. Nothing of a
+  provider's own shape is written anywhere but in that provider.
+- **A provider whose every run must name a login of agency's carries no run until one is registered.** Claude
+  Code answers so: a run of it never goes out on the machine's own login in place of an account, and a road
+  of it with no account its owner may use refuses rather than fall back (`docs/supply.md`, 「Who owns a
+  login」). Codex answers otherwise, since its runs went out on the machine's own login before agency held
+  accounts for it: with none registered its road goes out there, naming no account, and registering the
+  first puts every road of it on the accounts instead.
+- **Agency holds several credentials of each such provider, and each is an account:** the provider whose
+  logins it is one of, a name the owner gives it, an on/off, and where its credential is reached. The
+  accounts are registered, and nothing more: they hold no order among themselves, no account is chosen over
+  the others and none is kept in use, and a run goes out on an account only through a road naming it.
+- **An account belongs to one provider and answers no road of another.** A road of Codex walks the Codex
+  accounts alone and a road of Claude Code the Claude accounts alone, so a road naming an account of another
+  provider offers nothing and the run goes on to its next road. Each account's sessions, windows, rest and
+  spend stand under its own provider as under its own id.
 - **What an account is known by is not what it is called.** Every account carries an identifier of its
   own that never moves, and that is what its sessions, its usage windows, its rest and every road naming it
   name; the name is the owner's to rewrite at will, and rewriting it changes nothing the account already holds.
-  No two accounts share an identifier, across every owner. A name stands apart within its owner's own accounts
-  alone — the platform's, one person's, or one organisation unit's — since nobody
+  No two accounts share an identifier, across every owner and every provider. A name stands apart within its
+  owner's own accounts of one provider — the platform's, one person's, or one organisation unit's — so an
+  owner may call their Claude login and their Codex login alike, and since nobody
   sees another owner's accounts: a name another owner holds refuses nothing, and a list, which shows one owner's
   accounts, never holds two that cannot be told apart. A name two owners hold names neither where an account is
   looked up by its name; its identifier names it.
-- **A credential is reached one of four ways, each a kind of account that answers for itself:**
+- **A credential is reached one of four ways, each a kind of account that answers for itself; which of them
+  a provider takes is that provider's own word, and an account written in a kind its provider does not take
+  is refused as it is added:**
   - **A directory account** names an absolute configuration directory, whose login the CLI keeps in
     that directory's own credentials file.
   - **A token account** names a file holding the long-lived token the CLI issues, which is handed to a
@@ -271,10 +291,13 @@ When a demotion first catches — when a healthy session first drops — two thi
 - **An account that is off is closed:** no road naming it goes out, and turning it on again opens it. An account
   is removed only while no road of a row names it, the refusal naming the rows that do.
 - **A fresh installation has one account,** standing for the login the machine already holds, and every row
-  seeded on Claude Code names it, so nothing answers differently until a second is added.
+  seeded on Claude Code names it, so nothing answers differently until a second is added. A fresh
+  installation holds no Codex account: until one is added, a Codex road goes out on the login the machine
+  itself holds, as it always did.
 - **Outside the console,** an account named by its id or its given name:
-  - `bmo-agency agent --account-add <name> --path <dir|file> [--kind directory|token|endpoint|api-key]` adds an
-    account, on; an `api-key` account also takes `--key-file <secret>` and `--workspace <id>`, its path being its
+  - `bmo-agency agent --account-add <name> --path <dir|file> [--kind directory|token|endpoint|api-key]
+    [--account-provider <provider>]` adds an account, on, of the provider it names and of Claude Code where
+    it names none; an `api-key` account also takes `--key-file <secret>` and `--workspace <id>`, its path being its
     configuration home; an endpoint account also takes `--endpoint <url>`, `--key-file <path>`,
     `--models opus=<id>,sonnet=<id>,haiku=<id>` and `--base-prompt <name>`, its path being its configuration home
   - `bmo-agency agent --account-set <account>` changes the same fields, `--base-prompt none` letting
@@ -711,16 +734,38 @@ When a demotion first catches — when a healthy session first drops — two thi
 
 ### The Codex road is the Codex CLI
 
-- **How it runs:** the `codex` executable installed on this machine, on the login `codex login` left there;
-  agency stores and passes no OpenAI API key and loads none of the user's Codex settings. The road is the one
-  provider outside the gateway's one form (`docs/providers.md`), so it serves no member and names no key.
+- **How it runs:** the `codex` executable installed on this machine, on the login of the account its road
+  names; agency stores and passes no OpenAI API key and loads none of the user's Codex settings. The road is
+  the one provider outside the gateway's one form (`docs/providers.md`), so it serves no member and names no
+  key.
+- **It holds logins of its own, as Claude Code does** (「A provider that holds logins」). An account of it is a
+  directory account and nothing else: a home of its own holding the sign-in `codex login` wrote there, which
+  carries that login's sign-in, its threads and its settings together. It takes no token, no endpoint and no
+  `api-key` account, since agency holds no key of OpenAI's.
+- **A run is told its login by that login's own file, and stands under a home of agency's own for it.** A
+  program in a pane is handed `CODEX_HOME` naming that home, one for each login so two accounts never share
+  one home's settings, with the login's sign-in and threads linked into it; a run of `exec` is handed the
+  login's own home in `CODEX_HOME` and stands there.
+- **As many accounts as the owner registers,** each walked by the roads that name it: a run goes out on the
+  first road of its row's list whose account can answer, and an account whose window is full, whose owner
+  turned it off or whose sign-in is gone closes as any other does, so the work moves to the next road. No
+  Codex account is chosen, kept or ordered by agency. A refusal met mid-turn rests no Codex account of its
+  own: what closes one is its windows, read on the reader's clock and off every turn's answer.
+- **A run that names no account goes out under the machine's own home,** as every Codex run did before any
+  account was registered.
+- **An account is registered on a home that stands, and signed in afterwards.** The owner makes the folder,
+  adds the account on it — `bmo-agency agent --account-add <name> --account-provider codex --path <home>
+  --owner <person>`, a directory account's path being held to an absolute folder that exists — and then runs
+  the one command the account list gives, `CODEX_HOME=<home> codex login`, its own home in front of it so the
+  sign-in lands there and no other account's is touched. Until that sign-in stands, the account holds no
+  login and no road goes out on it. The console's own sign-in flow is Claude Code's alone.
 - **Only when:** the executable stands on the asking process's PATH and an account is signed in to it. A Codex
   installed but signed in to no account says so as its own reason, since a run sent there would fail mid-turn.
 - **The models:** the catalogue bundled with the installed executable, each model with the reasoning efforts
   its own entry names; neither a network request nor a model run reads it.
-- **The subscription's windows** are its own, read off the newest rollout a turn wrote or asked of its
-  app-server (`docs/usage-windows.md`, 「The Codex reader」), and its threads are warmed by the lifetimes its
-  declaration gives each model start.
+- **The subscription's windows are each account's own,** read off that account's newest rollout a turn wrote
+  or asked of an app-server started under its home (`docs/usage-windows.md`, 「The Codex reader」), and its
+  threads are warmed by the lifetimes its declaration gives each model start.
 - **Gates:** a gate on it is a run of its own program, not a request through the gateway, since no member
   serves it; its judgement stands in the place the ask composes.
 

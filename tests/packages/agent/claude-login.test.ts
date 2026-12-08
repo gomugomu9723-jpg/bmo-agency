@@ -92,6 +92,7 @@ describe("when a login ends, read off its own credential", () => {
     expect(credentialExpiry({ kind: "directory", path: join(root, "nowhere") })).toBeNull();
     expect(loginStanding({
       id: "x",
+      provider: "claude-code",
       name: "x",
       place: 1,
       enabled: true,
@@ -138,6 +139,7 @@ describe("when a login ends, read off its own credential", () => {
   test("standing, ending and gone are the three a login's own end decides", () => {
     const row = (path: string) => ({
       id: "x",
+      provider: "claude-code",
       name: "x",
       place: 1,
       enabled: true,

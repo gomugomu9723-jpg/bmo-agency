@@ -3,7 +3,7 @@
 How agency keeps the usage windows of every account that has them: the share of each limit an
 account has used and when that limit resets. Directory and token accounts have them; an endpoint
 account is paid by the request and has none, so it holds no window slot and no window reader asks it
-(`docs/cache-fallback.md`, 「The Claude Code provider's accounts」). What a paid account has left
+(`docs/cache-fallback.md`, 「A provider that holds logins」). What a paid account has left
 is its balance, kept beside the windows (「Balances」 below). The account judgement, the road judgement's
 reading of what a provider has left, the fallback's view and the quota source all read them from here
 (`docs/cache-fallback.md`, 「The account judgement」, `docs/provider-order.md`, 「Quota: what a provider has
@@ -16,8 +16,9 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   in epoch seconds or none, the moment it was seen, and, where the provider says them, how many minutes
   it runs and the name of the limit it belongs to.
 - **A slot** is whose windows they are: the provider they were read of, and the login under it where the
-  provider holds logins of agency's; a provider that holds none keeps its windows under the empty
-  account. Two logins report windows of the same names, so a slot never overwrites another's.
+  provider holds logins of agency's and one is registered; a provider that holds none, and one that holds
+  logins but has none registered, keeps its windows under the empty account. Two logins report windows of
+  the same names, so a slot never overwrites another's.
 - **A reading replaces its slot's whole set** in one transaction: every window the slot held goes, and
   the windows read are written with the moment they were seen. A window an answer did not state is
   gone from the slot rather than kept from an older reading.
@@ -30,7 +31,8 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   Codex's from its rollout's `rate_limits` (`docs/agent-control.md`, 「The session record and usage are
   not squeezed out of the screen」) — are written under the slot of the login that produced them: the
   login a run was launched on, the login of the program that wrote the status record. A reading whose
-  login cannot be named on a provider that holds logins is not written at all. A turn that read no
+  login cannot be named on a provider that holds logins, and has one registered, is not written at all;
+  where it has none registered, the reading stands under the empty account as it did before one was added. A turn that read no
   windows leaves the slot as it was.
 - **A program on a node names its own login over the home bridge.** Its status line runs here through the
   bridge, which carries the program's configuration home as `BMO_NODE_CLAUDE_CONFIG_DIR`, read as this
@@ -116,13 +118,19 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
 
 ## The Codex reader
 
-- **Codex holds no logins of agency's,** so its windows stand under the empty account.
-- **The newest rollout first.** Where the newest rollout file among the newest three days' folders ends
+- **Every registered Codex account is asked on each pass,** on or off, under its own home: its windows stand
+  under its own account, as every login's do (`docs/cache-fallback.md`, 「A provider that holds logins」). A
+  deployment that has registered none asks for none, and the windows its turns read stand under the empty
+  account as they did before one was added. An account whose login was signed in on a person's node is read
+  off its turns' answers alone, as a Claude login there is.
+- **The newest rollout first.** Where the newest rollout file among the newest three days' folders of that
+  account's own home ends
   in a token count written within the last minute, the windows it carries are the reading: each of its
   `primary` and `secondary` windows named `codex:<limit id>:<primary or secondary>`, its used percentage
   kept as a fraction, its reset, its length in minutes and its limit's name.
-- **Otherwise the app-server is asked.** Codex's app-server is started over standard input and output,
-  initialised, and asked `account/rateLimits/read`; the answer's windows by limit are read, or its
+- **Otherwise the app-server is asked.** Codex's app-server is started over standard input and output under
+  that account's own home, so the login it answers for is that account's and no other, initialised, and asked
+  `account/rateLimits/read`; the answer's windows by limit are read, or its
   single `rateLimits` where it gives none by limit, in the same names and fields. The read waits for that
   answer or for the process to close its output, however long either takes; a process that ends before it
   has read the requests has closed before answering, as one that ends after. The process is ended with
@@ -130,7 +138,8 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   beside a failure: what stands in the pipe as it ends is read then, and the stream's close, which a process it
   started may hold off, is never waited for.
 - **It passes every minute where Codex is installed, and a reading stands for six passes.** Only the
-  public meter fields are kept: no account id, credit balance or plan detail.
+  public meter fields are kept: no account id, credit balance or plan detail. One account's failed read is
+  said with the account it was of and leaves that account's slot as it was; the pass goes on to the next.
 
 ## Balances
 
@@ -222,11 +231,11 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   provider's member says which of its readings count; the reader knows no provider, and nothing of a
   quota is kept on an order.
 - **A provider with usage windows has left what its window with the least left has left:** one less the
-  used fraction of that window, the five-hour and the weekly window weighed alike. Codex's windows are
-  read under the empty account (「The Codex reader」).
-- **Claude Code's quota is read account by account:** the account a road names, open to the run's model, by
-  its own window with the least left, so the road has quota while that account has any left
-  (`docs/cache-fallback.md`, 「The account judgement」). An endpoint account has no window, and has quota while the account judgement holds it open.
+  used fraction of that window, the five-hour and the weekly window weighed alike.
+- **A provider that holds logins has its quota read account by account:** the account a road names, open to
+  the run's model, by its own window with the least left, so the road has quota while that account has any
+  left (`docs/cache-fallback.md`, 「The account judgement」). Claude Code and Codex are both read this way; an
+  endpoint account has no window, and has quota while the account judgement holds it open.
 - **A window read full and not reset is no quota left;** anything short of full is quota, and no share
   of it is held back.
 - **A provider whose member reads its quota from a balance — DeepSeek and OpenRouter —** has quota while

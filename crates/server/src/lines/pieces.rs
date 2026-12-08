@@ -7,7 +7,7 @@
 //! the login the walk offers the supervisor, as every Claude run is.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_host::place::ResidentCommand;
 use harness_machine::supervisor_prompt;
@@ -166,15 +166,17 @@ pub fn generation_run(values: &IndexMap<String, Value>) -> (Option<i64>, IndexMa
 /// The login the walk offers an agent now on Claude Code's own road, none where it carries no login of the
 /// deployment's, and the refusal where every login it carries is closed.
 pub async fn walked_login(ground: &Ground, agent: &str) -> Result<Option<Account>, Refusal> {
-  walked_login_for(ground, agent, false).await
+  walked_login_for(ground, crate::supply::CLAUDE_CODE, agent, false).await
 }
 
-/// The login the walk offers an agent now on Claude Code's own road for a program standing here or, where
+/// The login the walk offers an agent now on `provider`'s own road for a program standing here or, where
 /// `on_node`, on a node, which takes only a login that runs there, since an endpoint account's key stays on
 /// this machine; none where the road carries no login of the deployment's, and the refusal where every login
-/// it carries is closed.
+/// it carries is closed. Only the roads of that provider are read, so a row holding roads of two providers
+/// that hold logins is offered each one's own.
 pub(crate) async fn walked_login_for(
   ground: &Ground,
+  provider: &str,
   agent: &str,
   on_node: bool,
 ) -> Result<Option<Account>, Refusal> {
@@ -190,7 +192,7 @@ pub(crate) async fn walked_login_for(
   };
   let carrying =
     crate::supply::carrying(crate::supply::chosen_for(&ground.roots.data, &run_agent).as_ref(), owner);
-  let roads = road_accounts(ground, &run_agent).await;
+  let roads = road_accounts(ground, provider, &run_agent).await;
 
   // A row whose roads name their accounts goes out on the first login its roads offer that answers, in its list's
   // order: a road naming an account offers that account, and one naming none, in its own place in the list, the
@@ -198,16 +200,17 @@ pub(crate) async fn walked_login_for(
   if roads.iter().any(Option::is_some) {
     let judging = claude_accounts::Judging::of(ground);
     // A road naming a login offers it only to a run that may go out on it (docs/supply.md, 「Who owns a login」).
-    let usable = claude_accounts::usable_named(judging, carrying)
+    let usable = claude_accounts::usable_named(judging, provider, carrying)
       .await
       .map_err(|refused| fault(refused.error))?;
 
     for road in &roads {
       let offered = match road {
-        Some(account) => claude_accounts::walk_named(judging, std::slice::from_ref(account), None)
-          .await
-          .map(|named| named.into_iter().filter(|login| usable.contains(&login.id)).collect()),
-        None => claude_accounts::walk_for_user(judging, carrying, None).await,
+        Some(account) => {
+          { claude_accounts::walk_named(judging, provider, std::slice::from_ref(account), None).await }
+            .map(|named| named.into_iter().filter(|login| usable.contains(&login.id)).collect())
+        }
+        None => claude_accounts::walk_for_user(judging, provider, carrying, None).await,
       }
       .map_err(|refused| fault(refused.error))?;
 
@@ -216,22 +219,23 @@ pub(crate) async fn walked_login_for(
       }
     }
 
-    return Err(fault(format!("{agent}: no Claude login its roads name answers now")));
+    return Err(fault(format!("{agent}: no {provider} login its roads name answers now")));
   }
 
-  let login = claude_accounts::walk_for_user(claude_accounts::Judging::of(ground), carrying, None)
-    .await
-    .map_err(|refused| fault(refused.error))?
-    .into_iter()
-    .find(|login| !on_node || login.runs_on_nodes());
+  let login =
+    claude_accounts::walk_for_user(claude_accounts::Judging::of(ground), provider, carrying, None)
+      .await
+      .map_err(|refused| fault(refused.error))?
+      .into_iter()
+      .find(|login| !on_node || login.runs_on_nodes());
 
   if login.is_none()
-    && !claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), carrying)
+    && !claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), provider, carrying)
       .await
       .map_err(|refused| fault(refused.error))?
       .is_empty()
   {
-    return Err(fault(format!("{agent}: no Claude login answers now")));
+    return Err(fault(format!("{agent}: no {provider} login answers now")));
   }
 
   Ok(login)
@@ -257,7 +261,7 @@ async fn run_agent_of(ground: &Ground, agent: &str) -> String {
 
 // The accounts a supervisor's or an agent's roads on Claude Code name, in its list's order, a road naming none
 // standing as none in its place; each once.
-async fn road_accounts(ground: &Ground, agent: &str) -> Vec<Option<String>> {
+async fn road_accounts(ground: &Ground, provider: &str, agent: &str) -> Vec<Option<String>> {
   let roads = match crate::supervisors::named(&ground.db, agent).await {
     Ok(Some(supervisor)) => supervisor.roads(),
     _ => match crate::role_agents::named(&ground.db, agent).await {
@@ -268,7 +272,7 @@ async fn road_accounts(ground: &Ground, agent: &str) -> Vec<Option<String>> {
 
   roads
     .into_iter()
-    .filter(|road| road.provider == "claude-code")
+    .filter(|road| road.provider == provider)
     .map(|road| road.account)
     .fold(Vec::new(), |mut named, account| {
       if !named.contains(&account) {
@@ -458,7 +462,9 @@ pub async fn compose(
       &CHAT_LINE.tools.shown,
       &CHAT_LINE.tools.shown,
     );
-    let command = super::codex::resident_command_of(&shape, thread, &env)?;
+    let login = walked_login_for(ground, turn.provider, turn.agent, false).await?;
+    let home = login.as_ref().and_then(|login| login.credential.own_home()).map(Path::to_path_buf);
+    let command = super::codex::resident_command_of(&shape, thread, &env, home.as_deref())?;
 
     return Ok(ComposedTurn {
       system_path: system,
@@ -469,7 +475,7 @@ pub async fn compose(
       effort: (!effort.is_empty()).then(|| effort.clone()),
       placement: None,
       window: None,
-      account: None,
+      account: login.map(|login| login.id),
       began: turn.began,
       run_env: Some(env),
       given: Some(serde_json::json!({ "prompt": turn.prompt })),

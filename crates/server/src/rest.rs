@@ -104,8 +104,8 @@ pub async fn rest_until(judging: Judging<'_>, now: i64) -> Result<Option<i64>, R
 
   let mut soonest: Option<i64> = None;
 
-  for id in platform_accounts(judging).await? {
-    match account_rest_until(judging, &id).await?.filter(|until| *until > now) {
+  for account in platform_accounts(judging).await? {
+    match account_rest_until(judging, &account).await?.filter(|until| *until > now) {
       Some(until) => soonest = Some(soonest.map_or(until, |held| held.min(until))),
       None => return Ok(None),
     }
@@ -117,7 +117,7 @@ pub async fn rest_until(judging: Judging<'_>, now: i64) -> Result<Option<i64>, R
 // The enabled logins the deployment's work runs on, whose rests make the deployment's: every login a person or an
 // organisation unit owns, since every run is its owner's; a login that names no owner carries no run and counts for
 // nothing.
-async fn platform_accounts(judging: Judging<'_>) -> Result<Vec<String>, Refusal> {
+async fn platform_accounts(judging: Judging<'_>) -> Result<Vec<claude_accounts::Account>, Refusal> {
   let held = claude_accounts::accounts(judging.db)
     .await
     .map_err(|refused| Refusal::new(refused.status, "accounts-unread", refused.error))?;
@@ -126,9 +126,27 @@ async fn platform_accounts(judging: Judging<'_>) -> Result<Vec<String>, Refusal>
     held
       .into_iter()
       .filter(|account| account.enabled && claude_accounts::owned(account))
-      .map(|account| account.id)
       .collect(),
   )
+}
+
+// The account of an id, none where none is registered under it.
+async fn account_of(judging: Judging<'_>, id: &str) -> Result<Option<claude_accounts::Account>, Refusal> {
+  Ok(
+    claude_accounts::accounts(judging.db)
+      .await
+      .map_err(|refused| Refusal::new(refused.status, "accounts-unread", refused.error))?
+      .into_iter()
+      .find(|one| one.id == id),
+  )
+}
+
+// How long the account of an id rests, nothing where no account is registered under it.
+async fn rest_of_id(judging: Judging<'_>, id: &str) -> Result<Option<i64>, Refusal> {
+  match account_of(judging, id).await? {
+    Some(account) => account_rest_until(judging, &account).await,
+    None => Ok(None),
+  }
 }
 
 /// Why the deployment rests: the service's outage where its own rest stands, a usage limit otherwise.
@@ -138,7 +156,10 @@ pub async fn rest_kind(db: &DatabaseConnection, now: i64) -> Result<&'static str
 
 // How long one account's own limit rest stands, as the one account judgement reads it
 // (`control::claude_accounts`): its own rest, or a window of its own agency keeps read full.
-async fn account_rest_until(judging: Judging<'_>, account: &str) -> Result<Option<i64>, Refusal> {
+async fn account_rest_until(
+  judging: Judging<'_>,
+  account: &claude_accounts::Account,
+) -> Result<Option<i64>, Refusal> {
   crate::control::claude_accounts::rest_until(judging, account)
     .await
     .map_err(|refused| Refusal::new(refused.status, "account-rest-unread", refused.error))
@@ -161,10 +182,10 @@ pub async fn clear_passed_rests(judging: Judging<'_>, now: i64) -> Result<Option
     passed.push(REST_KIND.to_owned());
   }
 
-  for id in platform_accounts(judging).await? {
-    let own_key = format!("{REST_UNTIL}:{id}");
+  for account in platform_accounts(judging).await? {
+    let own_key = format!("{REST_UNTIL}:{}", account.id);
 
-    held.push(account_rest_until(judging, &id).await?);
+    held.push(account_rest_until(judging, &account).await?);
 
     if moment(db, &own_key).await?.is_some_and(|until| until <= now) {
       passed.push(own_key);
@@ -244,8 +265,8 @@ pub async fn watch_silence(ground: &Ground, now: i64) -> Result<(), Refusal> {
   } else {
     let mut windowed = false;
 
-    for id in platform_accounts(judging).await? {
-      windowed |= full_window_until(judging.windows, &id, now).await.is_some();
+    for account in platform_accounts(judging).await? {
+      windowed |= full_window_until(judging.windows, &account, now).await.is_some();
     }
 
     if !windowed {
@@ -283,7 +304,7 @@ pub async fn standing_rest(
   match kind {
     RestKind::Outage => outage_rest(judging.db, now).await,
     RestKind::Limit | RestKind::Refused => {
-      Ok(account_rest_until(judging, account).await?.filter(|until| *until > now))
+      Ok(rest_of_id(judging, account).await?.filter(|until| *until > now))
     }
   }
 }
@@ -300,17 +321,16 @@ pub async fn end_rest(judging: Judging<'_>, now: i64) -> Result<bool, Refusal> {
   settings::forget(db, REST_UNTIL).await?;
   settings::forget(db, REST_KIND).await?;
 
-  for id in platform_accounts(judging).await? {
+  for account in platform_accounts(judging).await? {
+    let id = &account.id;
+
     settings::forget(db, &format!("{REST_UNTIL}:{id}")).await?;
 
     for whose in settings::named(db, &format!("{MODEL_REST}{id}:")).await? {
       settings::forget(db, &format!("{MODEL_REST}{id}:{whose}")).await?;
     }
 
-    let slot = Slot {
-      mode: CLAUDE_CODE_MODE,
-      account: &id,
-    };
+    let slot = account.slot();
     let reading = judging.windows.read(slot).await?;
 
     if reading.windows.iter().any(|kept| kept.window.is_full()) {
@@ -425,7 +445,7 @@ pub async fn write_rest(
       settings::set(db, REST_KIND, "outage").await?;
     }
     RestKind::Limit | RestKind::Refused => {
-      if account_rest_until(judging, account).await?.is_some_and(|standing| standing > now) {
+      if rest_of_id(judging, account).await?.is_some_and(|standing| standing > now) {
         return Ok(false);
       }
 

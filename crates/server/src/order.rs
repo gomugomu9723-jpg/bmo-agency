@@ -414,6 +414,13 @@ pub async fn quota(
     };
   }
 
+  machine_quota(ground, provider, now).await
+}
+
+// What a provider has left by the windows standing under its empty account: the one slot of a provider that
+// holds no logins of agency's, and of one whose runs fall back to the login the machine itself holds while
+// it has none registered.
+async fn machine_quota(ground: &Ground, provider: &dyn Provider, now: i64) -> Quota {
   let reading = ground
     .windows
     .read(Slot {
@@ -456,7 +463,15 @@ async fn logins_quota(
   now: i64,
 ) -> Quota {
   let judging = Judging::of(ground);
-  let Ok(open) = claude_accounts::walk_for_user(judging, user, model).await else {
+
+  // A provider whose runs fall back to the login the machine itself holds, and that has none registered,
+  // goes out there, so its quota is the one slot that login's windows stand in (docs/cache-fallback.md,
+  // 「A provider that holds logins」).
+  if !claude_accounts::walks_accounts(&ground.db, provider.name()).await.unwrap_or(true) {
+    return machine_quota(ground, provider, now).await;
+  }
+
+  let Ok(open) = claude_accounts::walk_for_user(judging, provider.name(), user, model).await else {
     return Quota::default();
   };
   let mut best: Option<Quota> = None;

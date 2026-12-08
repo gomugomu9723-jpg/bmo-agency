@@ -593,6 +593,7 @@ async fn a_gone_named_session_on_a_gateway_road_opens_the_fresh_one_on_the_words
     placement: None,
   };
   let step = Step {
+    account: None,
     provider: "registered".into(),
     model: TAKEN.into(),
     effort: "high".into(),
@@ -661,6 +662,7 @@ async fn a_gone_named_session_on_a_claude_code_road_opens_the_fresh_one_on_the_w
     &ground.machine(),
     &apart_run(home.path(), "Do stage two now.", Some("s-gone"), Some(carried)),
     &Step {
+      account: None,
       provider: "claude-code".into(),
       model: "claude-sonnet-5".into(),
       effort: "high".into(),

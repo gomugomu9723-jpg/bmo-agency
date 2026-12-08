@@ -24,7 +24,7 @@ use harness_providers::claude_code::ClaudeCode;
 use policy::run_lines::RUN_LINES;
 
 use super::claude::{Command, Runs, Session, command_env, handed, line_environment};
-use super::codex::{Shape, resident_command_of};
+use super::codex::{Shape, codex_home, resident_command_of};
 use super::dsh::Composed;
 use super::openrouter::resident_command;
 use super::ordered::Ordered;
@@ -1466,7 +1466,11 @@ pub async fn compose_stand_in(
         &run.tools_shown,
         &run.tools_allowed,
       );
-      let command = resident_command_of(&shape, thread.as_deref(), &env)?;
+      // The run goes out on the login its road's walk chose, named by that login's own file, so one
+      // account's sign-in never answers for another's road (docs/cache-fallback.md, 「A provider that holds
+      // logins」).
+      let home = codex_home(ground, step.account.as_deref()).await;
+      let command = resident_command_of(&shape, thread.as_deref(), &env, home.as_deref())?;
 
       Ok(ComposedTurn {
         given: Some(described("input", true, thread.as_deref(), &env)),

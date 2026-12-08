@@ -13,7 +13,7 @@ import { scratchDir } from "@agency/test-support/scratch";
 import type { AgentAccount, HarnessRun } from "@agency/agent/harness";
 
 // An endpoint account is Claude Code run against another provider's Anthropic-compatible endpoint
-// (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」). Two things follow from
+// (docs/cache-fallback.md, 「A provider that holds logins」). Two things follow from
 // where it stands: the environment the program is handed names that endpoint and nothing else, and
 // the program stays on the Claude Code road even though its requests go somewhere else
 // (docs/agent-control.md, 「The registered models through Claude Code on the gateway」).

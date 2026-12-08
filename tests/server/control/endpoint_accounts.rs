@@ -1,4 +1,4 @@
-//! An endpoint account (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」): added and
+//! An endpoint account (docs/cache-fallback.md, 「A provider that holds logins」): added and
 //! read back as its kind, open while it is on, its key file is there and not empty and no rest stands on
 //! it, its mark lifted by its key written again or by the owner changing it, never asked of the window
 //! reader, and passed over by a turn that does not take it — a warm ping, or a run on a work node — with
@@ -69,10 +69,10 @@ impl Logins {
       ..Owning::default()
     };
 
-    add_owned(logins.scratch.db(), "main", &directory, BasePromptGiven::Keep, &owning)
+    add_owned(logins.scratch.db(), "claude-code", "main", &directory, BasePromptGiven::Keep, &owning)
       .await
       .unwrap();
-    add_owned(logins.scratch.db(), "deep", &endpoint, BasePromptGiven::Keep, &owning)
+    add_owned(logins.scratch.db(), "claude-code", "deep", &endpoint, BasePromptGiven::Keep, &owning)
       .await
       .unwrap();
 
@@ -93,7 +93,12 @@ impl Logins {
       data_root: std::path::Path::new("/nonexistent"),
     };
 
-    open_accounts(judging).await.unwrap().into_iter().map(|account| account.id).collect()
+    open_accounts(judging, "claude-code")
+      .await
+      .unwrap()
+      .into_iter()
+      .map(|account| account.id)
+      .collect()
   }
 
   async fn deep(&self) -> Account {
@@ -324,9 +329,14 @@ async fn an_endpoints_refusal_marks_or_rests_its_account_and_the_walk_moves_on()
     };
     let rest = count("rest_until:deep".to_owned()).await;
     let model_rest = count(format!("model_rest:deep:{MODEL}")).await;
-    let walk = walk_for_user(Judging::of(&ground), Some(crate::support::grounds::SEED_OWNER), Some(MODEL))
-      .await
-      .unwrap();
+    let walk = walk_for_user(
+      Judging::of(&ground),
+      "claude-code",
+      Some(crate::support::grounds::SEED_OWNER),
+      Some(MODEL),
+    )
+    .await
+    .unwrap();
 
     // Either way the account is closed to the next run on the model.
     assert_eq!(walk.into_iter().map(|account| account.id).collect::<Vec<_>>(), ["main"], "{said}");

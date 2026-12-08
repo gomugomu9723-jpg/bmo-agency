@@ -19,8 +19,55 @@ use crate::{
 
 pub struct ClaudeCode;
 
+/// The variable the CLI reads its configuration directory from, which a run on a login is handed its home in.
+pub const CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+
+/// The file under a configuration directory the CLI keeps the login itself in.
+pub const CREDENTIAL_FILE: &str = ".credentials.json";
+
 // The word a model's name follows `claude-` with.
 static FAMILY: LazyLock<Regex> = LazyLock::new(|| Regex::new("^claude-([a-z]+)").expect("a pattern"));
+
+// Every moment a credential file states under a name that speaks of expiring and that `named` takes, in epoch
+// milliseconds: a number small enough to be seconds is read as seconds. Nothing of the file's body is kept.
+fn expiries(value: &Value, found: &mut Vec<f64>, named: &dyn Fn(&str) -> bool) {
+  match value {
+    Value::Object(fields) => {
+      for (name, held) in fields {
+        let name = name.to_lowercase();
+
+        if let Some(number) = held.as_f64()
+          && name.contains("expir")
+          && named(&name)
+          && number > 1_000_000_000.0
+        {
+          found.push(if number > 1_000_000_000_000.0 { number } else { number * 1000.0 });
+        }
+
+        expiries(held, found, named);
+      }
+    }
+    Value::Array(items) => {
+      for held in items {
+        expiries(held, found, named);
+      }
+    }
+    _ => {}
+  }
+}
+
+// Whether a credential file holds something to renew itself with: a name that speaks of refreshing with a
+// value under it, which is never read.
+fn renews(value: &Value) -> bool {
+  match value {
+    Value::Object(fields) => fields.iter().any(|(name, held)| {
+      (name.to_lowercase().contains("refresh") && held.as_str().is_some_and(|text| !text.is_empty()))
+        || renews(held)
+    }),
+    Value::Array(items) => items.iter().any(renews),
+    _ => false,
+  }
+}
 
 impl ClaudeCode {
   /// The program's executable, as every line of it starts it.
@@ -237,6 +284,52 @@ impl Provider for ClaudeCode {
   // A directory account's login home holds the CLI's own state file, as its policy file names it.
   fn login_home_mark(&self) -> Option<&'static str> {
     Some(CLAUDE_CODE.login.home_mark.as_str())
+  }
+
+  // A run is handed the login's home in the variable the CLI reads its configuration directory from.
+  fn login_home_var(&self) -> Option<&'static str> {
+    Some(CONFIG_DIR)
+  }
+
+  // The CLI keeps the login itself beside its state file, in the home.
+  fn login_credential_file(&self) -> Option<&'static str> {
+    Some(CREDENTIAL_FILE)
+  }
+
+  // A login of it is reached by a configuration directory, a long-lived token, another provider's
+  // Anthropic-compatible endpoint, or Anthropic's own API on a key.
+  fn credential_kinds(&self) -> &'static [&'static str] {
+    &["directory", "token", "endpoint", "api-key"]
+  }
+
+  // A directory account is signed in through the CLI's own login screen under that directory, and a token
+  // account by the CLI issuing a token into its file; an endpoint or `api-key` account holds no login to
+  // sign in, its key being written by the owner.
+  fn sign_in_command(&self, kind: &str, path: &str) -> Option<String> {
+    let wording = &CLAUDE_CODE.login;
+
+    match kind {
+      "directory" => Some(wording.directory_command.replace("{path}", path)),
+      "token" => Some(wording.token_command.replace("{path}", path)),
+      _ => None,
+    }
+  }
+
+  // The CLI's credential file states its moments under names of its own choosing, so they are looked for as
+  // shapes rather than as fields: the earliest moment stated anywhere in it, the earliest stated under a name
+  // that speaks of refreshing, and whether anything under such a name holds a value.
+  fn login_moments(&self, held: &Value) -> crate::LoginMoments {
+    let mut every = Vec::new();
+    let mut refreshing = Vec::new();
+
+    expiries(held, &mut every, &|_| true);
+    expiries(held, &mut refreshing, &|name| name.contains("refresh"));
+
+    crate::LoginMoments {
+      expires_at: every.into_iter().reduce(f64::min),
+      renewal_ends_at: refreshing.into_iter().reduce(f64::min),
+      renews: renews(held),
+    }
   }
 
   // Its transcripts under the home's projects, as its policy file names them, the digests its cache diagnosis

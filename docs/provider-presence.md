@@ -44,7 +44,7 @@ flowchart TD
 ## Whether a provider can answer here
 
 - **Claude Code** always can: whether a road's account answers is the account judgement
-  (`docs/cache-fallback.md`, 「The Claude Code provider's accounts」).
+  (`docs/cache-fallback.md`, 「A provider that holds logins」).
 - **Codex** can where its executable stands on the asking process's PATH and an account is signed in to it,
   which the login file under the process's home says: the account is signed in once, outside agency, and no
   key of its own is stored or passed. An executable that stands with no account signed in says so as a reason

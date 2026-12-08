@@ -277,7 +277,7 @@ person's run goes out inside its road is `docs/supply.md`.
   | Provider | Levels | Thinking off | Thinking on |
   |---|---|---|---|
   | Claude Code | those the model's catalogue entry names, every level where it names none | `MAX_THINKING_TOKENS=0` | the line's own |
-  | Codex | `low` to `max`, as the backend's effort through Claude Code's effort word | effort `low` | the line's own |
+  | Codex | `none` to `ultra`, as the CLI's own reasoning effort | effort `low` | the line's own |
   | OpenRouter | `low` to `xhigh`, as the backend's effort through Claude Code's effort word | reasoning off | the line's own |
   | DeepSeek | `low` to `max`, as the backend's effort through Claude Code's effort word | effort `none`, reasoning off | the model's own |
   | Registered models | none | effort `no-thinking` | effort `thinking` |

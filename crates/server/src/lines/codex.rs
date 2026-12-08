@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use agent_host::place::ResidentCommand;
 use indexmap::IndexMap;
+use policy::providers::codex::CODEX;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -277,8 +278,22 @@ pub fn resident_command(
   run: &StandInRun,
   thread: Option<&str>,
   env: &BTreeMap<String, String>,
+  home: Option<&Path>,
 ) -> Result<ResidentCommand, Refusal> {
-  resident_command_of(&Shape::of_worker(run), thread, env)
+  resident_command_of(&Shape::of_worker(run), thread, env, home)
+}
+
+/// The home a run goes out under for the login `account` names: that account's own, and none where the step
+/// names no login or no account of Codex's is registered under it, in which case the program takes the
+/// machine's own home as it always did.
+pub async fn codex_home(ground: &crate::places::Ground, account: Option<&str>) -> Option<PathBuf> {
+  let account = account.filter(|id| !id.is_empty())?;
+  let held = crate::control::claude_accounts::accounts(&ground.db).await.ok()?;
+
+  held
+    .into_iter()
+    .find(|one| one.id == account && one.provider == PROVIDER)
+    .and_then(|one| one.credential.own_home().map(Path::to_path_buf))
 }
 
 /// The command a run's Codex program stands on, by the run's shape: on the thread it resumes where it has
@@ -288,6 +303,7 @@ pub fn resident_command_of(
   shape: &Shape,
   thread: Option<&str>,
   env: &BTreeMap<String, String>,
+  home: Option<&Path>,
 ) -> Result<ResidentCommand, Refusal> {
   let env: BTreeMap<String, String> = env
     .iter()
@@ -316,11 +332,14 @@ pub fn resident_command_of(
   args.extend(config("check_for_update_on_startup", json!(false)));
   args.extend(config("features.hooks", json!(false)));
 
+  // The login the run goes out on is named by its file alone: the home the program itself runs under is
+  // agency's own for that login, which the door makes and names as it stands the program
+  // (docs/agent-control.md).
   Ok(ResidentCommand {
     args,
     cwd: PathBuf::from(&shape.cwd),
+    login_file: home.map(|home| home.join(&CODEX.login.credential_file)),
     env,
-    login_file: None,
   })
 }
 
@@ -332,8 +351,9 @@ pub fn exec_command(
   thread: Option<&str>,
   prompt: &str,
   env: &BTreeMap<String, String>,
+  home: Option<&Path>,
 ) -> Result<Command, Refusal> {
-  exec_command_of(&Shape::of_worker(run), run.keep_session, thread, prompt, env)
+  exec_command_of(&Shape::of_worker(run), run.keep_session, thread, prompt, env, home)
 }
 
 /// The command a run of `exec` is, by the run's shape: every gate of Codex's own put aside where the shape
@@ -346,6 +366,7 @@ pub fn exec_command_of(
   thread: Option<&str>,
   prompt: &str,
   env: &BTreeMap<String, String>,
+  home: Option<&Path>,
 ) -> Result<Command, Refusal> {
   let mut args = vec![PROGRAM.to_owned(), "exec".to_owned()];
 
@@ -390,10 +411,18 @@ pub fn exec_command_of(
   args.extend(thread.map(str::to_owned));
   args.push("-".to_owned());
 
+  let mut env = env.clone();
+
+  // The run goes out on the login its road's walk chose, under that account's own home, so no other
+  // account's sign-in answers for it (docs/cache-fallback.md, 「A provider that holds logins」).
+  if let Some(home) = home {
+    env.insert(CODEX.login.home_variable.clone(), home.to_string_lossy().into_owned());
+  }
+
   Ok(Command {
     args,
     cwd: shape.cwd.clone(),
-    env: env.clone(),
+    env,
     stdin: Some(prompt.to_owned()),
   })
 }

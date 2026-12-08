@@ -9,6 +9,7 @@ pub struct Codex {
   #[serde(flatten)]
   pub declared: Declared,
   pub presence: Presence,
+  pub login: Login,
   pub catalogue: Catalogue,
   pub cache: Cache,
   pub usage: Usage,
@@ -65,6 +66,20 @@ pub struct Presence {
   pub login_file: String,
   pub logged_out_code: String,
   pub logged_out: String,
+}
+
+/// How each account of it holds its own sign-in (docs/cache-fallback.md, 「A provider that holds logins」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Login {
+  /// The variable a run on a login is handed that login's home in.
+  pub home_variable: String,
+  /// The file under a login home the sign-in itself stands in.
+  pub credential_file: String,
+  /// The entry a login home holds, by which a folder of saved values is told as one.
+  pub home_mark: String,
+  /// The one command a person runs to sign an account in again, its home standing in for `{path}`.
+  pub sign_in_command: String,
 }
 
 /// How the catalogue bundled with the executable is asked for, and how long it is given.

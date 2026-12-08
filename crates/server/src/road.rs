@@ -602,6 +602,24 @@ async fn step(
     });
   }
 
+  // A provider whose runs fall back to the login the machine itself holds, and that has none registered,
+  // goes out there naming no account, as every run of it did before one was added (docs/cache-fallback.md,
+  // 「A provider that holds logins」).
+  if provider.holds_logins() && !claude_accounts::walks_accounts(db, name).await.map_err(refused)? {
+    if !quota.has {
+      return cannot(Closed {
+        reopens_at: quota.resets_at,
+        ..Closed::plain(name, no_quota(&quota))
+      });
+    }
+
+    return Ok(step(Answer::Can(Road {
+      provider: name.to_owned(),
+      model: entry.model.clone(),
+      account: None,
+    })));
+  }
+
   let account = if provider.holds_logins()
     && let Some(id) = &entry.account
   {
@@ -1018,7 +1036,7 @@ async fn named_login(
   let judging = Judging::of(ground);
   let refused = |refused: crate::control::Refused| refused.error;
   let accounts = claude_accounts::accounts(&ground.db).await.map_err(refused)?;
-  let Some(account) = accounts.into_iter().find(|one| one.id == id) else {
+  let Some(account) = accounts.into_iter().find(|one| one.id == id && one.provider == name) else {
     return Ok(Err(Closed {
       account: Some(id.to_owned()),
       ..Closed::plain(name, format!("{}: no account {id} is registered", ROADS.reasons.no_login))
@@ -1061,7 +1079,9 @@ async fn logins(
 ) -> Result<Result<Option<String>, Closed>, String> {
   let judging = Judging::of(ground);
   let refused = |refused: crate::control::Refused| refused.error;
-  let open = claude_accounts::walk_for_user(judging, ask.user, Some(model)).await.map_err(refused)?;
+  let open = claude_accounts::walk_for_user(judging, name, ask.user, Some(model))
+    .await
+    .map_err(refused)?;
 
   if !open.is_empty() {
     if !quota.has {
@@ -1074,7 +1094,7 @@ async fn logins(
     return Ok(Ok(quota.account.clone().or_else(|| open.first().map(|first| first.id.clone()))));
   }
 
-  let carried = claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), ask.user)
+  let carried = claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), name, ask.user)
     .await
     .map_err(refused)?;
 

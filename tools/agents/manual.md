@@ -27,7 +27,7 @@ role's own back):
 Its roads are never written whole in `fields`, which change its first road alone: add, change, remove and move
 them one at a time with `agent_road_add`, `agent_road_set`, `agent_road_remove` and `agent_road_move` (the routes
 `POST /role-agents/{name}/roads`, `PATCH` and `DELETE /role-agents/{name}/roads/{position}` and
-`POST /role-agents/{name}/roads/{position}/move`). A road on Claude Code names its `account`.
+`POST /role-agents/{name}/roads/{position}/move`). A road on a provider that holds logins — Claude Code, Codex — names its `account`, one of that provider's own.
 
 A change holds from the next run: a run already let in finishes on the agent as it stood.
 

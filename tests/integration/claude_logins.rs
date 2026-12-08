@@ -1,5 +1,5 @@
 //! The one judgement every Claude run is offered a login by, on a scratch store of the test's own and the
-//! windows agency keeps in it (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」): a
+//! windows agency keeps in it (docs/cache-fallback.md, 「A provider that holds logins」): a
 //! login whose window is kept full is closed while the reading stands and not once it is stale, a run none of whose
 //! logins answers goes out on none, a full window rests the login it was met on and no other, one model's
 //! limit rests that model on its login and no other model, a login whose usage credits pay left open past its
@@ -17,7 +17,7 @@ use crate::integration::common;
 use crate::support::rows::supervisor;
 
 use agency_server::control::claude_accounts::{
-  Account, CREDENTIAL_FILE, Judging, open_accounts, rest_until, walk_for_user,
+  Account, CREDENTIAL_FILE, Judging, accounts, open_accounts, rest_until, walk_for_user,
 };
 use agency_server::lines::claude::{Runs, account_env};
 use std::sync::{Arc, Mutex};
@@ -112,6 +112,16 @@ impl Bench {
     Judging::of(&self.ground)
   }
 
+  // One registered account by its id, as the rest and window readers take it.
+  async fn account(&self, id: &str) -> Account {
+    accounts(self.scratch.db())
+      .await
+      .unwrap()
+      .into_iter()
+      .find(|one| one.id == id)
+      .unwrap_or_else(|| panic!("no account {id} is registered"))
+  }
+
   fn walking(&self) -> Walking<'_> {
     self.walking_on(FABLE)
   }
@@ -136,7 +146,7 @@ impl Bench {
   }
 
   async fn walk(&self) -> Vec<String> {
-    walk_for_user(self.judging(), Some(crate::support::grounds::SEED_OWNER), None)
+    walk_for_user(self.judging(), "claude-code", Some(crate::support::grounds::SEED_OWNER), None)
       .await
       .unwrap()
       .into_iter()
@@ -146,7 +156,7 @@ impl Bench {
 
   // The logins a run on a model is offered now.
   async fn walk_on(&self, model: &str) -> Vec<String> {
-    walk_for_user(self.judging(), Some(crate::support::grounds::SEED_OWNER), Some(model))
+    walk_for_user(self.judging(), "claude-code", Some(crate::support::grounds::SEED_OWNER), Some(model))
       .await
       .unwrap()
       .into_iter()
@@ -419,7 +429,7 @@ async fn a_run_none_of_whose_logins_answers_goes_out_on_none() {
     )
     .await;
 
-  assert!(open_accounts(bench.judging()).await.unwrap().is_empty());
+  assert!(open_accounts(bench.judging(), "claude-code").await.unwrap().is_empty());
 
   let mut turn = Turn::full_on(vec![]);
   let walked =
@@ -532,7 +542,7 @@ async fn a_login_ceiling_the_windows_confirm_rests_the_login_and_no_other_limit_
     on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut turn).await,
     Ok("default".to_owned())
   );
-  assert_eq!(rest_until(bench.judging(), "main").await.unwrap(), Some(resets));
+  assert_eq!(rest_until(bench.judging(), &bench.account("main").await).await.unwrap(), Some(resets));
   assert_eq!(bench.setting(&format!("model_rest:main:{FABLE}")).await, None);
   assert_eq!(bench.walk_on(OPUS).await, ["default"]);
 
@@ -680,7 +690,10 @@ async fn a_moment_in_milliseconds_is_kept_and_read_as_its_second() {
     .unwrap();
 
   assert_eq!(bench.setting("rest_until:main").await, Some((at + HOUR).to_string()));
-  assert_eq!(rest_until(bench.judging(), "main").await.unwrap(), Some(at + HOUR));
+  assert_eq!(
+    rest_until(bench.judging(), &bench.account("main").await).await.unwrap(),
+    Some(at + HOUR)
+  );
 
   bench
     .scratch
@@ -690,7 +703,10 @@ async fn a_moment_in_milliseconds_is_kept_and_read_as_its_second() {
     )
     .await;
 
-  assert_eq!(rest_until(bench.judging(), "default").await.unwrap(), Some(at + 2 * HOUR));
+  assert_eq!(
+    rest_until(bench.judging(), &bench.account("default").await).await.unwrap(),
+    Some(at + 2 * HOUR)
+  );
   assert_eq!(rest::rest_until(bench.judging(), at).await.unwrap(), Some(at + HOUR));
   assert_eq!(rest::seconds_of(((at + HOUR) * 1000) as f64), (at + HOUR) as f64);
 }
@@ -971,7 +987,7 @@ async fn near_its_end() -> Bench {
 #[tokio::test]
 async fn a_second_run_goes_out_after_the_renewal_not_after_the_first_run_s_turn() {
   let bench = near_its_end().await;
-  let main = walk_for_user(bench.judging(), Some(crate::support::grounds::SEED_OWNER), None)
+  let main = walk_for_user(bench.judging(), "claude-code", Some(crate::support::grounds::SEED_OWNER), None)
     .await
     .unwrap()
     .into_iter()
@@ -1338,12 +1354,13 @@ impl Attempt<String> for Handed {
 impl Bench {
   // `main`'s token for the work nodes, kept where this machine keeps it.
   async fn node_token(&self) {
-    let main = walk_for_user(self.judging(), Some(crate::support::grounds::SEED_OWNER), None)
-      .await
-      .unwrap()
-      .into_iter()
-      .find(|one| one.id == "main")
-      .unwrap();
+    let main =
+      walk_for_user(self.judging(), "claude-code", Some(crate::support::grounds::SEED_OWNER), None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|one| one.id == "main")
+        .unwrap();
     let file = main.node_token_file(self.data.path()).unwrap();
 
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();

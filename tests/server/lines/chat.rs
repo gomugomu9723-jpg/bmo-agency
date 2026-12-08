@@ -1186,6 +1186,7 @@ async fn launched_supervisor(scratch: &Scratch, home: &Path) -> Launched {
     placement: None,
   };
   let step = agency_server::stand_in::Step {
+    account: None,
     provider: "deepseek".into(),
     model: "deepseek-flash".into(),
     effort: "high".into(),
