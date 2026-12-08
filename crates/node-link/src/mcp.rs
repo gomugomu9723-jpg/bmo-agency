@@ -23,9 +23,6 @@ pub const MCP_FILE: &str = "mcp.toml";
 /// The file beside a version's made manifest naming each entry's server tool, by the entry's name.
 pub const MCP_TOOLS: &str = "mcp-tools.json";
 
-/// The folder a version's made manifest writes its entries' input schemas in.
-const SCHEMAS: &str = "schemas";
-
 /// The namespace and the capability every entry of a personal tool stands in.
 const NAMESPACE: &str = "my";
 const CAPABILITY: &str = "my.own";
@@ -263,7 +260,8 @@ struct MadeEntry {
 /// The manifest a version of the server is described by, made from the tools it listed: one entry a tool, in the
 /// namespace `my`, named as the tool host names a listed tool's entry, the first of two taking one name keeping it;
 /// its title the tool's, else its annotations'; its description the tool's, else its title, else its name; and its
-/// input schema the tool's, written beside it. Its `[permissions]` are what the version asks for. Refused where no
+/// input schema the tool's, written beside the manifest as `<entry>.json`, since a manifest names its schema
+/// beside itself and never through a folder. Its `[permissions]` are what the version asks for. Refused where no
 /// tool is left to make an entry of.
 pub fn made(file: &McpFile, listed: &[Tool]) -> Result<Made, String> {
   let mut entries = Vec::new();
@@ -289,7 +287,7 @@ pub fn made(file: &McpFile, listed: &[Tool]) -> Result<Made, String> {
       .filter(|description| !description.trim().is_empty())
       .or_else(|| title.clone())
       .unwrap_or_else(|| own.clone());
-    let input = format!("{SCHEMAS}/{name}.json");
+    let input = format!("{name}.json");
     let schema = serde_json::to_string_pretty(&Value::Object((*tool.input_schema).clone()))
       .map_err(|why| format!("the input schema of its tool {own} could not be written: {why}"))?;
 

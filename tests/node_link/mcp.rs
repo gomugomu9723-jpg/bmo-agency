@@ -299,10 +299,7 @@ fn local_server_placed_and_called(machine: &Machine) {
   let mut paths: Vec<&String> = files.keys().collect();
 
   paths.sort();
-  assert_eq!(
-    paths,
-    ["schemas/lose.json", "schemas/read_key.json", "schemas/sum_week.json", "tool.toml"]
-  );
+  assert_eq!(paths, ["lose.json", "read_key.json", "sum_week.json", "tool.toml"]);
 
   let manifest: toml::Table = files["tool.toml"].as_str().unwrap().parse().unwrap();
 
@@ -327,15 +324,17 @@ fn local_server_placed_and_called(machine: &Machine) {
   for entry in entries {
     assert_eq!(entry["namespace"].as_str(), Some("my"));
     assert_eq!(entry["capabilities"].as_array().unwrap(), &[toml::Value::from("my.own")]);
-    assert_eq!(
-      entry["input"].as_str().unwrap(),
-      format!("schemas/{}.json", entry["name"].as_str().unwrap())
-    );
+    // A manifest names its schema beside itself, never through a folder, so the tool host takes the version
+    // in (the tool host's `docs/api.md`, 「`[[entry]]`」).
+    let input = entry["input"].as_str().unwrap();
+
+    assert_eq!(input, format!("{}.json", entry["name"].as_str().unwrap()));
+    assert!(!input.contains('/'), "{input}");
   }
 
   assert_eq!(manifest["permissions"]["secrets"].as_array().unwrap(), &[toml::Value::from("team-key")]);
 
-  let schema: Value = serde_json::from_str(files["schemas/sum_week.json"].as_str().unwrap()).unwrap();
+  let schema: Value = serde_json::from_str(files["sum_week.json"].as_str().unwrap()).unwrap();
 
   assert_eq!(schema["properties"]["days"]["type"], "integer");
 

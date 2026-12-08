@@ -819,7 +819,7 @@ async fn the_administrator_installs_in_their_own_company_alone() {
 // with what it wants, and writes every ask down.
 const TRACKER: &str = "[server]\nname = \"tracker\"\ntitle = \"Tracker\"\ndescription = \"Reads the team's issues.\"\ntransport = \"remote\"\nurl = \"https://mcp.example.com/mcp\"\nauth = \"bearer\"\nsecret = \"tracker_token\"\n";
 
-const TRACKER_MANIFEST: &str = "[tool]\nname = \"tracker\"\nprotocol = 1\nrun = [\"/.bmo/node-link\", \"mcp\"]\n\n[[entry]]\nnamespace = \"my\"\nname = \"list_issues\"\ndescription = \"Lists the issues.\"\ninput = \"schemas/list_issues.json\"\ncapabilities = [\"my.own\"]\n\n[permissions]\nnetwork = [\"mcp.example.com\"]\nsecrets = [\"tracker_token\"]\n";
+const TRACKER_MANIFEST: &str = "[tool]\nname = \"tracker\"\nprotocol = 1\nrun = [\"/.bmo/node-link\", \"mcp\"]\n\n[[entry]]\nnamespace = \"my\"\nname = \"list_issues\"\ndescription = \"Lists the issues.\"\ninput = \"list_issues.json\"\ncapabilities = [\"my.own\"]\n\n[permissions]\nnetwork = [\"mcp.example.com\"]\nsecrets = [\"tracker_token\"]\n";
 
 type RunnerAsks = Arc<Mutex<Vec<Value>>>;
 
@@ -845,7 +845,7 @@ fn serve_mcp_runner(socket: &Path, asks: RunnerAsks) {
         json!({ "t": "received" })
       } else if asked["place"].get("secrets").is_some() {
         json!({ "t": "placed", "version": "v1", "files": {
-          "tool.toml": TRACKER_MANIFEST, "schemas/list_issues.json": "{\"type\": \"object\"}"
+          "tool.toml": TRACKER_MANIFEST, "list_issues.json": "{\"type\": \"object\"}"
         } })
       } else if asked.get("place").is_some() {
         json!({ "t": "wants", "network": ["mcp.example.com"], "secrets": ["tracker_token"] })

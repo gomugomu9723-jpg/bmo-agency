@@ -731,7 +731,8 @@ it with `bmo/app_put`.
     ["/.bmo/node-link", "mcp"]`; one `[[entry]]` a listed tool, in the namespace `my`, named as the tool host makes a
     listed tool's name into an entry's (the tool host's `docs/api.md`, 「How a listed tool reads as an entry」), the
     first of two taking one name keeping it, with `capabilities = ["my.own"]`, its title and its description as that
-    rule reads them, and `input = "schemas/<entry>.json"`, the tool's input schema written there; and
+    rule reads them, and `input = "<entry>.json"`, the tool's input schema written beside the manifest, where a
+    manifest names its schema and nowhere else (the tool host's `docs/api.md`, 「`[[entry]]`」); and
     `[permissions]`, what the version asks for. Beside it, `mcp-tools.json`, each entry's name to the server's own
     name of the tool. A listing that fails, or lists nothing, refuses the place, and the version staged is taken away;
   - the description answered is that manifest and its schemas, so the put at home is an app's.
