@@ -279,7 +279,7 @@ async fn logins(ground: &Ground, acting: Acting) -> Result<Outcome, Refused> {
 /// used here at all — a program that is not installed, or installed and signed in to no account, is a road
 /// with no source (docs/provider-presence.md).
 fn program(ground: &Ground, acting: Acting, road: &str) -> Outcome {
-  let answers = matches!(acting, Acting::Platform | Acting::Administrator(_))
+  let answers = acting == Acting::Platform
     && named(road).is_ok_and(|provider| provider.missing(&ground.machine()).is_none());
 
   if answers { Outcome::Answers } else { Outcome::NoSource }
