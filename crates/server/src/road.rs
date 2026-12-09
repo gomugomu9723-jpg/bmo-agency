@@ -137,9 +137,8 @@ pub struct Closed {
   pub account: Option<String>,
   pub reason: String,
   /// Whether the reason is no clear one, which an agent's fallback does not stand in for and which a job waits
-  /// for instead (docs/role-agents.md, 「An agent's fallback roads」): a block a failure of no clear kind left, an
-  /// outage, and a provider holding logins with none registered that carries the run, which only a person
-  /// settles.
+  /// for instead (docs/role-agents.md, 「An agent's roads」): a block a failure of no clear kind left, an outage,
+  /// and a provider holding logins with none registered for whom the run is for, which only a person settles.
   #[serde(skip)]
   pub unclear: bool,
   #[serde(skip)]
@@ -276,7 +275,7 @@ impl Resolution {
   }
 
   /// Whether every road the walk closed was closed for a clear reason, read before anything went out
-  /// (docs/role-agents.md, 「An agent's fallback roads」).
+  /// (docs/role-agents.md, 「An agent's roads」).
   pub fn clear(&self) -> bool {
     self.closed().iter().all(|closed| !closed.unclear)
   }
@@ -1101,14 +1100,22 @@ async fn logins(
   let carried = claude_accounts::carried_for_run(judging, name, ask.user).await.map_err(refused)?;
 
   // A run whose owner holds no login of it, and none lent to them, is refused: it never goes out on a login that is
-  // not theirs, nor on the machine's own in its place. No login registered to carry the run is no clear reason —
-  // no road failed and nothing was read of one — but a gap only a person settles, by registering a login for
-  // that owner or by giving a registered one an owner, so the row waits for its road rather than falling to the
-  // next (docs/role-agents.md, 「An agent's fallback roads」).
+  // not theirs, nor on the machine's own in its place. For a run that has an owner this is no clear reason — no
+  // road failed and nothing was read of one — but a gap only a person settles, by registering a login for that
+  // owner or by giving a registered one an owner, so the row waits for its road rather than falling to the next.
+  // A run no person and no unit stands behind is carried by no login of this provider at all and there is nothing
+  // for a person to settle, so its road is closed for a clear reason and the road under it may take it
+  // (docs/role-agents.md, 「An agent's roads」; docs/supply.md, 「Who owns a login」).
   if carried.is_empty() {
+    let nobody = matches!(ask.user, claude_accounts::Carrying::Nobody);
+    let reason = match nobody {
+      true => &ROADS.reasons.nobody_behind,
+      false => &ROADS.reasons.none_carried,
+    };
+
     return Ok(Err(Closed {
-      unclear: true,
-      ..Closed::plain(name, &ROADS.reasons.none_carried)
+      unclear: !nobody,
+      ..Closed::plain(name, reason)
     }));
   }
 

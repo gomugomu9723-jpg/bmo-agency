@@ -272,6 +272,20 @@ platform pays for takes it.
   run nobody stands behind carries no login, and a road holding logins refuses it rather than send it out on the
   machine's own login.
 - **Another's login is used only by the relations or a lending mark** (「The lendable accounts」 below).
+- **A job goes on for whom its runs went out.** Whom a job is for is read off the seat it runs on and its holder as
+  each of its runs opens, and either can stop naming an owner while the job runs — a seat withdrawn, a holder gone —
+  so a job that has already run for someone keeps running for them, read off its own runs in the ledger, rather than
+  standing behind nobody at its next stage.
+- **A road holding logins is judged for every source the run could take.** The judgement is read before the run's
+  supply chooses its source, so it asks for the person's own logins and those lent to them together, and never
+  closes a road that a source the run may take would carry. The run itself then walks the logins of the source its
+  supply chose, which is open only where one of them answers.
+- **A road no registered login of the run's owner carries is waited for, never left for the road under it.** Nothing
+  failed and nothing was read of the road: only a person settles it, by registering a login for that owner or by
+  giving a registered one an owner, so the row waits with that reason rather than falling onto an agent's next road
+  (`docs/role-agents.md`, 「An agent's roads」). A run no person and no unit stands behind is another matter: no login
+  of such a provider is ever offered it and no person settles that, so its road closes for a clear reason and the
+  road under it may take the run.
 - **A road naming a login offers it only to a run that may go out on it:** its person's own, one of another's they
   may use, or their unit's. A road a seat or a supervisor of another account carries that names a login of
   someone else's offers nothing, and the run goes on to its next road, so no road copied from a declaration, nor

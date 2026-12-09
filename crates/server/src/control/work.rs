@@ -2932,15 +2932,14 @@ async fn fallback_written(ground: &Ground, job: i64, fallback: &crate::order::En
   .await;
 }
 
-/// The first road of the job's own agent on the model its item names, its login with it: the road a job that stands
-/// on none goes out on first. The item's model alone is read off the first agent of the role by name, whose login
-/// need not be the job's own agent's, so a job asked on it would move onto its own road on its first turn and open
-/// that turn on a handoff (docs/role-agents.md, 「An agent's roads」). None where the item names no model or the
-/// agent holds no road on it.
-/// The logins a job's runs walk: its seat's owner's, none where its seat is gone or names no owner.
+/// The unit a job's runs stand under in the ledger and its lines in its log: its number after `job-`.
+fn run_unit(job: i64) -> String {
+  format!("job-{job}")
+}
+
 /// Whom a job's runs are for, whose logins alone its roads walk (docs/supply.md, 「Who owns a login」): the owner of the
-/// seat it runs on, else the account or the unit its holder, the supervisor or the seat that holds it, acts for;
-/// nobody's where neither names an owner.
+/// seat it runs on, else the account or the unit its holder, the supervisor or the seat that holds it, acts for,
+/// else whom its own runs have been going out for; nobody's where none of the three names an owner.
 async fn job_carrying(
   ground: &Ground,
   job: i64,
@@ -2951,7 +2950,21 @@ async fn job_carrying(
     None => crate::control::claude_accounts::Carrying::Nobody,
   };
 
-  carrying_or_holder(ground, seat, holder).await
+  match carrying_or_holder(ground, seat, holder).await {
+    crate::control::claude_accounts::Carrying::Nobody => ran_for(ground, job).await,
+    owned => owned,
+  }
+}
+
+/// Whom the job's own runs have been going out for, as its ledger rows kept it. A job's owner is read off its
+/// seat and its holder as each of its runs opens, and those rows can stop naming one while the job runs — a seat
+/// withdrawn, a holder gone — so a job that ran a stage for someone goes on for them rather than standing behind
+/// nobody at its next stage, where no Claude login would carry it and the row would wait for a person who has
+/// nothing to settle (docs/supply.md, 「Who owns a login」). Nobody's where no run of it named an owner.
+async fn ran_for(ground: &Ground, job: i64) -> crate::control::claude_accounts::Carrying {
+  let (account, unit) = crate::run_ledger::owner_of_work(&ground.db, &run_unit(job)).await;
+
+  crate::control::claude_accounts::Carrying::of_owner(account, unit)
 }
 
 /// A seat's owner's logins, or its holder's where the seat names no owner.
@@ -2968,6 +2981,11 @@ async fn carrying_or_holder(
   }
 }
 
+/// The first road of the job's own agent on the model its item names, its login with it: the road a job that stands
+/// on none goes out on first. The item's model alone is read off the first agent of the role by name, whose login
+/// need not be the job's own agent's, so a job asked on it would move onto its own road on its first turn and open
+/// that turn on a handoff (docs/role-agents.md, 「An agent's roads」). None where the item names no model or the
+/// agent holds no road on it.
 async fn own_road_on(ground: &Ground, job: i64, item: Option<&Pin>) -> Option<crate::order::Entry> {
   let item = item?;
   let name = item_agent_of_job(ground, job).await?;
@@ -3967,7 +3985,7 @@ pub(crate) async fn asked_handoff<S: Sessions>(
   let role = member["roleName"].as_str().unwrap_or_else(|| crate::agent_roles::job_role());
   let worker = member["workerName"].as_str().unwrap_or_default();
   let room = member["roomId"].as_i64().unwrap_or_default();
-  let name = format!("job-{id}");
+  let name = run_unit(id);
   let title = member["prompt"]
     .as_str()
     .and_then(|prompt| prompt.lines().next())
@@ -4108,7 +4126,7 @@ pub async fn launched<S: Sessions + Send + Sync>(
   let role = role_of_job(ground, id).await;
   let room = member["roomId"].as_i64().unwrap_or(0);
   let title = prompt.lines().next().unwrap_or_default().trim_start_matches("# ").to_owned();
-  let name = format!("job-{id}");
+  let name = run_unit(id);
   let Some(sessions) = sessions else {
     return Err("agency stands no places to carry sessions on".to_owned());
   };
