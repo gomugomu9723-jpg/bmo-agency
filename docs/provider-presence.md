@@ -45,10 +45,13 @@ flowchart TD
 
 - **Claude Code** always can: whether a road's account answers is the account judgement
   (`docs/cache-fallback.md`, 「A provider that holds logins」).
-- **Codex** can where its executable stands on the asking process's PATH and an account is signed in to it,
-  which the login file under the process's home says: the account is signed in once, outside agency, and no
-  key of its own is stored or passed. An executable that stands with no account signed in says so as a reason
-  of its own, since a run sent there would fail mid-turn.
+- **Codex** can where its executable stands on the asking process's PATH: whether a login answers is the
+  account judgement's, as Claude Code's is (`docs/cache-fallback.md`, 「A provider that holds logins」). The
+  login the machine itself holds, which the login file under the process's home says, is asked only while no
+  account of Codex is on and signed in, since a run goes out there only then: with none standing an
+  executable that stands with no account signed in says so as a reason of its own, because a run sent there
+  would fail mid-turn. A login of either is signed in once, outside agency, and no key of its own is stored or
+  passed.
 - **OpenRouter, DeepSeek and the Anthropic API** can where the gateway's key file and at least one member of
   their road stand, and every member's own key file under the data root's `env` directory is private to its
   owner and not empty. A member road holds no login of its own.

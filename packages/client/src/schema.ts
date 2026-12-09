@@ -4870,9 +4870,11 @@ export interface components {
             /** @description The request allowance read with it, or null where the provider states none. */
             requests: components["schemas"]["Requests"] | null;
         };
-        /** @description One Claude account as the fallback's view shows it. */
+        /** @description One account as the fallback's view shows it. */
         FallbackAccount: {
             id: string;
+            /** @description The provider whose logins it is one of: `claude-code`, `codex`. */
+            provider: string;
             name: string;
             /** Format: int64 */
             place: number;
@@ -4956,6 +4958,10 @@ export interface components {
         FallbackChange: {
             action?: string | null;
             order?: unknown;
+            /**
+             * @description The provider the change is about: whose switch is turned, or, on `add-account`, the provider whose
+             *     logins the account is one of, Claude Code's where it names none.
+             */
             provider?: string | null;
             enabled?: boolean | null;
             account?: string | null;

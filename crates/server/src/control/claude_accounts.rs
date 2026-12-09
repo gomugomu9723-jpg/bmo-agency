@@ -687,13 +687,19 @@ pub async fn accounts(db: &DatabaseConnection) -> Result<Vec<Account>, Refused> 
   Ok(held)
 }
 
-/// The directory every account keeps its session records under on this machine, each once, in the owner's
-/// order: the logins a reader of a session's records looks in besides the machine's own
-/// (docs/supervisors.md, 「Starting it afresh」).
-pub async fn login_homes(db: &DatabaseConnection, machine: &Machine) -> Result<Vec<PathBuf>, Refused> {
+/// The directory every account of one provider keeps its session records under on this machine, each once, in
+/// the owner's order: the logins a reader of that provider's session records looks in besides the machine's
+/// own (docs/supervisors.md, 「Starting it afresh」). Another provider's accounts keep records of their own
+/// program's shape under homes of their own, which no reader of these finds anything in, so each provider is
+/// asked for its own (docs/cache-fallback.md, 「A provider that holds logins」).
+pub async fn login_homes(
+  db: &DatabaseConnection,
+  machine: &Machine,
+  provider: &str,
+) -> Result<Vec<PathBuf>, Refused> {
   let mut homes: Vec<PathBuf> = vec![];
 
-  for account in accounts(db).await? {
+  for account in accounts(db).await?.into_iter().filter(|account| account.provider == provider) {
     let home = account.records_dir(machine);
 
     if !homes.contains(&home) {
@@ -1102,18 +1108,6 @@ impl Carrying {
     }
   }
 
-  /// The logins the same person's run takes on the other source its supply may choose as the run starts: those
-  /// lent to them where this names their own, and their own where this names the lent ones
-  /// (`crate::supply::carrying`). None for a unit's run and for a run nobody stands behind, which take the one
-  /// set whatever their source.
-  pub fn other_source(self) -> Option<Self> {
-    match self {
-      Self::Own(user) => Some(Self::Lent(user)),
-      Self::Lent(user) => Some(Self::Own(user)),
-      Self::Nobody | Self::Organisation(_) => None,
-    }
-  }
-
   /// The logins of the account a slot's line names in digits, none where it names none.
   pub fn of_account(account: Option<&str>) -> Self {
     account.and_then(|account| account.trim().parse::<i64>().ok()).into()
@@ -1170,45 +1164,8 @@ pub async fn carried_for_user(
   Ok(ordered.into_iter().filter(|one| carries(one)).collect())
 }
 
-/// The logins a run carried for `carrying` may go out on under any source its supply may take, in the order the
-/// road takes them: a person's own and those lent to them, a unit's own; none for a run no person and no unit
-/// stands behind. A person's run takes one of the two as it starts (`crate::supply::carrying`), so a judgement
-/// made before that choice — a road's, read as the run is let in — asks this rather than one of them alone, and
-/// never refuses a road the run's own walk could carry (docs/supply.md, 「Who owns a login」).
-pub async fn carried_for_run(
-  judging: Judging<'_>,
-  provider: &str,
-  carrying: Carrying,
-) -> Result<Vec<Account>, Refused> {
-  let mut carried = carried_for_user(judging, provider, carrying).await?;
-  let Some(other) = carrying.other_source() else {
-    return Ok(carried);
-  };
-  let held: std::collections::BTreeSet<String> = carried.iter().map(|account| account.id.clone()).collect();
-
-  carried.extend(
-    carried_for_user(judging, provider, other)
-      .await?
-      .into_iter()
-      .filter(|account| !held.contains(&account.id)),
-  );
-
-  Ok(carried)
-}
-
-/// The logins a run carried for `carrying` is offered on `model` under any source its supply may take: of the
-/// logins it may go out on (`carried_for_run`), those that answer that model now, or any model where none is
-/// named.
-pub async fn walk_for_run(
-  judging: Judging<'_>,
-  provider: &str,
-  carrying: Carrying,
-  model: Option<&str>,
-) -> Result<Vec<Account>, Refused> {
-  open_of(judging, carried_for_run(judging, provider, carrying).await?, model).await
-}
-
-/// The logins a run carried for `carrying` may go out on where its road names them. A road naming any other
+/// The logins a run carried for `carrying` may go out on where its road names them: a person's own and those of
+/// others they may use, a unit's own; none for a run no person and no unit stands behind. A road naming any other
 /// login offers nothing, so no run goes out on a login its owner did not give it (docs/supply.md, 「Who owns a
 /// login」).
 pub async fn usable_named(
@@ -1216,13 +1173,22 @@ pub async fn usable_named(
   provider: &str,
   carrying: Carrying,
 ) -> Result<std::collections::BTreeSet<String>, Refused> {
-  Ok(
-    carried_for_run(judging, provider, carrying)
-      .await?
-      .into_iter()
-      .map(|account| account.id)
-      .collect(),
-  )
+  let mut usable: std::collections::BTreeSet<String> = carried_for_user(judging, provider, carrying)
+    .await?
+    .into_iter()
+    .map(|account| account.id)
+    .collect();
+
+  if let Carrying::Own(user) | Carrying::Lent(user) = carrying {
+    let other = match carrying {
+      Carrying::Own(_) => Carrying::Lent(user),
+      _ => Carrying::Own(user),
+    };
+
+    usable.extend(carried_for_user(judging, provider, other).await?.into_iter().map(|account| account.id));
+  }
+
+  Ok(usable)
 }
 
 // The logins of others among `accounts` a person may use, as the account service's relations answer: those they
@@ -1274,20 +1240,10 @@ pub async fn walk_for_user(
   user: impl Into<Carrying>,
   model: Option<&str>,
 ) -> Result<Vec<Account>, Refused> {
-  open_of(judging, carried_for_user(judging, provider, user).await?, model).await
-}
-
-// Of the logins carried for a run, those that answer `model` now, as the account judgement reads each
-// (docs/cache-fallback.md, 「The account judgement」), in the order they were carried.
-async fn open_of(
-  judging: Judging<'_>,
-  carried: Vec<Account>,
-  model: Option<&str>,
-) -> Result<Vec<Account>, Refused> {
   let now = now_ms();
   let mut open = Vec::new();
 
-  for account in carried {
+  for account in carried_for_user(judging, provider, user).await? {
     if open_now(judging, &account, model, now).await? {
       open.push(judged(account, judging.data_root, now));
     }
@@ -1312,17 +1268,39 @@ pub async fn walks_accounts<C: sea_orm::ConnectionTrait>(db: &C, provider: &str)
   any_registered(db, provider).await
 }
 
-/// Whether any account of a provider is registered at all, on or off.
+/// Whether any account of a provider stands to carry a run: one registered, on, and holding a login on this
+/// machine. An account that is off carries nothing, and one never signed in holds nothing to go out on, so
+/// neither takes the machine's own login away from a provider that falls back to it — a road left with
+/// nothing but those goes out there, as every run of it did before one was added, so an account registered
+/// before its sign-in stands closes no road of its provider (docs/cache-fallback.md, 「A provider that holds
+/// logins」).
 pub async fn any_registered<C: sea_orm::ConnectionTrait>(db: &C, provider: &str) -> Result<bool, Refused> {
-  Ok(
-    !store::all(
-      db,
-      r#"SELECT 1 AS "held" FROM "claude_accounts" WHERE "provider" = $1 LIMIT 1"#,
-      vec![provider.into()],
-    )
-    .await?
-    .is_empty(),
+  let rows = all(
+    db,
+    r#"SELECT "credential_kind", "credential_path", "endpoint_url", "key_file", "endpoint_models"
+       FROM "claude_accounts" WHERE "provider" = $1 AND "enabled" = 1"#,
+    vec![provider.into()],
   )
+  .await?;
+  let file = harness_providers::provider(provider)
+    .and_then(|held| held.login_credential_file())
+    .unwrap_or_default();
+
+  for row in &rows {
+    let credential = Credential::of_columns(
+      &row.try_get::<String>("", "credential_kind")?,
+      &row.try_get::<String>("", "credential_path")?,
+      row.try_get("", "endpoint_url")?,
+      row.try_get("", "key_file")?,
+      row.try_get("", "endpoint_models")?,
+    );
+
+    if credential.is_ok_and(|credential| credential.login_held(file)) {
+      return Ok(true);
+    }
+  }
+
+  Ok(false)
 }
 
 /// The accounts a road names, in its order, whether or not they answer now: each registered one of `ids` that is

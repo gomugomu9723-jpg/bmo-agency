@@ -204,7 +204,7 @@ pub fn sources_for(
 }
 
 /// The owner of the credential a road names on `provider`, with whether it is lent to other people's runs; none
-/// where it names none the store holds, or a key of another road.
+/// where it names none the store holds, a key of another road, or a login of another provider.
 pub async fn owner_named(
   db: &DatabaseConnection,
   provider: &str,
@@ -219,11 +219,13 @@ pub async fn owner_named(
     );
   }
 
+  // The login must be one of the road's own provider, as the key above must be of its own road: an account of
+  // another provider answers no road of this one (docs/cache-fallback.md, 「A provider that holds logins」).
   Ok(
     claude_accounts::accounts(db)
       .await?
       .iter()
-      .find(|account| account.id == reference)
+      .find(|account| account.id == reference && account.provider == provider)
       .map(|account| (Owner::of_account(account), account.lendable)),
   )
 }

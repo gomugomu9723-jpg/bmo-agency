@@ -82,18 +82,21 @@ impl Provider for Codex {
       .ok_or_else(|| format!("Codex publishes no cache lifetime for {model}."))
   }
 
-  // The executable first, then the login it goes out on: a signed-out Codex would take a run and fail it
-  // mid-turn, so the road says so before a run is sent there.
+  // The executable alone: every run of it stands on the program, whatever login it goes out on. Whether a
+  // login answers is the account judgement's where accounts are registered, and `machine_login_missing`'s
+  // while none is.
   fn missing(&self, machine: &Machine) -> Option<Reason> {
-    if machine.program(&CODEX.presence.program).is_none() {
-      return Some(Reason::new(&CODEX.presence.missing_code, &CODEX.presence.missing));
-    }
+    machine
+      .program(&CODEX.presence.program)
+      .is_none()
+      .then(|| Reason::new(&CODEX.presence.missing_code, &CODEX.presence.missing))
+  }
 
-    if signed_in(machine) {
-      return None;
-    }
-
-    Some(Reason::new(&CODEX.presence.logged_out_code, &CODEX.presence.logged_out))
+  // The login this machine holds of its own, which a run takes while no account of Codex is registered: a
+  // signed-out Codex would take such a run and fail it mid-turn, so the road says so before one is sent
+  // there.
+  fn machine_login_missing(&self, machine: &Machine) -> Option<Reason> {
+    (!signed_in(machine)).then(|| Reason::new(&CODEX.presence.logged_out_code, &CODEX.presence.logged_out))
   }
 
   fn catalogue<'a>(&'a self, machine: &'a Machine, _config_dir: Option<&'a Path>) -> Reading<'a> {
@@ -185,6 +188,18 @@ impl Provider for Codex {
   // machine, as every run of it did before agency held accounts for it.
   fn runs_on_machine_login(&self) -> bool {
     true
+  }
+
+  // One run of it carries one turn on one login: its program reads the sign-in off the home it was started
+  // under, so a turn that met a limit cannot change homes under itself. The login is rested as the road is
+  // left instead, and the next road of the row's list goes out on another.
+  fn walks_accounts_in_turn(&self) -> bool {
+    false
+  }
+
+  // The span its policy names for a login that refused a run or met a limit whose reset nothing states.
+  fn login_rest_minutes(&self) -> Option<i64> {
+    Some(CODEX.login.refused_rest_minutes)
   }
 
   // A login home holds the sign-in itself, as its policy file names it.

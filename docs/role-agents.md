@@ -142,10 +142,8 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   carrying the run's line; or a block standing on the road whose kind is `access` or `limit`
   (`docs/provider-order.md`, 「A road that fails」). Nothing a run met on its way is one: a turn that ended on an
   error, a request the provider refused, an answer that never came, a block of the kind `outage`, `retry-after` or of none, a
-  node not heard from, an engine stopped that starts on demand. Nor is a road holding logins with none registered
-  for whom the run is for, which only a person settles; a run no person and no unit stands behind is a clear reason
-  all the same, since no login of such a provider is ever offered it (`docs/supply.md`, 「Who owns a login」). A road
-  refused for any of these is waited for as it always is, never left for the next.
+  node not heard from, an engine stopped that starts on demand. A road refused for any of these is waited for as
+  it always is, never left for the next.
 - **Where it applies:** every run let in on the agent — a role's run and a job alike. A run of an agent that
   follows its asker asks the asker's roads, then the agent's. A run that names no agent asks every candidate
   agent's first road before any agent's second, and so on down the lists, so a later road is taken only where no

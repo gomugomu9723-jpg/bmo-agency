@@ -24,7 +24,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
 
 use super::claude_account_changes::{self as changes, BasePromptGiven, CredentialGiven, Owning};
-use super::claude_accounts::{CREDENTIAL_FILE, Credential, CredentialKind, Judging, accounts};
+use super::claude_accounts::{Account, CREDENTIAL_FILE, Credential, CredentialKind, Judging, accounts};
 use super::fallback::accounts_answer;
 use super::{Call, Refused, Route, answer};
 use crate::access::Acting;
@@ -322,6 +322,19 @@ fn which() -> Refused {
   Refused::new(StatusCode::BAD_REQUEST, words().which.clone()).with_code("account-or-name")
 }
 
+// The accounts this flow signs in: Claude Code's own. Another provider's login is made by its own program under
+// its own home, which this CLI's sign-in would not write, so an account of one is unknown here and the owner is
+// told the one command instead (docs/cache-fallback.md, 「A provider that holds logins」).
+async fn claude_accounts(db: &DatabaseConnection) -> Result<Vec<Account>, Refused> {
+  Ok(
+    accounts(db)
+      .await?
+      .into_iter()
+      .filter(|one| one.provider == crate::supply::CLAUDE_CODE)
+      .collect(),
+  )
+}
+
 // The refusal of a start naming an account the caller has none of.
 fn unknown_account(id: &str) -> Refused {
   Refused::new(StatusCode::NOT_FOUND, fill_marks(&CONTROL_WORDS.accounts.unknown, &[("id", id)]))
@@ -374,7 +387,7 @@ fn holds_files(directory: &Path) -> bool {
 // What a start's body names: an account there, which must be a directory account, or a new one's name, whose
 // directory must be empty or not yet made, or neither, for a new one agency names.
 async fn target_of(db: &DatabaseConnection, data_root: &Path, body: &Value) -> Result<Target, Refused> {
-  let held = accounts(db).await?;
+  let held = claude_accounts(db).await?;
 
   match (text(body, "account"), text(body, "name")) {
     (Some(_), Some(_)) => Err(which()),
@@ -866,7 +879,7 @@ async fn start_on_node(
   user: i64,
   body: &Value,
 ) -> Result<Response, Refused> {
-  let held = accounts(&ground.db).await?;
+  let held = claude_accounts(&ground.db).await?;
   // The person's own login signed in again: its identifier, its name, the node it stands on and its directory there.
   let again = match (text(body, "account"), text(body, "name")) {
     (Some(_), Some(_)) => return Err(which()),

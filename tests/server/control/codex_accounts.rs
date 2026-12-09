@@ -354,3 +354,302 @@ async fn a_provider_with_no_account_registered_reads_the_machine_s_own_window() 
     "the registered account carries the road: {registered:?}"
   );
 }
+
+// A full window a Codex turn met rests the login as its road is left, under that login's own name, so the
+// next road of the row's list finds it closed and the work goes out on another account — the rotation a
+// provider whose run carries one turn on one login makes. Claude Code rests none there: its own walk rested
+// the login it met the limit on inside the turn (docs/cache-fallback.md, 「A provider that holds logins」).
+#[tokio::test]
+async fn a_codex_login_that_met_a_limit_rests_as_its_road_is_left_and_the_next_account_answers() {
+  use agency_server::road::{Road, leave};
+
+  // What the Codex executable itself says when a window is spent (tests/server/job_run/claude/failure.rs).
+  const SPENT: &str = "You've hit your usage limit.";
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+  let dir = tempfile::tempdir().unwrap();
+  let first = add_codex(scratch.db(), "codex-01", &signed_in_home(dir.path(), "one")).await.unwrap();
+  let second = add_codex(scratch.db(), "codex-02", &signed_in_home(dir.path(), "two")).await.unwrap();
+  let road = |account: &str| Road {
+    provider: CODEX.into(),
+    model: MODEL.into(),
+    account: Some(account.to_owned()),
+  };
+  let walked = |judging| async move {
+    walk_for_user(judging, CODEX, Some(SEED_OWNER), Some(MODEL))
+      .await
+      .unwrap()
+      .into_iter()
+      .map(|account| account.id)
+      .collect::<Vec<String>>()
+  };
+
+  assert_eq!(
+    walked(Judging::of(&ground)).await,
+    [first.clone(), second.clone()],
+    "both logins stand before anything was met on either"
+  );
+
+  // A road of a provider that holds logins is never itself blocked: the failure is its login's.
+  assert_eq!(leave(&ground, &road(&first), SPENT).await, None);
+
+  assert_eq!(
+    walked(Judging::of(&ground)).await,
+    std::slice::from_ref(&second),
+    "the login the limit was met on rests, and the next one carries the work"
+  );
+
+  let rests: i64 = scratch
+    .count(
+      r#"SELECT COUNT(*) FROM "settings" WHERE "key" = 'rest_until:' || $1"#,
+      vec![first.clone().into()],
+    )
+    .await;
+
+  assert_eq!(rests, 1, "the rest stands under the login's own name");
+
+  // Claude Code's walk rests the login it met a limit on inside the turn, so its road leaves no rest here.
+  assert_eq!(
+    leave(
+      &ground,
+      &Road {
+        provider: CLAUDE.into(),
+        model: "claude-opus-5".into(),
+        account: Some("default".into()),
+      },
+      SPENT,
+    )
+    .await,
+    None
+  );
+
+  let claude: i64 = scratch
+    .count(r#"SELECT COUNT(*) FROM "settings" WHERE "key" = 'rest_until:default'"#, vec![])
+    .await;
+
+  assert_eq!(claude, 0, "Claude Code's road rests no login as it is left");
+}
+
+// The last account of a provider whose runs never go out on the login the machine itself holds stays: every
+// road of it needs an account to name. A provider whose runs do fall back there lets its last account go, and
+// the accounts of one provider never count for another's (docs/cache-fallback.md, 「A provider that holds
+// logins」).
+#[tokio::test]
+async fn the_last_account_is_held_for_the_provider_that_carries_no_run_without_one() {
+  use agency_server::control::claude_account_changes::{remove, set_order, update};
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let _ground = seeded(scratch.db(), home.path()).await;
+  let dir = tempfile::tempdir().unwrap();
+  let db = scratch.db();
+  let codex = add_codex(db, "codex-01", &signed_in_home(dir.path(), "one")).await.unwrap();
+  let seeded_claude = accounts(db)
+    .await
+    .unwrap()
+    .into_iter()
+    .find(|account| account.provider == CLAUDE)
+    .expect("the fresh store holds the machine's own Claude login");
+
+  // Registering Codex accounts does not make the one Claude login removable or switchable off.
+  assert!(
+    update(db, &seeded_claude.id, None, None, Some(false), BasePromptGiven::Keep)
+      .await
+      .is_err(),
+    "the last Claude login that is on stays on, whatever stands under another provider"
+  );
+  assert!(remove(db, &seeded_claude.id).await.is_err(), "and the last one is not removed");
+
+  // The order the owner saves is judged the same way, provider by provider: it may leave every Codex account
+  // off, and never the one Claude login.
+  let order = |codex_on: bool, claude_on: bool| {
+    vec![(codex.clone(), codex_on), (seeded_claude.id.clone(), claude_on)]
+  };
+
+  assert!(set_order(db, &order(false, true)).await.is_ok());
+  assert!(
+    set_order(db, &order(true, false)).await.is_err(),
+    "an order leaving no Claude login on is refused, whatever stands under another provider"
+  );
+
+  // Codex falls back to the login the machine itself holds, so its last account may go both ways.
+  assert!(update(db, &codex, None, None, Some(false), BasePromptGiven::Keep).await.is_ok());
+  assert!(remove(db, &codex).await.is_ok());
+
+  assert!(
+    !any_registered(db, CODEX).await.unwrap(),
+    "with none registered the Codex road goes out on the machine's own login again"
+  );
+}
+
+// A turn in a place of its own — a job's turn on a road other than Claude Code's, a role's session turn —
+// goes out on the login its road named, so the run stands under that login's own home and its windows are
+// kept under it. The road's own order is walked: the login it names first where that one is open, the next
+// where it is spent, and the refusal where every login it names is closed, which no run of a registered
+// provider falls back from. A provider that holds no logins of agency's offers none
+// (docs/cache-fallback.md, 「A run goes out on one road's account」).
+#[tokio::test]
+async fn a_turn_in_a_place_of_its_own_goes_out_on_the_login_its_road_named() {
+  use agency_server::lines::pieces::turn_login;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+  let dir = tempfile::tempdir().unwrap();
+  let now = now_ms() / 1000;
+  let first = add_codex(scratch.db(), "codex-01", &signed_in_home(dir.path(), "one")).await.unwrap();
+  let second = add_codex(scratch.db(), "codex-02", &signed_in_home(dir.path(), "two")).await.unwrap();
+  let full = |account: String| {
+    let ground = &ground;
+
+    async move {
+      ground
+        .windows
+        .replace(
+          Slot {
+            mode: CODEX,
+            account: &account,
+          },
+          &[Window {
+            name: "codex:codex:primary".into(),
+            utilization: 1.0,
+            resets_at: Some(now + 3_600),
+            duration_minutes: Some(300),
+            limit_name: None,
+          }],
+          now,
+        )
+        .await
+        .unwrap();
+    }
+  };
+  // The road names the second account first, so that is the one its turns go out on.
+  let named = [second.clone(), first.clone()];
+  let login = || turn_login(&ground, CODEX, "codex-seat", &named, MODEL, false);
+
+  assert_eq!(
+    login().await.unwrap().map(|account| account.id),
+    Some(second.clone()),
+    "the login its road names first carries the turn, whatever order they were registered in"
+  );
+
+  full(second.clone()).await;
+
+  assert_eq!(
+    login().await.unwrap().map(|account| account.id),
+    Some(first.clone()),
+    "its window full, the next login its road names carries the turn"
+  );
+
+  full(first.clone()).await;
+
+  assert!(
+    login().await.is_err(),
+    "with every login its road names closed the turn is refused, never sent to the machine's own login"
+  );
+
+  assert!(
+    turn_login(&ground, "deepseek", "codex-seat", &[], MODEL, false)
+      .await
+      .unwrap()
+      .is_none(),
+    "a provider that holds no logins of agency's offers none"
+  );
+  assert!(
+    turn_login(&ground, CLAUDE, "codex-seat", &[], MODEL, false).await.unwrap().is_none(),
+    "and a provider whose run walks its own accounts inside the turn is handed them there"
+  );
+}
+
+// An account registered before its sign-in stands carries nothing, so it takes the login the machine itself
+// holds away from no road: the roads of a provider whose runs fall back there go out on that login until one
+// of its accounts is on and signed in, and so the owner registers them one at a time without closing
+// anything (docs/cache-fallback.md, 「A provider that holds logins」).
+#[tokio::test]
+async fn an_account_registered_before_its_sign_in_leaves_the_road_on_the_machines_own_login() {
+  use agency_server::control::claude_account_changes::update;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let _ground = seeded(scratch.db(), home.path()).await;
+  let dir = tempfile::tempdir().unwrap();
+  let db = scratch.db();
+  let bare = dir.path().join("codex-01");
+
+  std::fs::create_dir_all(&bare).unwrap();
+
+  let id = add_codex(db, "codex-01", &bare).await.unwrap();
+
+  assert!(
+    !any_registered(db, CODEX).await.unwrap(),
+    "a home with no sign-in in it holds no login for a road to go out on"
+  );
+
+  // The sign-in written where that account's own home names it.
+  std::fs::write(bare.join("auth.json"), r#"{"tokens":{"access_token":"x"}}"#).unwrap();
+
+  assert!(any_registered(db, CODEX).await.unwrap(), "signed in, it carries the provider's roads");
+
+  update(db, &id, None, None, Some(false), BasePromptGiven::Keep).await.unwrap();
+
+  assert!(
+    !any_registered(db, CODEX).await.unwrap(),
+    "turned off it carries nothing again, and the road goes back to the machine's own login"
+  );
+}
+
+// The deployment's rest is read off Claude Code's own logins, since that rest is what closes Claude Code's
+// route and no other: a Codex login with room left carries no run of Claude Code's, so it must not hold that
+// route open while every Claude login rests (docs/api.md, 「The fallback」).
+#[tokio::test]
+async fn a_codex_login_with_room_left_does_not_hold_claude_code_s_route_open() {
+  use agency_server::rest::rest_until;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+  let dir = tempfile::tempdir().unwrap();
+  let now = now_ms() / 1000;
+  let resets_at = now + 3_600;
+  let claude = accounts(scratch.db())
+    .await
+    .unwrap()
+    .into_iter()
+    .find(|account| account.provider == CLAUDE)
+    .expect("the fresh store holds the machine's own Claude login");
+
+  add_codex(scratch.db(), "codex-01", &signed_in_home(dir.path(), "one")).await.unwrap();
+
+  assert_eq!(
+    rest_until(Judging::of(&ground), now).await.unwrap(),
+    None,
+    "with its login open the deployment does not rest"
+  );
+
+  ground
+    .windows
+    .replace(
+      Slot {
+        mode: CLAUDE,
+        account: &claude.id,
+      },
+      &[Window {
+        name: "five_hour".into(),
+        utilization: 1.0,
+        resets_at: Some(resets_at),
+        duration_minutes: Some(300),
+        limit_name: None,
+      }],
+      now,
+    )
+    .await
+    .unwrap();
+
+  assert_eq!(
+    rest_until(Judging::of(&ground), now).await.unwrap(),
+    Some(resets_at),
+    "every Claude login spent, the deployment rests, whatever room a Codex login still has"
+  );
+}

@@ -241,6 +241,44 @@ pub(crate) async fn walked_login_for(
   Ok(login)
 }
 
+/// The login a turn in a place of its own goes out on, where its provider holds logins and carries one turn
+/// on one of them: the first of the accounts its road named that is open, since the road judgement named them
+/// in the order the run walks them, and the login the walk offers its agent where its road named none, as such
+/// a road takes the accounts its supply orders (docs/cache-fallback.md, 「A run goes out on one road's
+/// account」). None for a provider that holds no logins of agency's, none while no account of one is
+/// registered, whose runs go out on the login the machine itself holds, and none for a provider whose run
+/// walks its own accounts inside its turn, which is handed them there; the refusal where its road's own
+/// accounts are all closed, which no run of a registered provider falls back from.
+pub async fn turn_login(
+  ground: &Ground,
+  provider: &str,
+  agent: &str,
+  named: &[String],
+  model: &str,
+  on_node: bool,
+) -> Result<Option<Account>, Refusal> {
+  let holds = harness_providers::provider(provider)
+    .is_some_and(|held| held.holds_logins() && !held.walks_accounts_in_turn());
+
+  if !holds {
+    return Ok(None);
+  }
+
+  if named.is_empty() {
+    return walked_login_for(ground, provider, agent, on_node).await;
+  }
+
+  let judging = claude_accounts::Judging::of(ground);
+  let open = claude_accounts::walk_named(judging, provider, named, Some(model))
+    .await
+    .map_err(|refused| fault(refused.error))?;
+
+  match open.into_iter().find(|login| !on_node || login.runs_on_nodes()) {
+    Some(login) => Ok(Some(login)),
+    None => Err(fault(format!("{agent}: no {provider} login its road names answers now"))),
+  }
+}
+
 // The agent a run's login is walked for: a role's session runs as the seat of the slot it was started on, or the
 // seat its turn is composed as (docs/role-agents.md, 「What a run reads off its agent」), whose roads and owner it
 // reads; any other thrown-away session's place as its session's agent; anything else as itself.

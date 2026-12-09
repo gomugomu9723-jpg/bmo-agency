@@ -798,6 +798,41 @@ async fn a_standing_program_on_a_closed_login_is_taken_down_where_no_turn_is_in_
   let closed = place("chat", "main", false);
   let working = place("worker", "main", true);
   let open = place("gate", "default", false);
+  // A program of a provider that keeps its login in a home of its own is told that login by the file its
+  // command names rather than by a variable of Claude Code's, and the pass reads it the same way: one standing
+  // on a login that is off is taken down too (docs/cache-fallback.md, 「A provider that holds logins」).
+  let codex_home = homes.join("codex-one");
+
+  std::fs::create_dir_all(&codex_home).unwrap();
+  std::fs::write(codex_home.join("auth.json"), r#"{"tokens":{"access_token":"x"}}"#).unwrap();
+  bench
+    .scratch
+    .run(
+      r#"INSERT INTO "claude_accounts"
+           ("id", "provider", "name", "place", "enabled", "credential_kind", "credential_path", "added_at", "owner_account")
+         VALUES ('codex-one', 'codex', 'codex one', 4, 0, 'directory', $1, 1, 1)"#,
+      vec![codex_home.to_string_lossy().into_owned().into()],
+    )
+    .await;
+
+  let codex = {
+    let path = data.join("agent-places").join("codex-pane");
+    let command = json!({
+      "args": ["codex"],
+      "cwd": "/tmp",
+      "env": { "CODEX_HOME": data.join("codex-home").join("codex-one-abc") },
+      "login_file": codex_home.join("auth.json"),
+    });
+
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(
+      path.join("program.json"),
+      json!({ "identity": "codex-pane", "command": command, "restart": command }).to_string(),
+    )
+    .unwrap();
+
+    path.join("program.json")
+  };
 
   retire_closed(bench.judging(), data, chrono::Utc::now().timestamp_millis())
     .await
@@ -806,6 +841,7 @@ async fn a_standing_program_on_a_closed_login_is_taken_down_where_no_turn_is_in_
   assert!(!closed.exists());
   assert!(working.exists());
   assert!(open.exists());
+  assert!(!codex.exists(), "a Codex program on a login that is off is taken down as well");
 }
 
 // How often a run in these tests looks again while it waits on another run's renewal.

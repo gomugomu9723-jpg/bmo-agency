@@ -3987,6 +3987,8 @@ pub struct FallbackChange {
   pub action: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub order: Option<Value>,
+  /// The provider the change is about: whose switch is turned, or, on `add-account`, the provider whose
+  /// logins the account is one of, Claude Code's where it names none.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub provider: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -80,6 +80,9 @@ pub struct Login {
   pub home_mark: String,
   /// The one command a person runs to sign an account in again, its home standing in for `{path}`.
   pub sign_in_command: String,
+  /// How long a login rests once a run came back with its own refusal, or met a limit whose reset nothing
+  /// states, in minutes.
+  pub refused_rest_minutes: i64,
 }
 
 /// How the catalogue bundled with the executable is asked for, and how long it is given.

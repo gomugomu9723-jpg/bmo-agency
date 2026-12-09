@@ -305,6 +305,30 @@ describe("what the owner is told, and how often", () => {
     expect(sent).toHaveLength(2);
   });
 
+  test("the one command is the account's own provider's, with that login's home in front of it", () => {
+    const row = {
+      id: "codex-one",
+      provider: "codex",
+      name: "codex one",
+      place: 1,
+      enabled: true,
+      credentialKind: "directory" as const,
+      credentialPath: "/logins/codex-one",
+      endpointUrl: null,
+      keyFile: null,
+      endpointModels: null,
+      basePrompt: null,
+      addedAt: 1,
+      needsLoginAt: null,
+      userId: null,
+    };
+
+    // Codex is signed in by its own CLI under its own home variable; a command of Claude Code's would sign
+    // no login of it in (docs/cache-fallback.md, 「A login that is about to end」).
+    expect(loginCommand(row)).toBe("CODEX_HOME=/logins/codex-one codex login");
+    expect(loginCommand({ ...row, provider: "claude-code" })).toContain("CLAUDE_CONFIG_DIR=/logins/codex-one");
+  });
+
   test("a login far from its end is not mentioned at all", async () => {
     const archive = await scratchArchive();
 

@@ -103,8 +103,9 @@ pub async fn offered_registrations(db: &DatabaseConnection) -> Result<Vec<String
   )
 }
 
-/// Why this machine cannot use a provider now, or nothing where it can: the machine's answer, then the
-/// registry's where the provider's models are registrations.
+/// Why this machine cannot use a provider now, or nothing where it can: the machine's answer, then the login
+/// the machine itself holds where the provider's runs still take it, then the registry's where the provider's
+/// models are registrations.
 pub async fn missing(
   db: &DatabaseConnection,
   machine: &Machine,
@@ -112,6 +113,16 @@ pub async fn missing(
 ) -> Result<Option<Reason>, Refused> {
   if let Some(missing) = provider.missing(machine) {
     return Ok(Some(missing));
+  }
+
+  // The machine's own login answers for a provider only while no account of it is registered. Once one is,
+  // every run of it names an account, and whether that account is open is the account judgement's word
+  // alone — so a deployment whose accounts carry its Codex runs is not closed by a machine signed in
+  // nowhere (docs/cache-fallback.md, 「A provider that holds logins」).
+  if let Some(reason) = provider.machine_login_missing(machine)
+    && !super::claude_accounts::walks_accounts(db, provider.name()).await?
+  {
+    return Ok(Some(reason));
   }
 
   match provider.unregistered() {

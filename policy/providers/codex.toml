@@ -47,6 +47,11 @@ home_mark = "auth.json"
 # that is about to end」). It is passed over verbatim rather than reworded, because a command reworded is a
 # command that does not run.
 sign_in_command = "CODEX_HOME={path} codex login"
+# How long a login rests once a run came back with its own refusal, or met a limit whose reset neither the
+# refusal nor the login's own windows state, where its sign-in still stands and so would let it straight back
+# into the walk; a person settles a refusal by signing in again, and the walk carries the work to the next
+# account meanwhile (docs/cache-fallback.md, 「A provider that holds logins」).
+refused_rest_minutes = 30
 
 [catalogue]
 # The catalogue bundled with the installed executable, which needs neither a network request nor a

@@ -15,12 +15,9 @@ quota = "its {window} window is full"
 # A provider that holds logins, none of the logins the run may go out on open; each login's own reason
 # follows it.
 no_login = "no login of it is open"
-# A provider that holds logins, no login of it registered for whom the run is for, their own or lent to them. The row
-# waits for one rather than going out elsewhere, so the words say what a person does.
-none_carried = "no login of it belongs to whom the run is for, or is lent to them, so the work waits until one is registered for them or a registered one is given them as its owner"
-# A provider that holds logins on a run no person and no unit stands behind: no login of it is offered to such a run,
-# and no person settles that, so the road under it may take the run.
-nobody_behind = "no person and no unit stands behind the run, and no login of it carries such a run"
+# A provider that holds logins, none of them carried for the run: nobody stands behind it, or no login is its owner's
+# own or lent to them.
+none_carried = "no login of it belongs to whom the run is for, or is lent to them"
 # A provider on the road a caller named that does not list the model named.
 unlisted = "it lists no model {model}"
 # The key a gateway road names, by what closes it (docs/supply.md, 「A road naming a credential」).

@@ -799,10 +799,21 @@ fn a_node_is_offered_only_the_logins_whose_runs_go_out_on_it() {
   assert!(!offered_on_node(&person, None), "a person's login never goes to another node");
   assert!(!offered_on_node(&endpoint, None), "an endpoint's key stays on this machine");
 
-  // That person's isolation node: their own login alone.
+  // That person's isolation node: their own login alone, and of Claude Code alone, since the workplace hands a
+  // login over under that provider's own variable and no other program reads its sign-in there.
   assert!(offered_on_node(&person, Some(67)));
   assert!(!offered_on_node(&platform, Some(67)));
   assert!(!offered_on_node(&owned, Some(67)));
+  assert!(
+    !offered_on_node(
+      &Account {
+        provider: "codex".into(),
+        ..login(Some(67), directory())
+      },
+      Some(67)
+    ),
+    "a login of another provider is set up by its own program, not here"
+  );
 }
 
 // A node running this machine's builds, as an account's isolation node on this machine does, is given the deploy tree's

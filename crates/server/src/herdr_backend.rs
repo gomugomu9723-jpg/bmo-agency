@@ -358,6 +358,10 @@ pub struct HerdrSessions {
   handoff_pace: AtomicU64,
   // The key of the command each role session's turn going now went out under, read into its end.
   prefixes: Mutex<HashMap<SessionId, String>>,
+  // The login each role session's turn going now went out on, where its provider holds logins: read as the
+  // turn ends, so a failure of that login rests that login and no other (docs/cache-fallback.md, 「A run goes
+  // out on one road's account」).
+  logins: Mutex<HashMap<SessionId, String>>,
   // This backend as the server shares it, for the work a turn's end leaves to run apart from the answer.
   me: std::sync::OnceLock<std::sync::Weak<HerdrSessions>>,
 }
@@ -552,7 +556,8 @@ pub struct ApartOpens {
 /// later run of that key resumes; a turn naming a session goes on that one alone, taking none of the keeps;
 /// `auto`, or none, goes on the session the start named, else the valid one kept for the role at its folder
 /// on this provider and model, unless the start opened fresh — a job's first turn, which the job's later
-/// turns continue.
+/// turns continue. `account` is the login the turn goes out on, where its provider holds logins: a session
+/// belongs to the login it was opened under, so one account's session is never resumed under another's.
 pub async fn apart_opens(
   ground: &Ground,
   session: &SessionId,
@@ -560,6 +565,7 @@ pub async fn apart_opens(
   apart: &Apart,
   work: &WorkParts,
   composed: &crate::lines::role::RoleLine,
+  account: Option<String>,
 ) -> ApartOpens {
   let goes =
     crate::apart_sessions::goes(&work.resume, apart.resume.clone(), apart.resume_else.clone(), apart.fresh);
@@ -573,7 +579,9 @@ pub async fn apart_opens(
       provider: apart.provider.clone(),
       model: apart.model.clone(),
       effort: composed.effort.clone(),
-      account: None,
+      // A session belongs to the login it was opened under, so one account's session is never resumed under
+      // another's (docs/cache-fallback.md, 「A provider that holds logins」).
+      account,
       command: crate::apart_sessions::key_of(
         composed.line,
         &composed.cwd,
@@ -772,16 +780,25 @@ where
 /// a refused credential or a limit met is that source's to wait for: the run takes its next source, and the
 /// road stands open for every other run (`docs/supply.md`, 「Running out mid-turn」). A turn that failed for
 /// anything else, its own request refused for its shape or the work having nothing to say, blocks nothing.
-pub async fn left_blocked(ground: &Ground, agent: &str, apart: &Apart, run: &str, end: &TurnEnd) {
+pub async fn left_blocked(
+  ground: &Ground,
+  agent: &str,
+  apart: &Apart,
+  login: Option<String>,
+  run: &str,
+  end: &TurnEnd,
+) {
   use crate::road::{BlockKind, Road};
 
   let Some(stopped) = crate::road::stopped_answering(end, run) else {
     return;
   };
+  // The login the turn went out on, so a failure that is its login's rests that login and the next run of the
+  // row's list goes out on another (docs/cache-fallback.md, 「A provider that holds logins」).
   let road = Road {
     provider: apart.provider.clone(),
     model: apart.model.clone(),
-    account: None,
+    account: login,
   };
   let holder =
     crate::apart_places::session_agent(&ground.roots.data, agent).unwrap_or_else(|| agent.to_owned());
@@ -1065,6 +1082,7 @@ impl HerdrSessions {
       moving_rooms: Mutex::default(),
       handoff_pace: AtomicU64::new(HANDOFF.again_seconds * 1000),
       prefixes: Mutex::default(),
+      logins: Mutex::default(),
       me: std::sync::OnceLock::new(),
     }
   }
@@ -3870,8 +3888,14 @@ impl HerdrSessions {
         // leaves the road it left. A job's turn is its own walk's, which knows the source it went out on and
         // moves the job to the next road, and a supervisor's road never moves
         // (`docs/provider-order.md`, 「A road that fails」).
+        let login = self
+          .logins
+          .lock()
+          .unwrap_or_else(|poisoned| poisoned.into_inner())
+          .remove(&turn.session);
+
         if let (Scope::Apart(apart), None) = (&scope, turn.context.job) {
-          left_blocked(self.ground(), &agent, apart, &run, &end).await;
+          left_blocked(self.ground(), &agent, apart, login, &run, &end).await;
         }
 
         close_turn_run(&self.ground().db, ledger, &end, spent, context).await;
@@ -4113,8 +4137,31 @@ impl HerdrSessions {
       .unwrap_or_else(|poisoned| poisoned.into_inner())
       .insert(session.clone(), prefix);
 
+    // The login the turn goes out on, where its provider holds logins: the run stands under that login's own
+    // home, its windows are kept under it, and the session it keeps is that login's (docs/cache-fallback.md,
+    // 「A run goes out on one road's account」).
+    let login = crate::lines::pieces::turn_login(
+      ground,
+      &apart.provider,
+      agent,
+      &work.accounts,
+      &apart.model,
+      placed.node.is_some(),
+    )
+    .await
+    .map_err(|why| refused(why.detail))?
+    .map(|login| login.id);
+
+    if let Some(login) = &login {
+      self
+        .logins
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(session.clone(), login.clone());
+    }
+
     // Where the turn goes: its own word about its session, else the start's naming and the role's keeps.
-    let opens = apart_opens(ground, session, role, apart, work, &composed).await;
+    let opens = apart_opens(ground, session, role, apart, work, &composed, login.clone()).await;
     let chat_run = composed.run(crate::lines::role::Turned {
       place: place.clone(),
       model: apart.model.clone(),
@@ -4139,7 +4186,7 @@ impl HerdrSessions {
     let taken = crate::road::Road {
       provider: apart.provider.clone(),
       model: apart.model.clone(),
-      account: None,
+      account: login,
     };
     let opened_at = now_ms();
     let supervisor = apart.asked_by.as_deref();

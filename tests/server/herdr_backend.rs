@@ -210,6 +210,7 @@ async fn a_role_sessions_turn_that_its_provider_would_not_answer_leaves_its_road
     &ground,
     seat,
     &apart("flash-outage"),
+    None,
     "run-1",
     &TurnEnd::failed("run-1", "API Error: 503 litellm.ServiceUnavailableError: Service is too busy.", None),
   )
@@ -227,6 +228,7 @@ async fn a_role_sessions_turn_that_its_provider_would_not_answer_leaves_its_road
     &ground,
     seat,
     &apart("flash-shape"),
+    None,
     "run-1",
     &TurnEnd::failed(
       "run-1",
@@ -256,6 +258,7 @@ async fn a_role_sessions_turn_that_its_provider_would_not_answer_leaves_its_road
     &ground,
     seat,
     &apart("flash-key"),
+    None,
     "run-1",
     &TurnEnd::failed("run-1", "Please run /login", None),
   )
@@ -272,6 +275,7 @@ async fn a_role_sessions_turn_that_its_provider_would_not_answer_leaves_its_road
     &ground,
     seat,
     &apart("flash-platform"),
+    None,
     "run-1",
     &TurnEnd::failed("run-1", "Please run /login", None),
   )

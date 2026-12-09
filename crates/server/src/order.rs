@@ -471,9 +471,7 @@ async fn logins_quota(
     return machine_quota(ground, provider, now).await;
   }
 
-  // Read as part of the road judgement, before the run's supply chooses its source, so the logins counted are
-  // the ones that judgement offers (docs/supply.md, 「Who owns a login」).
-  let Ok(open) = claude_accounts::walk_for_run(judging, provider.name(), user, model).await else {
+  let Ok(open) = claude_accounts::walk_for_user(judging, provider.name(), user, model).await else {
     return Quota::default();
   };
   let mut best: Option<Quota> = None;

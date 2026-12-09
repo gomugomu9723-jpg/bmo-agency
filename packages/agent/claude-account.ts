@@ -1,4 +1,5 @@
 import controlAnswers from "@agency/policy/control-words.toml";
+import declaredClaudeCode from "@agency/policy/providers/claude-code.toml";
 import { fillMarks } from "@agency/support/marks";
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -468,7 +469,11 @@ export function claudeAccountChangeFault(
   );
 }
 
-export const lastAccountOffReason: string = controlAnswers.accounts.last_off;
+// Every account this road walks is Claude Code's own, whose runs never go out on the login the machine itself
+// holds, so the last of them that is on stays on (docs/cache-fallback.md, 「A provider that holds logins」).
+export const lastAccountOffReason: string = fillMarks(controlAnswers.accounts.last_off, {
+  provider: (declaredClaudeCode as { label: string }).label,
+});
 
 /**
  * The Claude Code accounts as the owner ordered them, whether they are on or off. An account of another

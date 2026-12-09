@@ -287,29 +287,6 @@ pub async fn open<C: ConnectionTrait>(db: &C, opening: &Opening) -> Result<i64, 
   Ok(row.try_get("", "id")?)
 }
 
-/// Whom the runs of `work_unit` already went out for: the account or the unit the latest run of it that named
-/// an owner stands under. A run's owner is read off the rows the run was let in on as it opens, so this is whom
-/// the unit has been running for, and it stands where those rows no longer name an owner — a seat withdrawn, a
-/// holder gone (`docs/supply.md`, 「Who owns a login」). Both none where no run of the unit named an owner.
-pub async fn owner_of_work<C: ConnectionTrait>(db: &C, work_unit: &str) -> (Option<i64>, Option<i64>) {
-  let read = one(
-    db,
-    r#"SELECT "owner_account", "owner_unit" FROM "runs"
-        WHERE "work_unit" = $1 AND ("owner_account" IS NOT NULL OR "owner_unit" IS NOT NULL)
-        ORDER BY "id" DESC LIMIT 1"#,
-    vec![work_unit.to_owned().into()],
-  )
-  .await;
-  let Ok(Some(row)) = read else {
-    return (None, None);
-  };
-
-  (
-    row.try_get::<Option<i64>>("", "owner_account").unwrap_or(None),
-    row.try_get::<Option<i64>>("", "owner_unit").unwrap_or(None),
-  )
-}
-
 /// Closes a run that is still open.
 pub async fn close<C: ConnectionTrait>(db: &C, id: i64, closing: &Closing) -> Result<(), NotClosed> {
   let closed = run(

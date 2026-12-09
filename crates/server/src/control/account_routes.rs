@@ -185,7 +185,7 @@ impl Route for RecordHomes {
 
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let machine = call.machine();
-    let logins = login_homes(call.store(), machine).await?;
+    let logins = login_homes(call.store(), machine, crate::supply::CLAUDE_CODE).await?;
     let homes: Vec<String> = ClaudeCode::config_dirs(machine, &logins)
       .iter()
       .map(|home| home.to_string_lossy().into_owned())

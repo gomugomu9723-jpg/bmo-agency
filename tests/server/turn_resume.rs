@@ -426,7 +426,7 @@ async fn the_place_road_judges_the_turns_word_about_its_session() {
     };
 
     let fresh =
-      apart_opens(&ground, &session, RUN_ROLE, &start_named, &work(Resume::Fresh), &composed).await;
+      apart_opens(&ground, &session, RUN_ROLE, &start_named, &work(Resume::Fresh), &composed, None).await;
 
     assert_eq!(fresh.resume, None, "asked fresh, the turn goes nowhere: not the start's session");
     assert_eq!(fresh.instead, None, "and no words stand in for a session it never goes on");
@@ -442,19 +442,21 @@ async fn the_place_road_judges_the_turns_word_about_its_session() {
         id: "s-turn".into(),
       }),
       &composed,
+      None,
     )
     .await;
 
     assert_eq!(named.resume.as_deref(), Some("s-turn"), "the turn's own naming goes on that one");
     assert!(unheld(db, "kept-one").await);
 
-    let asking = apart_opens(&ground, &session, RUN_ROLE, &apart, &work(Resume::Auto), &composed).await;
+    let asking =
+      apart_opens(&ground, &session, RUN_ROLE, &apart, &work(Resume::Auto), &composed, None).await;
 
     assert_eq!(asking.resume.as_deref(), Some("kept-one"), "a turn naming none takes the kept session");
     assert_eq!(asking.key, Some(held));
 
     let continues =
-      apart_opens(&ground, &session, RUN_ROLE, &start_named, &work(Resume::Auto), &composed).await;
+      apart_opens(&ground, &session, RUN_ROLE, &start_named, &work(Resume::Auto), &composed, None).await;
 
     assert_eq!(continues.resume.as_deref(), Some("s-start"), "and follows the session its start named");
     assert_eq!(continues.instead.as_deref(), Some("what the named session held"));

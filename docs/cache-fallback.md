@@ -179,15 +179,28 @@ When a demotion first catches — when a healthy session first drops — two thi
   Codex each hold theirs; every other road goes out on a key or on a registration instead. What follows is
   one account of such a provider, how one is judged open, and what each provider answers for itself: the
   variable a run is handed its home in, the file its program keeps the login in, the kinds of credential it
-  takes, the moments its login's file states, the one command a person signs it in again by, and whether its
-  runs go out on the login the machine itself holds where no account of it is registered. Nothing of a
-  provider's own shape is written anywhere but in that provider.
+  takes, the moments its login's file states, the one command a person signs it in again by and whatever else
+  that program asks of a person beside running it, whether one run of it walks its own accounts inside a turn,
+  how long a login of it rests where nothing states a reset, and whether its runs go out on the login the
+  machine itself holds where no account of it is registered. Nothing of a provider's own shape is written
+  anywhere but in that provider.
 - **A provider whose every run must name a login of agency's carries no run until one is registered.** Claude
   Code answers so: a run of it never goes out on the machine's own login in place of an account, and a road
   of it with no account its owner may use refuses rather than fall back (`docs/supply.md`, 「Who owns a
   login」). Codex answers otherwise, since its runs went out on the machine's own login before agency held
   accounts for it: with none registered its road goes out there, naming no account, and registering the
-  first puts every road of it on the accounts instead.
+  first that is on and signed in puts every road of it on the accounts instead. The machine's own login is
+  judged apart from the provider itself: it closes a road of such a provider only while no account of it
+  stands to carry a run, so a deployment whose accounts carry its runs is not closed by a machine signed in
+  nowhere; and its last account stays only where no run of it falls back there, the accounts of one provider
+  counting for no other's.
+- **A limit or a refusal met on one login rests that login, and where a provider's run cannot walk its own
+  accounts inside a turn, the rest is written as the road is left.** Claude Code's run walks them: the login
+  it met the limit on rests there and the same run goes out again on the next, so the road is never left while
+  a login of it still has room (「A run goes out on one road's account」). A provider whose program reads its
+  sign-in off the home it was started under carries one turn on one login, so the turn ends, that login rests
+  — until the reset the failure names, else the one its own windows name, else for the span its own policy
+  file holds — and the next road of the row's list takes the work on.
 - **Agency holds several credentials of each such provider, and each is an account:** the provider whose
   logins it is one of, a name the owner gives it, an on/off, and where its credential is reached. The
   accounts are registered, and nothing more: they hold no order among themselves, no account is chosen over
@@ -292,8 +305,10 @@ When a demotion first catches — when a healthy session first drops — two thi
   is removed only while no road of a row names it, the refusal naming the rows that do.
 - **A fresh installation has one account,** standing for the login the machine already holds, and every row
   seeded on Claude Code names it, so nothing answers differently until a second is added. A fresh
-  installation holds no Codex account: until one is added, a Codex road goes out on the login the machine
-  itself holds, as it always did.
+  installation holds no Codex account: until one of them is on and signed in, a Codex road goes out on the
+  login the machine itself holds, as it always did — an account added on a home whose sign-in is not there
+  yet, and one turned off, carry nothing and so take that login away from no road, and the sign-in puts every
+  road of the provider on the accounts.
 - **Outside the console,** an account named by its id or its given name:
   - `bmo-agency agent --account-add <name> --path <dir|file> [--kind directory|token|endpoint|api-key]
     [--account-provider <provider>]` adds an account, on, of the provider it names and of Claude Code where
@@ -304,6 +319,9 @@ When a demotion first catches — when a healthy session first drops — two thi
     the account's base go and `--workspace none` its workspace, and `--account-remove <account>` removes an
     account no road names
   - `bmo-agency agent --account-on <account>` and `--account-off <account>` change on/off
+  - an account named by its id is that account; one named by the name its owner gave it is found among the
+    accounts of the provider `--account-provider` names, and among every provider's where it names none, so a
+    name one owner gave logins of two providers is asked which of them it means
   - with no argument the accounts show beside the providers' switches
 
 ### A login that is about to end
@@ -587,9 +605,15 @@ When a demotion first catches — when a healthy session first drops — two thi
 
 ### A run goes out on one road's account
 
-- **A run on Claude Code goes out on the account its road names,** and on no other: the account judgement says
-  whether it is open as the run starts, and a closed one is a road that cannot answer, so the run's next road is
-  judged (`docs/provider-order.md`, 「A row's roads, in their order」).
+- **A run on a provider that holds logins goes out on the account its road names,** and on no other: the
+  account judgement says whether it is open as the run starts, and a closed one is a road that cannot answer,
+  so the run's next road is judged (`docs/provider-order.md`, 「A row's roads, in their order」). It holds
+  wherever the turn is carried: a supervisor's turn in its own pane, a job's turn, and a turn in a place of its
+  own on a road other than Claude Code's alike are handed that login's own home, keep their windows under it,
+  and keep the session they open under it, so one account's session is never resumed under another's. Where
+  the road names no account, the login the run goes out on is the first its supply offers, in its owner's own
+  order (`docs/supply.md`), and where every login its road names is closed the turn is refused rather than
+  sent to the login the machine itself holds.
 - **A run that fails on the account rather than on the work** — its limit reached, its login gone or refusing
   it — rests that account as the failure says and goes on on the next road of its row's list that can answer. A
   job's log and its roads say which road it left and why. A failure of the work itself moves nothing, and neither
@@ -749,8 +773,14 @@ When a demotion first catches — when a healthy session first drops — two thi
 - **As many accounts as the owner registers,** each walked by the roads that name it: a run goes out on the
   first road of its row's list whose account can answer, and an account whose window is full, whose owner
   turned it off or whose sign-in is gone closes as any other does, so the work moves to the next road. No
-  Codex account is chosen, kept or ordered by agency. A refusal met mid-turn rests no Codex account of its
-  own: what closes one is its windows, read on the reader's clock and off every turn's answer.
+  Codex account is chosen, kept or ordered by agency.
+- **One turn of it goes out on one login, and the login a turn spent rests as its road is left.** Its program
+  reads the sign-in off the home it was started under, so a run cannot change homes under itself and walks no
+  account inside its turn, as Claude Code's does: a limit met or a credential refused rests that login where
+  it was met — until the reset the failure names, else the one its own windows name, else for the span its
+  policy file holds (`policy/providers/codex.toml`, `[login]`) — and the next road of the row's list finds it
+  closed and takes the work on. Its windows close it as well, read on the reader's clock and off every turn's
+  answer.
 - **A run that names no account goes out under the machine's own home,** as every Codex run did before any
   account was registered.
 - **An account is registered on a home that stands, and signed in afterwards.** The owner makes the folder,
@@ -758,9 +788,13 @@ When a demotion first catches — when a healthy session first drops — two thi
   --owner <person>`, a directory account's path being held to an absolute folder that exists — and then runs
   the one command the account list gives, `CODEX_HOME=<home> codex login`, its own home in front of it so the
   sign-in lands there and no other account's is touched. Until that sign-in stands, the account holds no
-  login and no road goes out on it. The console's own sign-in flow is Claude Code's alone.
-- **Only when:** the executable stands on the asking process's PATH and an account is signed in to it. A Codex
-  installed but signed in to no account says so as its own reason, since a run sent there would fail mid-turn.
+  login and no road goes out on it, and the roads of Codex go out on the login the machine itself holds as
+  they did before it was added, so the accounts are registered one at a time without closing anything. The
+  console's own sign-in flow is Claude Code's alone.
+- **Only when:** the executable stands on the asking process's PATH. Whether a login answers is the account
+  judgement's word, so a machine signed in nowhere closes no road of it once an account of it stands; while
+  none is, the login the machine itself holds is what a run takes, and a Codex installed but signed in to no
+  account says so as its own reason, since a run sent there would fail mid-turn.
 - **The models:** the catalogue bundled with the installed executable, each model with the reasoning efforts
   its own entry names; neither a network request nor a model run reads it.
 - **The subscription's windows are each account's own,** read off that account's newest rollout a turn wrote

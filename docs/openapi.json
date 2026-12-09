@@ -18460,7 +18460,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The provider the change is about: whose switch is turned, or, on `add-account`, the provider whose\nlogins the account is one of, Claude Code's where it names none."
           },
           "enabled": {
             "type": [

@@ -1794,7 +1794,9 @@ change and null on the list. A report's usage rests its login only where a windo
 `weeklyResetsAt`, or the rest policy's fallback from now where the week names none; the answer's
 `restUntil` is that moment, or null where no window reads full. Accounts are added and changed through
 `PATCH /fallback`'s `add-account` and `update-account` actions, and with `bmo-agency agent --account-add`, which
-names the owner with `--owner` and the provider with `--account-provider`, and `--account-set`.
+names the owner with `--owner` and the provider with `--account-provider`, and `--account-set`. An account's
+provider never moves after it is added: `--account-provider` beside `--account-set`, `--account-on`,
+`--account-off` or `--account-remove` says which provider's accounts a name names, never a provider to write.
 
 The deployment rests while the service's own outage rest stands, or while every enabled Claude account a person
 or an organisation unit owns (`docs/supply.md`, 「Who owns a login」) is closed for its limit — a rest written
@@ -1912,8 +1914,9 @@ the caller's rows — a person's own, or the platform's for the platform's and t
 or, with `unit`, that unit's declarations, its head's or the platform's call, refused 403 otherwise; naming both is
 refused 422. It answers `holder`
 (`platform`, `person` or `unit`), `account`, `unit`, `units`, the units whose credentials it may name, `order`, the
-sources a person's supply order holds now, and `items`: every Claude account and gateway key it may name, each
-`reference` a road names it by, `provider`, `kind`, `name`, `place`, `lendable`, `state` (`open`, `off`, `refused`
+sources a person's supply order holds now, and `items`: every account and gateway key it may name, each
+`reference` a road names it by, `provider`, the provider whose logins an account is one of and the road a key
+serves, `kind`, `name`, `place`, `lendable`, `state` (`open`, `off`, `refused`
 or `needs-login`), `owner` with `ownerAccount` or `ownerUnit`, and `closed`, the sentence a person's run on it is
 closed with where their order does not hold its source, null otherwise. No secret is answered.
 

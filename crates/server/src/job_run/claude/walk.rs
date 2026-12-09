@@ -151,13 +151,7 @@ pub async fn on_accounts<T, A: Attempt<T>>(
       )));
     }
 
-    let reasons = &policy::roads::ROADS.reasons;
-    let why = match user {
-      Carrying::Nobody => &reasons.nobody_behind,
-      _ => &reasons.none_carried,
-    };
-
-    return Err(Failure::error(format!("claude {key}: {why}")));
+    return Err(Failure::error(format!("claude {key}: {}", policy::roads::ROADS.reasons.none_carried)));
   }
 
   // The last failure that was no refusal, and every login that refused the run with its words.

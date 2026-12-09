@@ -162,7 +162,7 @@ session_spared_key_ends = ["Id", "Ids", "Uuid", "Uuids", "Hash", "Digest", "_id"
 # screen shows one of these, any case; one stopped at another question leaves the login as it stands.
 signed_out_screens = ["/login", "select login method", "invalid api key", "not logged in", "oauth token has expired", "please run /login"]
 # The message, one entry to a line, with `{name}`, `{when}`, `{left}`, `{n}` and `{path}` filled in.
-head = 'The login of the Claude account "{name}" {when}'
+head = 'The login of the {provider} account "{name}" {when}'
 gone = "has ended."
 ending = "ends soon."
 ending_in = "ends in {left}."

@@ -511,9 +511,13 @@ async fn shared_homes(db: &DatabaseConnection, node: &str) -> Result<Vec<String>
 /// Whether a run on a node may go out on a login (docs/work-nodes.md, 「The workplace on a node」): an endpoint
 /// account never, since its key file stays on this machine; on an account's isolation node, a login of that account
 /// alone (docs/account-isolation.md, 「Standing it up」); on any other node none, since every login is its owner's and
-/// an owner's runs stand on their isolation node.
+/// an owner's runs stand on their isolation node. A login of another provider never, since the workplace stands a
+/// login up under Claude Code's own variable, which hands no other program its sign-in
+/// (docs/cache-fallback.md, 「A provider that holds logins」).
 pub fn offered_on_node(account: &Account, isolated: Option<i64>) -> bool {
-  account.credential.runs_on_nodes() && isolated.is_some_and(|user| account.owner_account == Some(user))
+  account.provider == crate::supply::CLAUDE_CODE
+    && account.credential.runs_on_nodes()
+    && isolated.is_some_and(|user| account.owner_account == Some(user))
 }
 
 // The logins a run on the node may go out on, each account as this machine keeps it.

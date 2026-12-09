@@ -59,7 +59,13 @@ pub async fn quota_source(judging: Judging<'_>) -> Result<Value, Refused> {
 
   if named(&provider)?.holds_logins() {
     for account in accounts(db).await? {
-      if !account.enabled || active["account"].as_str() == Some(account.id.as_str()) {
+      // The provider's other logins, and its own alone: an account of another provider answers no road of
+      // this one and keeps its windows under its own (docs/cache-fallback.md, 「A provider that holds
+      // logins」).
+      if account.provider != provider
+        || !account.enabled
+        || active["account"].as_str() == Some(account.id.as_str())
+      {
         continue;
       }
 

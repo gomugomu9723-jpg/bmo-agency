@@ -147,10 +147,12 @@ async fn the_catalogue_is_the_one_the_installed_executable_bundles() {
   );
 }
 
-/// The executable answers first, and the login after it: a Codex installed but signed in to no account is
-/// named apart, since a run sent there would fail mid-turn.
+/// What a run of it stands on here is the executable alone: every run goes out on some login, and which
+/// login answers is the account judgement's word. The login the machine itself holds is named apart, since a
+/// run takes it only while no account of Codex is registered and a signed-out Codex would fail such a run
+/// mid-turn (docs/cache-fallback.md, 「A provider that holds logins」).
 #[test]
-fn the_executable_and_the_login_are_each_named_where_they_are_missing() {
+fn the_executable_and_the_machines_own_login_are_each_named_where_they_are_missing() {
   let dir = tempfile::tempdir().unwrap();
   let bare = Machine::with_env(
     [
@@ -164,13 +166,18 @@ fn the_executable_and_the_login_are_each_named_where_they_are_missing() {
 
   let signed_out = machine_with(dir.path(), r#"{"models":[]}"#, false);
 
-  assert_eq!(Codex.missing(&signed_out).unwrap().code, "codex-logged-out");
+  assert_eq!(
+    Codex.missing(&signed_out),
+    None,
+    "the executable stands, so a run of it stands whatever login it names"
+  );
+  assert_eq!(Codex.machine_login_missing(&signed_out).unwrap().code, "codex-logged-out");
 
   std::fs::create_dir_all(dir.path().join(".codex")).unwrap();
   std::fs::write(dir.path().join(".codex").join("auth.json"), "").unwrap();
 
   assert_eq!(
-    Codex.missing(&signed_out).unwrap().code,
+    Codex.machine_login_missing(&signed_out).unwrap().code,
     "codex-logged-out",
     "an empty login file holds no account"
   );
@@ -178,6 +185,10 @@ fn the_executable_and_the_login_are_each_named_where_they_are_missing() {
   let signed_in = machine_with(dir.path(), r#"{"models":[]}"#, true);
 
   assert_eq!(Codex.missing(&signed_in), None);
+  assert_eq!(Codex.machine_login_missing(&signed_in), None);
+
+  // Claude Code holds no login of the machine's to fall back to, so it names none of its own.
+  assert_eq!(harness_providers::claude_code::ClaudeCode.machine_login_missing(&signed_in), None);
 }
 
 /// Its models are its own and its program is its own, so no member of the gateway serves it and a pin may
@@ -258,6 +269,35 @@ fn codex_answers_its_own_login_home_its_credential_file_and_the_one_kind_it_take
     Some("CODEX_HOME=/logins/codex-01 codex login")
   );
   assert_eq!(Codex.sign_in_command("token", "/logins/codex-01"), None);
+  assert_eq!(Codex.sign_in_after("directory"), None, "its one line is the whole of the sign-in");
+}
+
+// How a limit met on one login is answered is each provider's own: Claude Code's run walks its accounts
+// inside the turn and rests each as it passes it over, while Codex carries one turn on one login, whose rest
+// is written as the road is left for the span its own policy names (docs/cache-fallback.md, 「A provider that
+// holds logins」).
+#[test]
+fn each_provider_answers_whether_its_run_walks_its_accounts_and_how_long_a_login_rests() {
+  use harness_providers::claude_code::ClaudeCode;
+
+  assert!(ClaudeCode.walks_accounts_in_turn());
+  assert!(!Codex.walks_accounts_in_turn());
+  assert_eq!(
+    Codex.login_rest_minutes(),
+    Some(policy::providers::codex::CODEX.login.refused_rest_minutes)
+  );
+  assert_eq!(
+    ClaudeCode.login_rest_minutes(),
+    Some(policy::providers::claude_code::CLAUDE_CODE.login.refused_rest_minutes)
+  );
+  assert!(Codex.login_rest_minutes().is_some_and(|minutes| minutes > 0));
+  // A provider that holds no logins of agency's rests none and walks none.
+  assert_eq!(harness_providers::provider("deepseek").unwrap().login_rest_minutes(), None);
+
+  // What a person does beside the one line is the provider's own too: Claude Code's program asks for one more
+  // step, and Codex's asks for none.
+  assert!(ClaudeCode.sign_in_after("directory").is_some());
+  assert!(ClaudeCode.sign_in_after("endpoint").is_none());
 }
 
 // The sign-in states its moments inside the access token it carries, so they are read out of the token's

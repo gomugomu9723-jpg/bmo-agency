@@ -7,6 +7,7 @@ use agency_server::control::claude_accounts::{Account, Credential};
 use agency_server::keepalive::logins::{NodeToken, moment_text, node_notice, node_token_lead, notice};
 use policy::fill_marks;
 use policy::providers::claude_code::CLAUDE_CODE;
+use policy::providers::codex::CODEX;
 
 fn account(kind: &str) -> Account {
   let path = "/logins/spare".into();
@@ -39,12 +40,15 @@ fn a_moment_is_written_as_the_typescript_side_writes_a_number() {
 }
 
 #[test]
-fn the_warning_names_the_account_how_long_is_left_and_the_one_command() {
+fn the_warning_names_whose_account_it_is_how_long_is_left_and_the_one_command() {
   let words = &CLAUDE_CODE.login;
+  let head = |label: &str, when: &str| {
+    fill_marks(&words.head, &[("provider", label), ("name", "spare login"), ("when", when)])
+  };
   let ending = notice(&account("token"), false, Some(90.0 * 60_000.0), None);
   let left = fill_marks(&words.ending_in, &[("left", &fill_marks(&words.hours, &[("n", "2")]))]);
 
-  assert!(ending.starts_with(&fill_marks(&words.head, &[("name", "spare login"), ("when", &left)])));
+  assert!(ending.starts_with(&head("Claude Code", &left)));
   assert!(ending.contains(&fill_marks(&words.token_command, &[("path", "/logins/spare")])));
 
   let soon = notice(&account("directory"), false, Some(10_000.0), None);
@@ -52,6 +56,22 @@ fn the_warning_names_the_account_how_long_is_left_and_the_one_command() {
   assert!(soon.contains(&fill_marks(&words.minutes, &[("n", "1")])));
   assert!(soon.contains(&fill_marks(&words.directory_command, &[("path", "/logins/spare")])));
   assert!(notice(&account("directory"), true, None, None).contains(&words.gone_after));
+
+  // An account of another provider is told of in that provider's own words: how a screen names it, and the
+  // one line that signs that login in again, which no command of Claude Code's would
+  // (docs/cache-fallback.md, 「A login that is about to end」).
+  let codex = Account {
+    provider: "codex".into(),
+    ..account("directory")
+  };
+  let said = notice(&codex, true, None, None);
+
+  assert!(said.starts_with(&head("Codex", &words.gone)), "{said}");
+  assert!(said.contains(&fill_marks(&CODEX.login.sign_in_command, &[("path", "/logins/spare")])));
+  assert!(
+    !said.contains(&words.directory_after),
+    "and nothing Claude Code's own program asks of a person: {said}"
+  );
 }
 
 #[test]

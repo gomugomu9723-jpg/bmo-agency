@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use cache_siren::balance::{Asking, Balance, BalanceAsk, BalanceReader, BalanceSource, Requests};
-use cache_siren::claude::{ClaudeAccounts, Login, Logins, Renewals};
+use cache_siren::claude::{ClaudeAccounts, Login, Logins, MODE as CLAUDE_CODE_MODE, Renewals};
 use cache_siren::codex::{CodexReader, Login as CodexLogin, Logins as CodexLogins};
 use cache_siren::{Keeping, Reader, Slot, Window};
 use harness_providers::balance::{OffersBalance, key_in_file};
@@ -131,8 +131,10 @@ pub async fn renew_login(ground: &Ground, id: &str) -> Result<(), String> {
     .await
     .map_err(|refused| refused.error)?
     .into_iter()
-    .find(|account| window_account(account) == id)
-    .ok_or("no such account is registered")?;
+    // Claude Code's own logins: this run is that CLI's, which renews no sign-in another program wrote
+    // (docs/cache-fallback.md, 「A provider that holds logins」).
+    .find(|account| account.provider == CLAUDE_CODE_MODE && window_account(account) == id)
+    .ok_or("no such Claude account is registered")?;
 
   if !matches!(account.credential, Credential::Directory { .. }) {
     return Err("it holds no login the CLI renews".to_owned());

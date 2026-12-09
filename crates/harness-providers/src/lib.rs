@@ -202,8 +202,19 @@ pub trait Provider: Sync {
   /// What its policy file declares.
   fn declared(&self) -> &'static Declared;
 
-  /// Why this machine cannot use it, or nothing where it can.
+  /// Why this machine cannot use it whatever login a run names, or nothing where it can: what a run of it
+  /// stands on here, never the login one goes out on.
   fn missing(&self, machine: &Machine) -> Option<Reason>;
+
+  /// Why the login the machine itself holds cannot carry a run, or nothing where it can; none for a provider
+  /// whose runs never go out on it. It is asked only while no account of the provider is registered, since
+  /// once one is, a run goes out on an account and the account judgement says whether one is open
+  /// (docs/cache-fallback.md, 「A provider that holds logins」).
+  fn machine_login_missing(&self, machine: &Machine) -> Option<Reason> {
+    let _ = machine;
+
+    None
+  }
 
   /// Its catalogue as this machine holds it, read afresh. A login's configuration directory is named
   /// where the provider's catalogue is kept under one.
@@ -346,6 +357,32 @@ pub trait Provider: Sync {
   /// (docs/cache-fallback.md, 「A provider that holds logins」).
   fn runs_on_machine_login(&self) -> bool {
     false
+  }
+
+  /// Whether one run of it walks its own accounts inside a turn, resting each as it passes it over, so a turn
+  /// that meets a limit goes out again on the next account without the run ending. A provider that answers
+  /// false carries one turn on one account: the account is rested as the road is left, and the next road of
+  /// the row's list takes the work on (docs/cache-fallback.md, 「A provider that holds logins」).
+  fn walks_accounts_in_turn(&self) -> bool {
+    false
+  }
+
+  /// What a person does beside running the one sign-in command, where its program asks anything more of them;
+  /// none where the command is the whole of it, and none for a kind it holds no login of
+  /// (docs/cache-fallback.md, 「A login that is about to end」).
+  fn sign_in_after(&self, kind: &str) -> Option<&'static str> {
+    let _ = kind;
+
+    None
+  }
+
+  /// How long a login of it rests once a run came back with its own refusal, or met a limit whose reset
+  /// nothing states, in minutes; none where it holds no logins. It is the span that keeps a spent or refused
+  /// login out of the walk until a person can have signed in again, since such a login's own credential
+  /// states a moment ahead at almost any time and would let it straight back in
+  /// (docs/cache-fallback.md, 「A provider that holds logins」).
+  fn login_rest_minutes(&self) -> Option<i64> {
+    None
   }
 
   /// The variable a run on one of its logins is handed that login's home in; none for a provider that holds
@@ -565,9 +602,14 @@ pub fn provider(name: &str) -> Option<&'static dyn Provider> {
   providers().into_iter().find(|one| one.name() == name)
 }
 
-/// Every provider with what it says about this machine, in the providers' order.
+/// Every provider with what it says about this machine, in the providers' order: what a run of it stands on
+/// here, and then the login the machine itself holds, which carries a run only while no account is
+/// registered and is no part of a road's judgement once one is.
 pub fn presence(machine: &Machine) -> Vec<(&'static str, Option<Reason>)> {
-  providers().into_iter().map(|one| (one.name(), one.missing(machine))).collect()
+  providers()
+    .into_iter()
+    .map(|one| (one.name(), one.missing(machine).or_else(|| one.machine_login_missing(machine))))
+    .collect()
 }
 
 /// A number of a catalogue as JSON carries it: whole where it is whole.

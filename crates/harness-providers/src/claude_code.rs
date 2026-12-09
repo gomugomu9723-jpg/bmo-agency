@@ -281,6 +281,17 @@ impl Provider for ClaudeCode {
     true
   }
 
+  // One run of it walks them inside its turn: a limit met on one login is rested there and the same run goes
+  // out again on the next, so the road is never left while a login of it still has room.
+  fn walks_accounts_in_turn(&self) -> bool {
+    true
+  }
+
+  // The span its policy names for a login that refused a run, which its own walk rests such a login for.
+  fn login_rest_minutes(&self) -> Option<i64> {
+    Some(CLAUDE_CODE.login.refused_rest_minutes)
+  }
+
   // A directory account's login home holds the CLI's own state file, as its policy file names it.
   fn login_home_mark(&self) -> Option<&'static str> {
     Some(CLAUDE_CODE.login.home_mark.as_str())
@@ -300,6 +311,18 @@ impl Provider for ClaudeCode {
   // Anthropic-compatible endpoint, or Anthropic's own API on a key.
   fn credential_kinds(&self) -> &'static [&'static str] {
     &["directory", "token", "endpoint", "api-key"]
+  }
+
+  // What a person does beside the one line: write the token it printed over the file in use, and, where the
+  // login screen does not open by itself, type the CLI's own login word into it.
+  fn sign_in_after(&self, kind: &str) -> Option<&'static str> {
+    let wording = &CLAUDE_CODE.login;
+
+    match kind {
+      "directory" => Some(wording.directory_after.as_str()),
+      "token" => Some(wording.token_after.as_str()),
+      _ => None,
+    }
   }
 
   // A directory account is signed in through the CLI's own login screen under that directory, and a token

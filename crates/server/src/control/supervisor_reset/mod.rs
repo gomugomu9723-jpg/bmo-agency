@@ -265,7 +265,7 @@ impl Route for SupervisorReset {
       let db = &standing.ground.db;
       let supervisor = supervisor(db, &asked.agent).await?;
       let rows = rows::count(db, &rows::picks(&scope(&asked), &asked.ranges)).await?;
-      let logins = login_homes(db, &standing.machine).await?;
+      let logins = login_homes(db, &standing.machine, crate::supply::CLAUDE_CODE).await?;
       let files = harness_records(&standing, &asked, &supervisor, &logins);
       let brain = if asked.takes(Range::Person) {
         let preview =
@@ -334,7 +334,7 @@ async fn carry_out(standing: &Standing, asked: &Asked, by: &str) -> Result<Value
   let db = &ground.db;
   let supervisor = supervisor(db, &asked.agent).await?;
   let picks = rows::picks(&scope(asked), &asked.ranges);
-  let logins = login_homes(db, &standing.machine).await?;
+  let logins = login_homes(db, &standing.machine, crate::supply::CLAUDE_CODE).await?;
   let mut files = harness_records(standing, asked, &supervisor, &logins);
   let mut kept: Vec<String> = vec![];
   let cut_off = || cut::cut_off(db, &ground.events, &standing.hold, &standing.going, &asked.agent);

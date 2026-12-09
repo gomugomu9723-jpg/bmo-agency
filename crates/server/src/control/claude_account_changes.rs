@@ -403,9 +403,20 @@ pub fn kind_fault(provider: &str, kind: CredentialKind) -> Option<String> {
 }
 
 /// One account by its id, or by the name its owner calls it where one account alone holds that name: names stand
-/// apart within an owner's own, so a name two owners hold names neither.
-pub async fn account_named(db: &DatabaseConnection, named: &str) -> Result<Option<Account>, Refused> {
-  let held = accounts(db).await?;
+/// apart within an owner's own accounts of one provider, so a name two owners hold names neither, and an owner
+/// who calls their Claude login and their Codex login alike is asked which provider's they mean — `provider`,
+/// where it is given, is the one whose accounts are looked through (docs/cache-fallback.md, 「A provider that
+/// holds logins」).
+pub async fn account_named(
+  db: &DatabaseConnection,
+  named: &str,
+  provider: Option<&str>,
+) -> Result<Option<Account>, Refused> {
+  let held: Vec<Account> = accounts(db)
+    .await?
+    .into_iter()
+    .filter(|one| provider.is_none_or(|provider| one.provider == provider))
+    .collect();
   let by_id = held.iter().position(|one| one.id == named);
   let by_name = || {
     let mut holding = held.iter().enumerate().filter(|(_, one)| one.name == named.trim()).map(|(at, _)| at);
@@ -596,9 +607,31 @@ pub async fn set_lendable(db: &DatabaseConnection, id: &str, lendable: bool) -> 
   Ok(())
 }
 
+// Whether a provider carries no run until one of its own accounts answers: a provider whose runs never go out
+// on the login the machine itself holds, as Claude Code's never do, so its last account that is on stays on
+// and its last account stays. A provider whose runs do fall back there lets its last account go, and its roads
+// go out on that login as they did before one was added (docs/cache-fallback.md, 「A provider that holds
+// logins」). The accounts of one provider are counted apart from every other's, so one provider's logins never
+// hold another's last account open or let it go.
+fn keeps_one(provider: &str) -> bool {
+  harness_providers::provider(provider).is_some_and(|held| !held.runs_on_machine_login())
+}
+
+// How a provider is named to the person reading the refusal: the label it declares for itself, its own name
+// where it declares none, since a person knows their logins by the program they sign in to.
+fn provider_label(provider: &str) -> &str {
+  harness_providers::provider(provider).map_or(provider, |held| held.declared().label.as_str())
+}
+
+// Whether turning an account off would leave its own provider with none that is on, where that provider keeps
+// one.
+fn last_of_its_provider(account: &Account, others: &[&Account]) -> bool {
+  keeps_one(&account.provider) && !others.iter().any(|one| one.enabled && one.provider == account.provider)
+}
+
 /// What the owner changed about one account by its id — its name, its credential, its switch, the base
-/// prompt its runs open on — or the refusal: only what was named is judged, and the last account that is
-/// on stays on. A credential given in part keeps the rest of the one the account holds, a base prompt
+/// prompt its runs open on — or the refusal: only what was named is judged, and the last account of a
+/// provider that carries no run without one stays on. A credential given in part keeps the rest of the one the account holds, a base prompt
 /// left out keeps the one it holds, and one given must be a prompt that is kept. Any change to an
 /// endpoint account lifts its mark of waiting for a person, since a balance topped up at the endpoint
 /// leaves nothing on this side to read (docs/cache-fallback.md, 「A login that is about to end」).
@@ -634,8 +667,9 @@ pub async fn update(
     .and_then(|name| name_fault(name, &names))
     .or_else(|| credential.as_ref().and_then(credential_fault))
     .or_else(|| {
-      (enabled == Some(false) && !others.iter().any(|one| one.enabled))
-        .then(|| CONTROL_WORDS.accounts.last_off.as_str().into())
+      (enabled == Some(false) && last_of_its_provider(account, &others)).then(|| {
+        fill_marks(&CONTROL_WORDS.accounts.last_off, &[("provider", provider_label(&account.provider))])
+      })
     });
 
   if let Some(fault) = fault {
@@ -693,17 +727,20 @@ pub async fn update(
   Ok(())
 }
 
-/// One account removed by its id, or the refusal: the last one stays, since every road needs an
-/// account to name.
+/// One account removed by its id, or the refusal: the last account of a provider that carries no run without
+/// one stays, since every road of it needs an account to name.
 pub async fn remove(db: &DatabaseConnection, id: &str) -> Result<(), Refused> {
   let held = accounts(db).await?;
-
-  if !held.iter().any(|one| one.id == id) {
+  let Some(account) = held.iter().find(|one| one.id == id) else {
     return Err(Refused::failed(no_such(id)));
-  }
+  };
+  let others: Vec<&Account> = held.iter().filter(|one| one.id != id).collect();
 
-  if held.len() == 1 {
-    return Err(Refused::failed(CONTROL_WORDS.accounts.last_gone.as_str()));
+  if !others.iter().any(|one| one.provider == account.provider) && keeps_one(&account.provider) {
+    return Err(Refused::failed(fill_marks(
+      &CONTROL_WORDS.accounts.last_gone,
+      &[("provider", provider_label(&account.provider))],
+    )));
   }
 
   let naming = crate::control::claude_accounts::rows_naming(db, id).await?;
@@ -753,11 +790,28 @@ pub fn order_to_save(value: &Value, held: &[Account]) -> Option<Vec<(String, boo
   (unique && read.iter().all(|(id, _)| held.iter().any(|one| &one.id == id))).then_some(read)
 }
 
-/// The order the owner put the accounts in, places and switches written as one, or the refusal of
-/// one leaving every account off.
+/// The order the owner put the accounts in, places and switches written as one, or the refusal of one leaving
+/// a provider that carries no run without one of its own logins with none on. The providers are counted
+/// apart: one provider's logins never hold another's last account on, and a provider whose runs fall back to
+/// the login the machine itself holds may have every one of its accounts off
+/// (docs/cache-fallback.md, 「A provider that holds logins」).
 pub async fn set_order(db: &DatabaseConnection, order: &[(String, bool)]) -> Result<(), Refused> {
-  if !order.iter().any(|(_, enabled)| *enabled) {
-    return Err(Refused::failed(CONTROL_WORDS.accounts.last_off.as_str()));
+  let held = accounts(db).await?;
+  let on = |provider: &str| {
+    order
+      .iter()
+      .any(|(id, enabled)| *enabled && held.iter().any(|one| &one.id == id && one.provider == provider))
+  };
+  let left_off = held
+    .iter()
+    .map(|one| one.provider.as_str())
+    .find(|provider| keeps_one(provider) && !on(provider));
+
+  if let Some(provider) = left_off {
+    return Err(Refused::failed(fill_marks(
+      &CONTROL_WORDS.accounts.last_off,
+      &[("provider", provider_label(provider))],
+    )));
   }
 
   let written = db.begin().await?;

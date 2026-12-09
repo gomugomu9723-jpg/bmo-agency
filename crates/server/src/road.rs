@@ -136,11 +136,10 @@ pub struct Closed {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub account: Option<String>,
   pub reason: String,
-  /// Whether the reason is no clear one, which an agent's fallback does not stand in for and which a job waits
-  /// for instead (docs/role-agents.md, 「An agent's roads」): a block a failure of no clear kind left, an outage,
-  /// and a provider holding logins with none registered for whom the run is for, which only a person settles.
+  /// Whether the reason is a block a failure of no clear kind left, an outage, which an agent's fallback does not
+  /// stand in for (docs/role-agents.md, 「An agent's fallback roads」).
   #[serde(skip)]
-  pub unclear: bool,
+  pub outage: bool,
   #[serde(skip)]
   pub command: Option<String>,
   #[serde(skip)]
@@ -154,7 +153,7 @@ impl Closed {
       provider: provider.to_owned(),
       account: None,
       reason: reason.into(),
-      unclear: false,
+      outage: false,
       command: None,
       reopens_at: None,
     }
@@ -274,13 +273,13 @@ impl Resolution {
     })
   }
 
-  /// Whether every road the walk closed was closed for a clear reason, read before anything went out
-  /// (docs/role-agents.md, 「An agent's roads」).
+  /// Every provider of the walk that cannot answer now, with why.
+  /// Whether every road the walk closed was closed for a clear reason, read before anything went out: no block an
+  /// outage left among them (docs/role-agents.md, 「An agent's fallback roads」).
   pub fn clear(&self) -> bool {
-    self.closed().iter().all(|closed| !closed.unclear)
+    self.closed().iter().all(|closed| !closed.outage)
   }
 
-  /// Every provider of the walk that cannot answer now, with why.
   pub fn closed(&self) -> Vec<&Closed> {
     self
       .steps
@@ -689,7 +688,7 @@ async fn refused_until(ground: &Ground, provider: &str, model: &str) -> Option<C
 
   Some(Closed {
     reopens_at: Some(until),
-    unclear: true,
+    outage: true,
     ..Closed::plain(provider, reason)
   })
 }
@@ -744,7 +743,7 @@ async fn blocked_now(ground: &Ground, road: &Road, now: i64) -> Option<Closed> {
 
   Some(Closed {
     reopens_at: Some(until),
-    unclear: standing.kind.as_deref().is_none_or(|kind| kind == BlockKind::Outage.word()),
+    outage: standing.kind.as_deref().is_none_or(|kind| kind == BlockKind::Outage.word()),
     ..Closed::plain(&road.provider, reason)
   })
 }
@@ -958,9 +957,14 @@ pub fn stopped_answering(end: &agent_session::TurnEnd, key: &str) -> Option<Stri
 /// The road a walk leaves for its provider's failure blocked, for the span the failure's kind holds, its reason
 /// naming the kind and the failure's words (docs/provider-order.md, 「A road that fails」). A
 /// failure of the work itself blocks nothing, and neither does one on a provider that holds logins, whose
-/// failure is its login's, rested by its own account walk. Answers the kind written, none where nothing was.
+/// failure is its login's: a provider whose run walks its own accounts inside the turn has rested it there,
+/// and one whose run carries a turn on one account has it rested here, so the next road of the row's list
+/// finds that account closed and takes the work on on another. Answers the kind written, none where nothing
+/// was.
 pub async fn leave(ground: &Ground, road: &Road, why: &str) -> Option<BlockKind> {
   if harness::named(&road.provider).is_ok_and(|provider| provider.holds_logins()) {
+    rest_login(ground, road, why).await;
+
     return None;
   }
 
@@ -982,6 +986,85 @@ pub async fn leave(ground: &Ground, road: &Road, why: &str) -> Option<BlockKind>
       eprintln!("road {}: its block was not written: {}", road.words(), why.detail);
       None
     }
+  }
+}
+
+// The login a run went out on rested as its road is left, for a provider whose runs carry one turn on one
+// account and so rest none of their own inside the turn (docs/cache-fallback.md, 「A provider that holds
+// logins」). A limit rests the login until the reset the failure names, or the one its own windows name, or
+// else for the provider's own span, since a limit whose reset nothing states would otherwise let the spent
+// login straight back into the walk. A login that refused the run is marked as waiting for a person and the
+// owner is told once, as a walk's own refusal tells it, and rests for that span besides, since a sign-in
+// standing by its own file would let it straight back in. Nothing else a road may fail for is the login's, and
+// nothing is rested for it.
+async fn rest_login(ground: &Ground, road: &Road, why: &str) {
+  let Some(provider) = harness::named(&road.provider).ok().filter(|held| !held.walks_accounts_in_turn())
+  else {
+    return;
+  };
+  let Some(id) = road.account.as_deref() else {
+    return;
+  };
+  let (kind, stated) = match BlockKind::of_words(why) {
+    Some(BlockKind::Limit { resets_at }) => (crate::rest::RestKind::Limit, resets_at),
+    Some(BlockKind::Access) => (crate::rest::RestKind::Refused, None),
+    _ => return,
+  };
+  let now = now_ms().div_euclid(1000);
+  let held = claude_accounts::accounts(&ground.db)
+    .await
+    .ok()
+    .and_then(|held| held.into_iter().find(|one| one.id == id));
+  let Some(held) = held else {
+    return;
+  };
+  // A credential the provider refused needs a person: the mark closes the login until one signs in again, and
+  // the owner hears of it once (docs/cache-fallback.md, 「A login that is about to end」).
+  if kind == crate::rest::RestKind::Refused {
+    let told = async {
+      crate::keepalive::logins::mark_gone(&ground.db, id, now_ms()).await?;
+
+      // Read again, since what the owner is told is the login as the mark now holds it.
+      let marked = claude_accounts::accounts(&ground.db)
+        .await
+        .map(|held| held.into_iter().find(|one| one.id == id))
+        .map_err(|refused| crate::Refusal::failed(refused.error))?;
+
+      match marked {
+        Some(marked) => {
+          crate::keepalive::logins::tell(&ground.db, &ground.events, &marked, &ground.roots.data, now_ms())
+            .await
+        }
+        None => Ok(()),
+      }
+    };
+
+    if let Err(why) = told.await {
+      eprintln!("account {id}: its refusal was not told: {}", why.detail);
+    }
+  }
+
+  let span = provider.login_rest_minutes().unwrap_or_default();
+  let until = match stated {
+    Some(at) => at,
+    None => match kind {
+      crate::rest::RestKind::Limit => claude_accounts::full_window_until(&ground.windows, &held, now)
+        .await
+        .unwrap_or(now + span * 60),
+      _ => now + span * 60,
+    },
+  };
+
+  match crate::rest::write_rest(Judging::of(ground), until as f64, kind, id, now).await {
+    Ok(silenced) => {
+      if silenced
+        && kind == crate::rest::RestKind::Limit
+        && let Err(why) = crate::rest::tell_silence(ground, kind, Some(id), until).await
+      {
+        eprintln!("account {id}: its rest was not told: {}", why.detail);
+      }
+    }
+    Err(why) => eprintln!("account {id}: its rest was not written: {}", why.detail),
   }
 }
 
@@ -1059,7 +1142,7 @@ async fn named_login(
     provider: name.to_owned(),
     account: Some(id.to_owned()),
     reason: format!("{}: {}", ROADS.reasons.no_login, why.reason(&account)),
-    unclear: false,
+    outage: false,
     command: why.command(&account, &ground.machine()),
     reopens_at,
   }))
@@ -1080,9 +1163,7 @@ async fn logins(
 ) -> Result<Result<Option<String>, Closed>, String> {
   let judging = Judging::of(ground);
   let refused = |refused: crate::control::Refused| refused.error;
-  // The judgement is made before the run's supply chooses its source, so it asks for the logins any source of
-  // the run could take (docs/supply.md, 「Who owns a login」).
-  let open = claude_accounts::walk_for_run(judging, name, ask.user, Some(model))
+  let open = claude_accounts::walk_for_user(judging, name, ask.user, Some(model))
     .await
     .map_err(refused)?;
 
@@ -1097,26 +1178,14 @@ async fn logins(
     return Ok(Ok(quota.account.clone().or_else(|| open.first().map(|first| first.id.clone()))));
   }
 
-  let carried = claude_accounts::carried_for_run(judging, name, ask.user).await.map_err(refused)?;
+  let carried = claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), name, ask.user)
+    .await
+    .map_err(refused)?;
 
   // A run whose owner holds no login of it, and none lent to them, is refused: it never goes out on a login that is
-  // not theirs, nor on the machine's own in its place. For a run that has an owner this is no clear reason — no
-  // road failed and nothing was read of one — but a gap only a person settles, by registering a login for that
-  // owner or by giving a registered one an owner, so the row waits for its road rather than falling to the next.
-  // A run no person and no unit stands behind is carried by no login of this provider at all and there is nothing
-  // for a person to settle, so its road is closed for a clear reason and the road under it may take it
-  // (docs/role-agents.md, 「An agent's roads」; docs/supply.md, 「Who owns a login」).
+  // not theirs, nor on the machine's own in its place.
   if carried.is_empty() {
-    let nobody = matches!(ask.user, claude_accounts::Carrying::Nobody);
-    let reason = match nobody {
-      true => &ROADS.reasons.nobody_behind,
-      false => &ROADS.reasons.none_carried,
-    };
-
-    return Ok(Err(Closed {
-      unclear: !nobody,
-      ..Closed::plain(name, reason)
-    }));
+    return Ok(Err(Closed::plain(name, &ROADS.reasons.none_carried)));
   }
 
   let now = now_ms();
@@ -1146,7 +1215,7 @@ async fn logins(
     provider: name.to_owned(),
     account: None,
     reason: format!("{}: {}", ROADS.reasons.no_login, reasons.join("; ")),
-    unclear: false,
+    outage: false,
     command,
     reopens_at,
   }))

@@ -74,7 +74,9 @@ pub struct AgentsArgs {
   pub account_off: Option<String>,
   #[arg(long)]
   pub account_add: Option<String>,
-  /// The provider whose logins an account added is one of; Claude Code's where none is named.
+  /// The provider whose logins an account added is one of; Claude Code's where none is named. It also says
+  /// which provider's accounts a name names, for an account turned on or off, changed or removed by its name,
+  /// since one owner may call their logins of two providers alike.
   #[arg(long)]
   pub account_provider: Option<String>,
   /// The person an account added belongs to, by their account id: no login stands without an owner.
@@ -541,7 +543,7 @@ async fn account_switch(judging: Judging<'_>, args: &AgentsArgs) -> Result<Said,
   let changed: Result<Result<(), String>, Refused> = async {
     for (named, enabled) in [(&args.account_on, true), (&args.account_off, false)] {
       let Some(named) = named else { continue };
-      let Some(account) = account_named(db, named).await? else {
+      let Some(account) = account_named(db, named, args.account_provider.as_deref()).await? else {
         return Ok(Err(no_account(named)));
       };
 
@@ -675,7 +677,8 @@ async fn account_change(ground: &crate::places::Ground, args: &AgentsArgs) -> Re
   }
 
   if let Some(named) = &args.account_set {
-    let Some(held) = account_named(db, named).await.map_err(failed)? else {
+    let Some(held) = account_named(db, named, args.account_provider.as_deref()).await.map_err(failed)?
+    else {
       return Ok(said.refused(no_account(named)));
     };
 
@@ -718,7 +721,8 @@ async fn account_change(ground: &crate::places::Ground, args: &AgentsArgs) -> Re
   }
 
   if let Some(named) = &args.account_remove {
-    let Some(held) = account_named(db, named).await.map_err(failed)? else {
+    let Some(held) = account_named(db, named, args.account_provider.as_deref()).await.map_err(failed)?
+    else {
       return Ok(said.refused(no_account(named)));
     };
 

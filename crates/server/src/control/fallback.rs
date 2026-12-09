@@ -172,8 +172,10 @@ pub(super) async fn active_agent_usage(judging: Judging<'_>) -> Result<Value, Re
         .map_err(unread(&name))?,
     ),
   };
+  // How many logins of this provider's own stand: an account of another provider answers no road of this one
+  // (docs/cache-fallback.md, 「A provider that holds logins」).
   let held = if provider.holds_logins() {
-    accounts(db).await?.iter().filter(|one| one.enabled).count()
+    accounts(db).await?.iter().filter(|one| one.enabled && one.provider == name).count()
   } else {
     0
   };

@@ -326,16 +326,15 @@ pub async fn let_go_overtaken(
 
   // The session may have gone out on any login, whose home keeps its records; where the logins cannot be
   // read, the machine's own configuration is still looked in.
-  let logins =
-    crate::control::claude_accounts::login_homes(&ground.db, &machine)
-      .await
-      .unwrap_or_else(|why| {
-        eprintln!(
-          "supervisor {agent}: the logins its overtaken turn may have run under were not read: {}",
-          why.error
-        );
-        vec![]
-      });
+  let logins = crate::control::claude_accounts::login_homes(&ground.db, &machine, provider.name())
+    .await
+    .unwrap_or_else(|why| {
+      eprintln!(
+        "supervisor {agent}: the logins its overtaken turn may have run under were not read: {}",
+        why.error
+      );
+      vec![]
+    });
 
   for path in provider.session_records(&machine, &logins, &cwd, session, model) {
     let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };

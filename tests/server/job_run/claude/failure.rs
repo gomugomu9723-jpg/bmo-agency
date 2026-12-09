@@ -233,3 +233,30 @@ fn the_anthropic_api_s_credit_spent_is_a_refused_balance() {
   );
   assert!(!request_refused("Credit balance is too low", None));
 }
+
+// The reader is every provider's, not Claude Code's alone: a turn that ended on the Codex CLI's own words
+// must read as the account failure it is, or the login it was spent on would be rested as an outage and
+// walked again at once (docs/cache-fallback.md, 「A provider that holds logins」). The sentences below are the
+// ones that executable carries.
+#[test]
+fn the_codex_cli_s_own_words_for_a_spent_window_read_as_the_limit_they_are() {
+  for words in [
+    "You've hit your usage limit.",
+    "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits",
+    "You've hit your usage limit for gpt-5.6-sol. Switch to another model now,",
+    "stream error: unexpected status 429 Too Many Requests",
+  ] {
+    assert_eq!(
+      of_errored(words, "job-worker").account_failure(),
+      Some(AccountFailure::Limit),
+      "{words}"
+    );
+    assert!(!request_refused(words, None), "{words}");
+  }
+
+  // Its sign-in gone is the login's own failure, which waits for a person rather than resting for a span.
+  assert_eq!(
+    of_errored("stream error: unexpected status 401 Unauthorized", "job-worker").account_failure(),
+    Some(AccountFailure::Login)
+  );
+}

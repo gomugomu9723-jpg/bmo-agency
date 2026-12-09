@@ -13,7 +13,7 @@ use super::{Call, Refused, Route, answer};
 use crate::access::Acting;
 use crate::credentials::{self, Holder, Key, Owner};
 use crate::places::Ground;
-use crate::supply::{self, CLAUDE_CODE, PERSONAL, sources};
+use crate::supply::{self, PERSONAL, sources};
 
 /// The sources a person's runs may take, as their supply order holds them now, and their path's units.
 struct Order {
@@ -95,7 +95,9 @@ fn account_view(account: &Account) -> Value {
 
   json!({
     "reference": account.id,
-    "provider": CLAUDE_CODE,
+    // The provider whose logins the account is one of: a road of another provider offers it nothing
+    // (docs/cache-fallback.md, 「A provider that holds logins」).
+    "provider": account.provider,
     "kind": account.credential.kind().word(),
     "name": account.name,
     "place": account.place,

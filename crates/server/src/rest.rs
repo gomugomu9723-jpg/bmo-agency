@@ -114,9 +114,11 @@ pub async fn rest_until(judging: Judging<'_>, now: i64) -> Result<Option<i64>, R
   Ok(soonest)
 }
 
-// The enabled logins the deployment's work runs on, whose rests make the deployment's: every login a person or an
-// organisation unit owns, since every run is its owner's; a login that names no owner carries no run and counts for
-// nothing.
+// The enabled logins the deployment's rest is read off: every Claude Code login a person or an organisation unit
+// owns, since every run is its owner's; a login that names no owner carries no run and counts for nothing. It is
+// Claude Code's own logins alone, because the rest it makes closes Claude Code's route and no other
+// (crates/server/src/queue/routes.rs, `route_blocked`): a Codex login with room left carries no run of Claude
+// Code's, so it must not hold that route open (docs/api.md, 「The fallback」).
 async fn platform_accounts(judging: Judging<'_>) -> Result<Vec<claude_accounts::Account>, Refusal> {
   let held = claude_accounts::accounts(judging.db)
     .await
@@ -125,7 +127,9 @@ async fn platform_accounts(judging: Judging<'_>) -> Result<Vec<claude_accounts::
   Ok(
     held
       .into_iter()
-      .filter(|account| account.enabled && claude_accounts::owned(account))
+      .filter(|account| {
+        account.provider == CLAUDE_CODE_MODE && account.enabled && claude_accounts::owned(account)
+      })
       .collect(),
   )
 }

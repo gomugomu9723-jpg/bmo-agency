@@ -6,6 +6,7 @@ import { takeLock } from "@agency/support/file-lock";
 import { emitAgencyEvent } from "./events";
 import { dataPath } from "@agency/support/roots";
 import declaredClaudeCode from "@agency/policy/providers/claude-code.toml";
+import declaredCodex from "@agency/policy/providers/codex.toml";
 
 import type { Archive } from "@agency/archive/archive";
 import type { ClaudeAccountRow } from "@agency/archive/claude-account-store";
@@ -52,6 +53,28 @@ export const refreshWindowMs = 30 * 60_000;
 // How a login's end is told, Claude Code's own declaration in agency's policy, which agency's server
 // reads too (docs/policy.md).
 const declaredLogin = (declaredClaudeCode as { login: LoginDeclaration }).login;
+
+// What each provider that holds logins says about one of its own: how a screen names it, the one command a
+// person signs an account of it in again by, by the kind of credential it is reached through, and whatever
+// else that program asks of them beside running it. A command of another provider's signs no login of this
+// one in, so the notice about an account names its own provider's (docs/cache-fallback.md, 「A provider that
+// holds logins」).
+const declaredProviders: Record<string, { label: string; command: Record<string, string>; after: Record<string, string> }> = {
+  "claude-code": {
+    label: (declaredClaudeCode as { label: string }).label,
+    command: { directory: declaredLogin.directory_command, token: declaredLogin.token_command },
+    after: { directory: declaredLogin.directory_after, token: declaredLogin.token_after },
+  },
+  codex: {
+    label: (declaredCodex as { label: string }).label,
+    command: { directory: (declaredCodex as { login: { sign_in_command: string } }).login.sign_in_command },
+    after: {},
+  },
+};
+
+// What the provider an account belongs to says about its logins, Claude Code's for a row written before the
+// accounts named their provider.
+const declaredOf = (provider: string) => declaredProviders[provider] ?? declaredProviders["claude-code"]!;
 
 interface LoginDeclaration {
   notice_ahead_hours: number;
@@ -337,7 +360,10 @@ export function loginCommand(account: ClaudeAccountRow): string {
     throw new Error(`Account ${account.id} holds no login, so it has no command to make one.`);
   }
 
-  return (account.credentialKind === "token" ? declaredLogin.token_command : declaredLogin.directory_command).replace("{path}", account.credentialPath);
+  const declared = declaredOf(account.provider);
+  const command = declared.command[account.credentialKind] ?? declared.command["directory"]!;
+
+  return command.replace("{path}", account.credentialPath);
 }
 
 // What a warning about one ending is recorded under, so the same ending is said once and not on
@@ -387,13 +413,14 @@ export async function tellAboutLogin(
       : wording.hours.replace("{n}", String(Math.round(left / (60 * 60_000))));
   const when = standing === "gone" ? wording.gone : span === null ? wording.ending : wording.ending_in.replace("{left}", span);
 
+  const declared = declaredOf(account.provider);
   const text = [
-    wording.head.replace("{name}", account.name).replace("{when}", when),
+    wording.head.replace("{provider}", declared.label).replace("{name}", account.name).replace("{when}", when),
     wording.run,
     loginCommand(account),
-    account.credentialKind === "token" ? wording.token_after : wording.directory_after,
+    declared.after[account.credentialKind],
     standing === "gone" ? wording.gone_after : wording.ending_after,
-  ].join("\n");
+  ].filter((line): line is string => line !== undefined).join("\n");
 
   // Published for the consumer that holds the owner's chat, which says it there word for word, since a
   // login is the owner's to answer and nobody else's (docs/api.md, 「Events」).

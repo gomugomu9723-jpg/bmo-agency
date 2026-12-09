@@ -48,9 +48,6 @@ impl Event for AccountLoginNotice {
   const NAME: &'static str = "account.changed";
 }
 
-// The variables a program is handed its login by.
-const LOGIN_VARIABLES: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"];
-
 // What a warning about one ending is recorded under, so the same ending is said once.
 fn notice_key(account: &str) -> String {
   format!("claude_login_notice:{account}")
@@ -109,12 +106,20 @@ pub async fn retire_closed(judging: Judging<'_>, data_root: &Path, now: i64) -> 
     let Some(agent) = entry.file_name().to_str().map(str::to_owned) else { continue };
     let place = Place::of(data_root, &agent);
     let Some(program) = place.program() else { continue };
-    let env = &program.command.env;
+    // The login the program runs under: the configuration home or the token its environment names, as Claude
+    // Code's program is handed its login, else the file its command names its login by, which is how the Codex
+    // program is told its own, whose home of agency's own stands over it (docs/cache-fallback.md, 「A provider
+    // that holds logins」).
+    let mut login = program_login(Path::new(""), &program.command.env);
 
-    if !LOGIN_VARIABLES
-      .iter()
-      .any(|variable| env.get(*variable).is_some_and(|value| !value.is_empty()))
+    if login.config_dir.is_empty()
+      && login.token.is_none()
+      && let Some(home) = program.command.login_file.as_deref().and_then(Path::parent)
     {
+      login.config_dir = home.to_string_lossy().into_owned();
+    }
+
+    if login.config_dir.is_empty() && login.token.is_none() {
       continue;
     }
 
@@ -122,7 +127,7 @@ pub async fn retire_closed(judging: Judging<'_>, data_root: &Path, now: i64) -> 
       continue;
     }
 
-    let Some(account) = account_of_login(&accounts, &program_login(Path::new(""), env), data_root) else {
+    let Some(account) = account_of_login(&accounts, &login, data_root) else {
       continue;
     };
 
@@ -210,9 +215,10 @@ fn day_text(moment: f64) -> String {
     .map_or_else(|| moment_text(moment), |at| at.format("%Y-%m-%d").to_string())
 }
 
-/// The warning about one login's ending, as the owner reads it: the account, when it ends, the one command
-/// the owner runs, and, where the account carries on by its token for the work nodes once its login ends,
-/// that it does and the moment that token ends; never anything out of its credential.
+/// The warning about one login's ending, as the owner reads it: whose account it is, when it ends, the one
+/// command the owner runs — its own provider's, with that account's own home in front of it — whatever else
+/// that provider's program asks of them, and, where the account carries on by its token for the work nodes
+/// once its login ends, that it does and the moment that token ends; never anything out of its credential.
 pub fn notice(account: &Account, gone: bool, left_ms: Option<f64>, carried_until: Option<f64>) -> String {
   let wording = &CLAUDE_CODE.login;
   let span = left_ms.map(span);
@@ -221,8 +227,18 @@ pub fn notice(account: &Account, gone: bool, left_ms: Option<f64>, carried_until
     (false, None) => wording.ending.clone(),
     (false, Some(span)) => wording.ending_in.replace("{left}", &span),
   };
+  let provider = harness_providers::provider(&account.provider);
+  let label = provider.map_or(account.provider.as_str(), |held| held.declared().label.as_str());
+  let kind = account.credential.kind().word();
+  let path = account.credential.path().to_string_lossy().into_owned();
   let token = account.credential.token_file().is_some();
-  let command = if token { &wording.token_command } else { &wording.directory_command };
+  // The one line a person runs is its own provider's, since a command of another's signs no login of this one
+  // in (docs/cache-fallback.md, 「A provider that holds logins」).
+  let command = provider.and_then(|held| held.sign_in_command(kind, &path)).unwrap_or_else(|| {
+    let command = if token { &wording.token_command } else { &wording.directory_command };
+
+    command.replace("{path}", &path)
+  });
   let after = match (carried_until, gone) {
     (Some(end), true) => wording.carried_on.replace("{end}", &day_text(end)),
     (Some(end), false) => wording.carries_on.replace("{end}", &day_text(end)),
@@ -231,12 +247,21 @@ pub fn notice(account: &Account, gone: bool, left_ms: Option<f64>, carried_until
   };
 
   [
-    wording.head.replace("{name}", &account.name).replace("{when}", &when),
-    wording.run.clone(),
-    command.replace("{path}", &account.credential.path().to_string_lossy()),
-    if token { wording.token_after.clone() } else { wording.directory_after.clone() },
-    after,
+    Some(
+      wording
+        .head
+        .replace("{provider}", label)
+        .replace("{name}", &account.name)
+        .replace("{when}", &when),
+    ),
+    Some(wording.run.clone()),
+    Some(command),
+    provider.and_then(|held| held.sign_in_after(kind)).map(str::to_owned),
+    Some(after),
   ]
+  .into_iter()
+  .flatten()
+  .collect::<Vec<String>>()
   .join("\n")
 }
 

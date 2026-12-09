@@ -290,8 +290,11 @@ async fn logins(ground: &Ground, provider: &str, acting: Acting) -> Result<Outco
 /// used here at all — a program that is not installed, or installed and signed in to no account, is a road
 /// with no source (docs/provider-presence.md).
 fn program(ground: &Ground, acting: Acting, road: &str) -> Outcome {
-  let answers = acting == Acting::Platform
-    && named(road).is_ok_and(|provider| provider.missing(&ground.machine()).is_none());
+  let machine = ground.machine();
+  let stands = |provider: &'static dyn harness_providers::Provider| {
+    provider.missing(&machine).is_none() && provider.machine_login_missing(&machine).is_none()
+  };
+  let answers = acting == Acting::Platform && named(road).is_ok_and(stands);
 
   if answers { Outcome::Answers } else { Outcome::NoSource }
 }

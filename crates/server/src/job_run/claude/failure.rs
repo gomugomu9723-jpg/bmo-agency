@@ -232,6 +232,12 @@ static RETRY_AFTER: LazyLock<Regex> = LazyLock::new(|| {
 static API_STATUS: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"API Error[^\n]{0,80}?\b(\d{3})\b").expect("an API status"));
 
+// The status a program writes in its own shape instead, which the status above does not name: a stream that
+// ended on one, as the Codex CLI writes it — `stream error: unexpected status 429 Too Many Requests` — so a
+// window spent on such a road is read as the limit it is rather than as an outage.
+static STREAM_STATUS: LazyLock<Regex> =
+  LazyLock::new(|| Regex::new(r"(?i)\bstatus(?: code)?[:=]?\s+(\d{3})\b").expect("a stream's status"));
+
 // The endpoint's own words for a refusal, where its body reached the run without a status in front: a key
 // it will not take, and a balance spent.
 static KEY_REFUSED: LazyLock<Regex> =
@@ -267,10 +273,7 @@ pub fn request_refused(error: &str, kind: Option<&str>) -> bool {
   }
 
   matches!(kind, Some("invalid_request" | "max_output_tokens"))
-    || API_STATUS
-      .captures(error)
-      .and_then(|found| found[1].parse::<i64>().ok())
-      .is_some_and(|status| matches!(status, 400 | 413 | 422))
+    || status_named(error).is_some_and(|status| matches!(status, 400 | 413 | 422))
 }
 
 /// Whether a run's words say its login's window is full.
@@ -423,8 +426,15 @@ pub fn of_unanswered(evidence: &str, key: &str) -> Failure {
 // not take, or a request it forbids the account, waits for a person, since nobody else can settle any of
 // them, and too many requests at once rests it for a short while. A status the endpoint names decides;
 // otherwise its own words for a refused key or a spent balance do.
+// The status a run's words name, in whichever shape its program wrote it.
+fn status_named(evidence: &str) -> Option<i64> {
+  [&*API_STATUS, &*STREAM_STATUS]
+    .into_iter()
+    .find_map(|pattern| pattern.captures(evidence)?[1].parse::<i64>().ok())
+}
+
 fn status_refusal(evidence: &str, key: &str) -> Option<Failure> {
-  let status = API_STATUS.captures(evidence).and_then(|found| found[1].parse::<i64>().ok());
+  let status = status_named(evidence);
 
   let gone = match status {
     _ if KEY_UNUSABLE.is_match(evidence) => true,
@@ -457,11 +467,7 @@ pub fn of_errored(error: &str, key: &str) -> Failure {
     return Failure::limit(limit_reset_from_text(error), limit_named(error));
   }
 
-  if API_STATUS
-    .captures(error)
-    .and_then(|found| found[1].parse::<i64>().ok())
-    .is_some_and(|status| status >= 500)
-  {
+  if status_named(error).is_some_and(|status| status >= 500) {
     return Failure::Account {
       failure: AccountFailure::Outage,
       detail: failure_text(error),
