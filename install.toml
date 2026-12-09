@@ -150,6 +150,19 @@ file = "env/web-console.env"
 key = "AGENCY_TOKEN"
 value = "{{token.agency.control}}"
 
+# The node service, whose node list and whose reach to each node agency reads (docs/api.md, 「Where the node
+# service is」). It stands as a line rather than a key of the settings above, since that file is written only
+# where none stands, and a deployment whose agency.env was written before stands on the line.
+[[line]]
+file = "env/agency.env"
+key = "AGENCY_NODE_URL"
+value = "http://127.0.0.1:{{port.node.server}}"
+
+[[line]]
+file = "env/agency.env"
+key = "AGENCY_NODE_TOKEN_FILE"
+value = "{{data_root}}/env/node.token"
+
 # herdr's unit, which no deployment links (deploy/herdr.service): linked from the deploy tree and started once,
 # then the server restarted so it stands its places in it.
 [[after]]
@@ -225,6 +238,33 @@ curl -sf -o /dev/null -H @"$header" "http://127.0.0.1:$(field AGENCY_CONTROL_POR
 id = "first-lessons"
 run = "sh deploy/first-lessons run"
 done = "sh deploy/first-lessons done"
+
+# The jake hub this machine runs, named for the link to a person's PC: the spec writer runs the hub's own program
+# in its connect mode for each byte stream, and a node whose hub program is not named has no spec at all
+# (docs/person-nodes.md, 「The link over jake」). An install standing on no hub names none, as the node service's
+# own hub step does (bmo-node's install.toml, the `jake-hub` step).
+[[after]]
+id = "jake-hub"
+run = '''
+set -eu
+hub="$BMO_INSTALL_PREFIX/jake-hub/deploy/bin/jake-hub"
+settings="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/env/agency.env"
+[ -x "$hub" ] || exit 0
+written="$(mktemp)"
+trap 'rm -f "$written"' EXIT
+grep -v '^AGENCY_JAKE_HUB=' "$settings" > "$written" || true
+printf 'AGENCY_JAKE_HUB=%s\n' "$hub" >> "$written"
+# Written back in place, so the file keeps the mode it was made with: it holds the service's own tokens.
+cat "$written" > "$settings"
+systemctl --user restart bmo-agency.service
+'''
+done = '''
+set -eu
+hub="$BMO_INSTALL_PREFIX/jake-hub/deploy/bin/jake-hub"
+[ -x "$hub" ] || exit 0
+settings="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/env/agency.env"
+sed -n 's/^AGENCY_JAKE_HUB=//p' "$settings" | tail -n 1 | grep -qx "$hub"
+'''
 
 [[verify]]
 id = "chat-agent-road"

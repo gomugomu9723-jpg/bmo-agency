@@ -1053,6 +1053,9 @@ The link of a person's node carries what the SSH link carries (`docs/work-nodes.
   names, the hub's connect program run as the hub's executable the deployment names in `AGENCY_JAKE_HUB` with its
   `connect` mode, the hub's settings file, and the far end's two ports from agency's policy. A node whose hub program
   is not named has no spec, and the pass says why.
+  - **The install names the program where the hub stands on this machine** (`install.toml`, the `jake-hub` step):
+    the hub's own executable under the install prefix, written into agency's settings and the server restarted on
+    it. An install with no hub of its own names none, so a deployment that reaches a hub elsewhere names it itself.
 - **A connection the PC has not been heard on is dropped and dialed again** (`docs/work-nodes.md`, 「The link」),
   since the hub's connect program can stand open with nothing coming through it after the PC's agent was replaced.
 - **The far end speaks the mirror with each node's newest near end alone:** a near end names its node first on every

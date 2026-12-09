@@ -3728,6 +3728,9 @@ role `administrator`, each else from the mail unit's settings file `env/mail.tom
 - **Where the gate is.** `BMO_GATE_URL` names its address and `BMO_GATE_TOKEN_FILE` the path of the file
   its token stands in. With no address, no reference is asked and a job carries only its own
   words.
+- **Where the node service is.** `AGENCY_NODE_URL` names its address and `AGENCY_NODE_TOKEN_FILE` the path
+  of the file its token stands in, both written by the install (`install.toml`). With no address agency keeps
+  no node list: no node is read, so no account holds one and nothing reaches a person's PC.
 - **Where the brain is.** `AGENCY_BRAIN_URL` names its address and `AGENCY_BRAIN_TOKEN` the token it is
   called with, or `AGENCY_BRAIN_TOKEN_FILE` the file it stands in; the node's token is read the same way
   (`AGENCY_NODE_TOKEN`, `AGENCY_NODE_TOKEN_FILE`). With no address, no agent has a brain: nothing is made, counted or let go.
