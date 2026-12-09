@@ -136,10 +136,12 @@ pub struct Closed {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub account: Option<String>,
   pub reason: String,
-  /// Whether the reason is a block a failure of no clear kind left, an outage, which an agent's fallback does not
-  /// stand in for (docs/role-agents.md, 「An agent's fallback roads」).
+  /// Whether the reason is no clear one, which an agent's fallback does not stand in for and which a job waits
+  /// for instead (docs/role-agents.md, 「An agent's fallback roads」): a block a failure of no clear kind left, an
+  /// outage, and a provider holding logins with none registered that carries the run, which only a person
+  /// settles.
   #[serde(skip)]
-  pub outage: bool,
+  pub unclear: bool,
   #[serde(skip)]
   pub command: Option<String>,
   #[serde(skip)]
@@ -153,7 +155,7 @@ impl Closed {
       provider: provider.to_owned(),
       account: None,
       reason: reason.into(),
-      outage: false,
+      unclear: false,
       command: None,
       reopens_at: None,
     }
@@ -273,13 +275,13 @@ impl Resolution {
     })
   }
 
-  /// Every provider of the walk that cannot answer now, with why.
-  /// Whether every road the walk closed was closed for a clear reason, read before anything went out: no block an
-  /// outage left among them (docs/role-agents.md, 「An agent's fallback roads」).
+  /// Whether every road the walk closed was closed for a clear reason, read before anything went out
+  /// (docs/role-agents.md, 「An agent's fallback roads」).
   pub fn clear(&self) -> bool {
-    self.closed().iter().all(|closed| !closed.outage)
+    self.closed().iter().all(|closed| !closed.unclear)
   }
 
+  /// Every provider of the walk that cannot answer now, with why.
   pub fn closed(&self) -> Vec<&Closed> {
     self
       .steps
@@ -688,7 +690,7 @@ async fn refused_until(ground: &Ground, provider: &str, model: &str) -> Option<C
 
   Some(Closed {
     reopens_at: Some(until),
-    outage: true,
+    unclear: true,
     ..Closed::plain(provider, reason)
   })
 }
@@ -743,7 +745,7 @@ async fn blocked_now(ground: &Ground, road: &Road, now: i64) -> Option<Closed> {
 
   Some(Closed {
     reopens_at: Some(until),
-    outage: standing.kind.as_deref().is_none_or(|kind| kind == BlockKind::Outage.word()),
+    unclear: standing.kind.as_deref().is_none_or(|kind| kind == BlockKind::Outage.word()),
     ..Closed::plain(&road.provider, reason)
   })
 }
@@ -1058,7 +1060,7 @@ async fn named_login(
     provider: name.to_owned(),
     account: Some(id.to_owned()),
     reason: format!("{}: {}", ROADS.reasons.no_login, why.reason(&account)),
-    outage: false,
+    unclear: false,
     command: why.command(&account, &ground.machine()),
     reopens_at,
   }))
@@ -1079,7 +1081,9 @@ async fn logins(
 ) -> Result<Result<Option<String>, Closed>, String> {
   let judging = Judging::of(ground);
   let refused = |refused: crate::control::Refused| refused.error;
-  let open = claude_accounts::walk_for_user(judging, name, ask.user, Some(model))
+  // The judgement is made before the run's supply chooses its source, so it asks for the logins any source of
+  // the run could take (docs/supply.md, 「Who owns a login」).
+  let open = claude_accounts::walk_for_run(judging, name, ask.user, Some(model))
     .await
     .map_err(refused)?;
 
@@ -1094,14 +1098,18 @@ async fn logins(
     return Ok(Ok(quota.account.clone().or_else(|| open.first().map(|first| first.id.clone()))));
   }
 
-  let carried = claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), name, ask.user)
-    .await
-    .map_err(refused)?;
+  let carried = claude_accounts::carried_for_run(judging, name, ask.user).await.map_err(refused)?;
 
   // A run whose owner holds no login of it, and none lent to them, is refused: it never goes out on a login that is
-  // not theirs, nor on the machine's own in its place.
+  // not theirs, nor on the machine's own in its place. No login registered to carry the run is no clear reason —
+  // no road failed and nothing was read of one — but a gap only a person settles, by registering a login for
+  // that owner or by giving a registered one an owner, so the row waits for its road rather than falling to the
+  // next (docs/role-agents.md, 「An agent's fallback roads」).
   if carried.is_empty() {
-    return Ok(Err(Closed::plain(name, &ROADS.reasons.none_carried)));
+    return Ok(Err(Closed {
+      unclear: true,
+      ..Closed::plain(name, &ROADS.reasons.none_carried)
+    }));
   }
 
   let now = now_ms();
@@ -1131,7 +1139,7 @@ async fn logins(
     provider: name.to_owned(),
     account: None,
     reason: format!("{}: {}", ROADS.reasons.no_login, reasons.join("; ")),
-    outage: false,
+    unclear: false,
     command,
     reopens_at,
   }))

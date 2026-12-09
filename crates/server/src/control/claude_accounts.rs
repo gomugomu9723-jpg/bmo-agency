@@ -1102,6 +1102,18 @@ impl Carrying {
     }
   }
 
+  /// The logins the same person's run takes on the other source its supply may choose as the run starts: those
+  /// lent to them where this names their own, and their own where this names the lent ones
+  /// (`crate::supply::carrying`). None for a unit's run and for a run nobody stands behind, which take the one
+  /// set whatever their source.
+  pub fn other_source(self) -> Option<Self> {
+    match self {
+      Self::Own(user) => Some(Self::Lent(user)),
+      Self::Lent(user) => Some(Self::Own(user)),
+      Self::Nobody | Self::Organisation(_) => None,
+    }
+  }
+
   /// The logins of the account a slot's line names in digits, none where it names none.
   pub fn of_account(account: Option<&str>) -> Self {
     account.and_then(|account| account.trim().parse::<i64>().ok()).into()
@@ -1158,8 +1170,45 @@ pub async fn carried_for_user(
   Ok(ordered.into_iter().filter(|one| carries(one)).collect())
 }
 
-/// The logins a run carried for `carrying` may go out on where its road names them: a person's own and those of
-/// others they may use, a unit's own; none for a run no person and no unit stands behind. A road naming any other
+/// The logins a run carried for `carrying` may go out on under any source its supply may take, in the order the
+/// road takes them: a person's own and those lent to them, a unit's own; none for a run no person and no unit
+/// stands behind. A person's run takes one of the two as it starts (`crate::supply::carrying`), so a judgement
+/// made before that choice — a road's, read as the run is let in — asks this rather than one of them alone, and
+/// never refuses a road the run's own walk could carry (docs/supply.md, 「Who owns a login」).
+pub async fn carried_for_run(
+  judging: Judging<'_>,
+  provider: &str,
+  carrying: Carrying,
+) -> Result<Vec<Account>, Refused> {
+  let mut carried = carried_for_user(judging, provider, carrying).await?;
+  let Some(other) = carrying.other_source() else {
+    return Ok(carried);
+  };
+  let held: std::collections::BTreeSet<String> = carried.iter().map(|account| account.id.clone()).collect();
+
+  carried.extend(
+    carried_for_user(judging, provider, other)
+      .await?
+      .into_iter()
+      .filter(|account| !held.contains(&account.id)),
+  );
+
+  Ok(carried)
+}
+
+/// The logins a run carried for `carrying` is offered on `model` under any source its supply may take: of the
+/// logins it may go out on (`carried_for_run`), those that answer that model now, or any model where none is
+/// named.
+pub async fn walk_for_run(
+  judging: Judging<'_>,
+  provider: &str,
+  carrying: Carrying,
+  model: Option<&str>,
+) -> Result<Vec<Account>, Refused> {
+  open_of(judging, carried_for_run(judging, provider, carrying).await?, model).await
+}
+
+/// The logins a run carried for `carrying` may go out on where its road names them. A road naming any other
 /// login offers nothing, so no run goes out on a login its owner did not give it (docs/supply.md, 「Who owns a
 /// login」).
 pub async fn usable_named(
@@ -1167,22 +1216,13 @@ pub async fn usable_named(
   provider: &str,
   carrying: Carrying,
 ) -> Result<std::collections::BTreeSet<String>, Refused> {
-  let mut usable: std::collections::BTreeSet<String> = carried_for_user(judging, provider, carrying)
-    .await?
-    .into_iter()
-    .map(|account| account.id)
-    .collect();
-
-  if let Carrying::Own(user) | Carrying::Lent(user) = carrying {
-    let other = match carrying {
-      Carrying::Own(_) => Carrying::Lent(user),
-      _ => Carrying::Own(user),
-    };
-
-    usable.extend(carried_for_user(judging, provider, other).await?.into_iter().map(|account| account.id));
-  }
-
-  Ok(usable)
+  Ok(
+    carried_for_run(judging, provider, carrying)
+      .await?
+      .into_iter()
+      .map(|account| account.id)
+      .collect(),
+  )
 }
 
 // The logins of others among `accounts` a person may use, as the account service's relations answer: those they
@@ -1234,10 +1274,20 @@ pub async fn walk_for_user(
   user: impl Into<Carrying>,
   model: Option<&str>,
 ) -> Result<Vec<Account>, Refused> {
+  open_of(judging, carried_for_user(judging, provider, user).await?, model).await
+}
+
+// Of the logins carried for a run, those that answer `model` now, as the account judgement reads each
+// (docs/cache-fallback.md, 「The account judgement」), in the order they were carried.
+async fn open_of(
+  judging: Judging<'_>,
+  carried: Vec<Account>,
+  model: Option<&str>,
+) -> Result<Vec<Account>, Refused> {
   let now = now_ms();
   let mut open = Vec::new();
 
-  for account in carried_for_user(judging, provider, user).await? {
+  for account in carried {
     if open_now(judging, &account, model, now).await? {
       open.push(judged(account, judging.data_root, now));
     }

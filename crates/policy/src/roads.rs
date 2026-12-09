@@ -25,7 +25,7 @@ pub struct Reasons {
   /// No login of a provider that holds logins is open.
   pub no_login: String,
   /// No login of a provider that holds logins is carried for the run: no person and no unit stands behind it, or
-  /// none of their own or lent to them is registered.
+  /// none of their own or lent to them is registered. The row waits for one, so the words name what a person does.
   pub none_carried: String,
   /// A provider on a named road that does not list the model named, with `{model}`.
   pub unlisted: String,
