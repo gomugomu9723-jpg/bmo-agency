@@ -55,6 +55,7 @@ mod m20271215_000001_builtin_holds;
 mod m20271216_000001_owner_relations;
 mod m20271217_000001_custom_provider_owners;
 mod m20271218_000001_account_providers;
+mod m20271219_000001_role_bundles_given;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -198,6 +199,8 @@ pub const CUSTOM_PROVIDER_OWNERS: &str = m20271217_000001_custom_provider_owners
 /// The migration that gives every account the provider whose logins it is one of (`docs/store.md`,
 /// 「Its tables」).
 pub const ACCOUNT_PROVIDERS: &str = m20271218_000001_account_providers::NAME;
+/// The migration that records which bundle a role's declaration has given it.
+pub const ROLE_BUNDLES_GIVEN: &str = m20271219_000001_role_bundles_given::NAME;
 
 /// The migration that marks a room's session whose program is the room's own, and keeps the session a supervisor
 /// of the agent scope holds in such a room.
@@ -207,10 +210,11 @@ pub const SUPERVISOR_RESEARCH_ROAD: &str = m20271209_000001_supervisor_research_
 
 /// Every table the store's migrations make, beside the record of what ran: what reads every table of the
 /// store reads these and no other service's beside them (docs/store.md, 「Its tables」).
-pub const OWN_TABLES: [&str; 77] = [
+pub const OWN_TABLES: [&str; 78] = [
   "supervisors",
   "roles",
   "role_seeded",
+  "role_bundle_seeded",
   "repositories",
   "repository_node_checkouts",
   "support_checkouts",
@@ -459,6 +463,7 @@ impl MigratorTrait for Migrator {
       Box::new(m20271216_000001_owner_relations::Migration),
       Box::new(m20271217_000001_custom_provider_owners::Migration),
       Box::new(m20271218_000001_account_providers::Migration),
+      Box::new(m20271219_000001_role_bundles_given::Migration),
     ]
   }
 

@@ -56,6 +56,59 @@ async fn a_fresh_store_is_given_the_account_and_the_eight_roles_once() {
   );
 }
 
+// A bundle the policy declares for a role a store already holds reaches that row once, and one the owner takes
+// off after stays off (docs/store.md, 「Its seeds」). A store settled before the bundle was declared is the row
+// standing without it and nothing recording it as given, which is what the record's own migration leaves.
+#[tokio::test]
+async fn a_bundle_the_policy_adds_reaches_a_standing_role_once_and_stays_off_once_taken_off() {
+  const HOLDS: &str =
+    r#"SELECT count(*) FROM "roles" WHERE "name" = 'worker' AND "bundles"::jsonb @> '["node.run"]'::jsonb"#;
+  const TAKE_OFF: &str =
+    r#"UPDATE "roles" SET "bundles" = ("bundles"::jsonb - 'node.run')::text WHERE "name" = 'worker'"#;
+
+  let scratch = Scratch::blank().await;
+  let seeds = deployment(&machine(&[("HOME", "/home/someone")]));
+
+  settle(scratch.db(), &seeds).await.unwrap();
+
+  assert_eq!(
+    scratch.count(HOLDS, vec![]).await,
+    1,
+    "a role seeded now gives every bundle it declares"
+  );
+
+  scratch.run(TAKE_OFF, vec![]).await;
+  scratch
+    .run(r#"DELETE FROM "role_bundle_seeded" WHERE "bundle" = 'node.run'"#, vec![])
+    .await;
+
+  assert_eq!(scratch.count(HOLDS, vec![]).await, 0);
+
+  settle(scratch.db(), &seeds).await.unwrap();
+
+  assert_eq!(
+    scratch.count(HOLDS, vec![]).await,
+    1,
+    "the next settling gives it to the row that stands"
+  );
+  assert_eq!(
+    scratch
+      .count(
+        r#"SELECT count(*) FROM "roles" WHERE "name" = 'worker'
+             AND "bundles"::jsonb @> '["queue.read", "web.read", "brain.lessons"]'::jsonb"#,
+        vec![]
+      )
+      .await,
+    1,
+    "and what it gave already stands beside it"
+  );
+
+  scratch.run(TAKE_OFF, vec![]).await;
+  settle(scratch.db(), &seeds).await.unwrap();
+
+  assert_eq!(scratch.count(HOLDS, vec![]).await, 0, "a bundle the owner takes off is not given again");
+}
+
 #[test]
 fn every_declared_base_prompt_is_seeded_with_its_files_text() {
   let code = std::env::current_dir().unwrap();

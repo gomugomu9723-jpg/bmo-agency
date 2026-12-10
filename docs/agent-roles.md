@@ -69,6 +69,10 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   its item names none, `worker`; the bundle that opens
   sending; and the shape of a role's name.
 - **A role gives only bundles the policy declares,** and the control port refuses a role naming another.
+- **A bundle the policy adds to a declared role reaches a store that already holds it:** the store records
+  which bundle a role's declaration has given it and adds one it stands without, each once, so the owner's
+  removal of a bundle stands and a bundle declared later is not withheld from a role seeded long before
+  (`docs/store.md`, 「Its seeds」). Every other field of a role's row is the owner's after its seeding.
 - **`brain.lessons` reads the brain of the supervisor a run works for and writes the run's lessons there:**
   the brain's `brain_list`, `brain_similar` and `brain_learn` in the narrower form that bundle holds (the
   brain's `docs/boundary-api.md`, 「Its tool」), reached with `bmo use`. The run's record names that

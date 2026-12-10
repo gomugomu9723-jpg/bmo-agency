@@ -119,6 +119,10 @@ pub async fn settle(db: &DatabaseConnection, seeds: &Seeds) -> Result<(), Fault>
   for (place, role) in seeds.roles.iter().enumerate() {
     role_seed(&writing, role, place as i64, now * 1000).await?;
 
+    for bundle in &role.bundles {
+      role_bundle_seed(&writing, &role.name, bundle, now * 1000).await?;
+    }
+
     for (provider, text) in &role.provider_prompts {
       provider_prompt_seed(&writing, &role.name, provider, text, now * 1000).await?;
     }
@@ -343,6 +347,38 @@ async fn role_seed<C: ConnectionTrait>(
   // Its agents take the sessions setting and the compaction threshold its declaration states
   // (docs/role-agents.md, 「What an agent row holds」).
   run(db, &format!(r#"{AGENT_SETTINGS} AND a."role" = $1"#), vec![role.name.clone().into()]).await?;
+
+  Ok(())
+}
+
+// A bundle a role's declaration gives is given once by the role and the bundle, recorded as given, so one the
+// owner takes off stays off; it is given to a role already held as much as to one seeded now, which is how a
+// bundle the policy adds reaches a standing store (docs/agent-roles.md, 「The bundles」). A role the owner removed
+// is written nothing.
+async fn role_bundle_seed<C: ConnectionTrait>(
+  db: &C,
+  role: &str,
+  bundle: &str,
+  at_ms: i64,
+) -> Result<(), Fault> {
+  let given = run(
+    db,
+    r#"INSERT INTO "role_bundle_seeded" ("role", "bundle") VALUES ($1, $2) ON CONFLICT DO NOTHING"#,
+    vec![role.into(), bundle.into()],
+  )
+  .await?;
+
+  if given == 0 {
+    return Ok(());
+  }
+
+  run(
+    db,
+    r#"UPDATE "roles" SET "bundles" = ("bundles"::jsonb || to_jsonb($2::text))::text, "updated_at" = $3
+       WHERE "name" = $1 AND NOT ("bundles"::jsonb @> to_jsonb($2::text))"#,
+    vec![role.into(), bundle.into(), at_ms.into()],
+  )
+  .await?;
 
   Ok(())
 }

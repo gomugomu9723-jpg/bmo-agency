@@ -40,7 +40,8 @@ seeds. The other crates and the server reach the store only through it.
     once its agents stand — whether its agents follow the supervisor that asks a run of them, whether its prompt
     text is the release's or a person's own, `follows_release`, the place a screen
     lists it at, and when it was made and last changed in epoch milliseconds
-    — and `role_seeded`, the name of every role the policy's seed has given (`docs/agent-roles.md`, 「What a
+    — `role_seeded`, the name of every role the policy's seed has given, and `role_bundle_seeded`, the role and
+    bundle of every bundle a declaration has given one (`docs/agent-roles.md`, 「What a
     role row holds」);
   - the repositories: `repositories`, one row a repository — its name, label, owner account or owner unit,
     path, node,
@@ -404,6 +405,10 @@ seeds. The other crates and the server reach the store only through it.
   declares them in is the order a screen lists them, and a role added later is listed after them. Every other
   field of the row — its label, bundles, description, line, sessions, threshold, order and cap — is given with
   the role once and left to the owner after.
+- **A bundle a role's declaration gives** is recorded against the role as given and added to the row where it
+  stands without it, so a bundle the policy declares for a role a store already holds reaches that row once
+  (`docs/agent-roles.md`, 「The bundles」). Every bundle a role held as the record's own migration ran counts as
+  given, and one the owner takes off after stays off.
 - **The base prompts:** each is given once by its name and recorded as given, a prompt of its name
   already kept left as it stands and one the owner removed left removed, its text marked as the release's where
   the row is written now; the agents its declaration

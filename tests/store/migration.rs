@@ -12,10 +12,10 @@ use store::migration::{
   FRONT_TABLES_GONE, JOB_CLOSE_MERGED, JOB_END_CAUSE, JOB_HELD_KIND, JOB_ORDERED_BY, JOB_STANDING_ROAD,
   JOB_START_TOLD, MIGRATIONS_TABLE, Migrator, NODE_OWNERS, OWN_ROOMS, OWN_TABLES, OWNER_RELATIONS,
   OWNERSHIP, PLATFORM_SUPERVISORS, POST_BASELINE, PROMPT_FOLLOWS_RELEASE, QUEUE_NOTICES, QUEUE_TAKE,
-  REPOSITORY_HOST, REVIEW_WAITS, ROAD_ACCOUNTS, ROLE_DECLARER, RUN_STAGE, RUN_TOOLS_RECOUNTED, SEAT_PLACE,
-  SEAT_UNITS, SUBJECT_SETTINGS, SUPERVISOR_ACCOUNTS, SUPERVISOR_NAME_TAG, SUPERVISOR_RESEARCH_ROAD,
-  SUPERVISORS_NO_UNIT, SUPPORT_PATHS, SUPPORT_PER_LAUNCH, TRANSLITERATOR_OWN_ROAD, UNIT_REACH,
-  USAGE_SOURCES,
+  REPOSITORY_HOST, REVIEW_WAITS, ROAD_ACCOUNTS, ROLE_BUNDLES_GIVEN, ROLE_DECLARER, RUN_STAGE,
+  RUN_TOOLS_RECOUNTED, SEAT_PLACE, SEAT_UNITS, SUBJECT_SETTINGS, SUPERVISOR_ACCOUNTS, SUPERVISOR_NAME_TAG,
+  SUPERVISOR_RESEARCH_ROAD, SUPERVISORS_NO_UNIT, SUPPORT_PATHS, SUPPORT_PER_LAUNCH,
+  TRANSLITERATOR_OWN_ROAD, UNIT_REACH, USAGE_SOURCES,
 };
 
 use crate::support::scratch::Scratch;
@@ -81,6 +81,8 @@ const CUSTOM_PROVIDER_OWNERS_SQL: &str =
   include_str!("../../crates/store/src/migration/custom_provider_owners.sql");
 const ACCOUNT_PROVIDERS_SQL: &str = include_str!("../../crates/store/src/migration/account_providers.sql");
 const BUILTIN_HOLDS_SQL: &str = include_str!("../../crates/store/src/migration/builtin_holds.sql");
+const ROLE_BUNDLES_GIVEN_SQL: &str =
+  include_str!("../../crates/store/src/migration/role_bundles_given.sql");
 
 async fn tables(scratch: &Scratch) -> Vec<String> {
   let rows = store::all(
@@ -337,6 +339,7 @@ fn every_run() -> Vec<String> {
       OWNER_RELATIONS.to_owned(),
       CUSTOM_PROVIDER_OWNERS.to_owned(),
       ACCOUNT_PROVIDERS.to_owned(),
+      ROLE_BUNDLES_GIVEN.to_owned(),
     ])
     .collect()
 }
@@ -420,6 +423,7 @@ async fn a_blank_database_gets_the_baseline_and_every_migration_made_since() {
   laid.db().execute_unprepared(OWNER_RELATIONS_SQL).await.unwrap();
   laid.db().execute_unprepared(CUSTOM_PROVIDER_OWNERS_SQL).await.unwrap();
   laid.db().execute_unprepared(ACCOUNT_PROVIDERS_SQL).await.unwrap();
+  laid.db().execute_unprepared(ROLE_BUNDLES_GIVEN_SQL).await.unwrap();
 
   assert_eq!(shape(migrated.db()).await, shape(laid.db()).await);
   assert_eq!(recorded(migrated.db()).await, every_run());
@@ -879,6 +883,32 @@ async fn the_owner_relations_migration_drops_the_administrator_setting_and_keeps
     ["users_moved_at"]
   );
   assert_eq!(texts(db, r#"SELECT COUNT(*)::text AS "text" FROM "relation_writes""#).await, ["0"]);
+}
+
+// "every bundle a role holds as the record is made counts as given, so nothing an owner took off comes back"
+#[tokio::test]
+async fn the_role_bundles_given_migration_records_the_bundles_every_role_already_holds() {
+  let scratch = Scratch::new().await;
+  let db = scratch.db();
+
+  db.execute_unprepared(
+    r#"DROP TABLE "role_bundle_seeded";
+       INSERT INTO "roles" ("name", "label", "bundles", "max_concurrent", "position", "created_at", "updated_at")
+         VALUES ('one', 'One', '["queue.read", "web.read"]', 1, 90, 1, 1), ('none', 'None', '[]', 1, 91, 1, 1)"#,
+  )
+  .await
+  .unwrap();
+  db.execute_unprepared(ROLE_BUNDLES_GIVEN_SQL).await.unwrap();
+
+  assert_eq!(
+    texts(
+      db,
+      r#"SELECT "role" || ' ' || "bundle" AS "text" FROM "role_bundle_seeded"
+         WHERE "role" IN ('one', 'none') ORDER BY 1"#
+    )
+    .await,
+    ["one queue.read", "one web.read"]
+  );
 }
 
 // "a declaration that held its instructions fixed holds its extensions fixed too, and the held-off columns stand"
