@@ -78,6 +78,11 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   「settings」); none where neither names one, which the brain's tool then refuses plainly — while the
   turn's agent stays the run's own, so every other tool it calls acts as the run. Every role on the worker
   line holds it.
+- **`node.run` runs a command on a node the run's account owns:** the node service's `bmo/node_exec`, whose
+  whole form asks `room.tools` and so stands with a supervisor, in the narrower form its manifest declares for
+  this bundle (the node service's `docs/tools.md`), reached with `bmo use`. The tool judges each call itself, and
+  a run seated on an agent of no account reaches no node by holding it (`docs/person-nodes.md`, 「Who reaches a
+  node」). The worker and the coder hold it, since a job's item may live on its owner's own PC.
 - **The policy names the capabilities through which a session reaches a brain,** `brain`: `room.chat`,
   `gate.reference` and `brain.lessons`. A supervisor whose brain switch is off holds none of them on its own
   turns (`docs/supervisors.md`, 「Its settings」).
@@ -131,8 +136,8 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
 
   | Role | Label | Line | Bundles | Agents | Prompt | Provider prompts | Description | Sessions |
   |---|---|---|---|---|---|---|---|---|
-  | `worker` | Worker | worker | `queue.read`, `web.read`, `brain.lessons` | 3 | none | none | policy | keep |
-  | `coder` | Coder | worker | `queue.read`, `web.read`, `brain.lessons` | 3 | `coder.md` | `claude-code`: `coder-claude-code.md` | policy | keep |
+  | `worker` | Worker | worker | `queue.read`, `web.read`, `brain.lessons`, `node.run` | 3 | none | none | policy | keep |
+  | `coder` | Coder | worker | `queue.read`, `web.read`, `brain.lessons`, `node.run` | 3 | `coder.md` | `claude-code`: `coder-claude-code.md` | policy | keep |
   | `producer` | Producer | worker | `queue.read`, `web.read`, `room.send`, `brain.lessons` | 2 | `producer.md` | none | policy | keep |
   | `voyager` | Voyager | search | `web.read`, `web.sites`, `web.branches`, `web.rulebooks` | 4 | none | none | policy | fresh |
   | `seeker` | Seeker | browse | `web.read`, `web.sites`, `web.branches`, `web.rulebooks` | 4 | none | none | policy | fresh |
@@ -164,8 +169,10 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
 - **It carries no prompt:** a job's run opens on the harness opening and the worker line's rules, with
   what its repository hands it after them.
 - **Its bundles:** `queue.read`, the worker's own namespace, the queue's two reading verbs
-  (`docs/worker-mcp.md`); `web.read`, web search and page fetch; and `brain.lessons`, the
-  brain it reads before the work and writes its lessons into once the work is done. The site tools are the
+  (`docs/worker-mcp.md`); `web.read`, web search and page fetch; `brain.lessons`, the
+  brain it reads before the work and writes its lessons into once the work is done; and `node.run`, a command on
+  a node its account owns, its own PC among them, which its rules tell it to reach through `bmo/node_exec` and
+  no other way (`prompts/rules/own-node.md`). The site tools are the
   voyager's and the seeker's alone. Beside them every run of the worker line, whatever its role, holds the line's
   own `review.code`, bmo-review's code review a pull request's review job uses (`docs/pull-request-reviews.md`,
   「Its reach」).
@@ -190,7 +197,7 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
 - **Its plugin holds the worker bundle's skills as well,** the ones every job needs whatever its work —
   closing a job, asking the owner, reaching beyond the checkout — placed beside its own, so a coder's job
   ends the way any job does. The producer's plugin holds them the same way.
-- **Its bundles are the worker's:** `queue.read`, `web.read` and `brain.lessons`.
+- **Its bundles are the worker's:** `queue.read`, `web.read`, `brain.lessons` and `node.run`.
 - **Its agents are seeded on no road,** so a run of it a supervisor asks goes out on that supervisor's own
   provider, model and effort until the owner sets an agent a road of its own.
 - **It is seeded with three agents, as the worker is,** so a repository's coding jobs run as many at once as

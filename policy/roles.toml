@@ -74,6 +74,12 @@ label = "Rulebooks"
 name = "brain.lessons"
 label = "Brain lessons"
 
+# A command on a node the run's account owns, the node service's bmo/node_exec in the narrower form its manifest
+# declares for this bundle (docs/person-nodes.md, 「Who reaches a node」).
+[[bundles]]
+name = "node.run"
+label = "Node commands"
+
 # The job worker: DeepSeek's flash model first (the owner's decision of 2026-11-02).
 [[roles]]
 name = "worker"
@@ -81,7 +87,7 @@ label = "Worker"
 description = "Works one job of a repository's queue in its checkout, from the item's brief to its report, where the item names no other role."
 line = "worker"
 agents = 3
-bundles = ["queue.read", "web.read", "brain.lessons"]
+bundles = ["queue.read", "web.read", "brain.lessons", "node.run"]
 order = [
   { provider = "deepseek", model = "deepseek-flash", effort = "high" },
   { provider = "claude-code", model = "claude-opus-5", effort = "high" },
@@ -100,7 +106,7 @@ line = "worker"
 prompt = "coder.md"
 provider_prompts = { claude-code = "coder-claude-code.md" }
 agents = 3
-bundles = ["queue.read", "web.read", "brain.lessons"]
+bundles = ["queue.read", "web.read", "brain.lessons", "node.run"]
 order = []
 
 # The producer: a role whose items make videos with the video-shotcraft studio, which reads its items, the

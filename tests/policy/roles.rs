@@ -114,6 +114,28 @@ fn the_defaults_nothing_names_are_seeded_roles_and_each_bundle_a_role_gives_is_d
   }
 }
 
+// The two roles a job runs as hold the node bundle, so a job reaches its account's own nodes with
+// bmo/node_exec, which the whole of its form asks room.tools for (docs/person-nodes.md, 「Who reaches a node」).
+#[test]
+fn the_job_roles_hold_the_node_bundle_and_no_other_role_does() {
+  const NODE: &str = "node.run";
+
+  assert!(ROLES.declares_bundle(NODE), "the policy declares the node bundle");
+
+  let holding: Vec<&str> = ROLES
+    .roles
+    .iter()
+    .filter(|role| role.bundles.iter().any(|bundle| bundle == NODE))
+    .map(|role| role.name.as_str())
+    .collect();
+
+  assert_eq!(holding, ["worker", "coder"], "the job roles hold it, and the rest reach no node");
+  assert!(
+    !ROLES.supervisor.contains(&NODE.to_owned()),
+    "a supervisor is shown the tool whole by the chat line's room.tools, not by this bundle"
+  );
+}
+
 #[test]
 fn a_roles_name_is_kebab_case() {
   let shape = Regex::new(&ROLES.name_pattern).unwrap();

@@ -751,6 +751,70 @@ async fn a_run_naming_its_role_is_issued_that_role_s_bundles_under_any_name() {
   assert!(record["labels"].get("reads").is_none(), "a text-only model reads no media: {record}");
 }
 
+// The record of a job's run holds the node bundle, so bmo/node_exec stands under its `bmo` namespace and a job
+// reaches the nodes its account owns (docs/person-nodes.md, 「Who reaches a node」). A role that gives no such
+// bundle is issued none of it.
+#[tokio::test]
+async fn a_job_s_run_is_issued_the_node_bundle_and_a_role_that_gives_none_is_not() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let socket = home.path().join("mcp-host.sock");
+  let issued = issuing_host(&socket);
+  let machine = hosted(home.path(), &socket);
+
+  store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
+
+  let ground = ground(&scratch, &machine, None);
+  let issue = async |role: &str| {
+    let run = Apart {
+      provider: "deepseek".into(),
+      model: "deepseek-flash".into(),
+      cwd: "/tmp".into(),
+      role: Some(role.into()),
+      ..Apart::default()
+    };
+    let env: BTreeMap<String, String> =
+      agency_server::lines::token::record_variables(&run).into_iter().collect();
+
+    agency_server::lines::token::issue_for_run(
+      &ground,
+      "worker",
+      "some-checkout",
+      "/tmp",
+      &env,
+      None,
+      u64::MAX,
+    )
+    .await
+    .unwrap()
+    .expect("a token");
+
+    let record = issued.lock().unwrap().pop().expect("a record was issued");
+    let capabilities: Vec<String> = serde_json::from_value(record["capabilities"].clone()).unwrap();
+    let namespaces: Vec<String> = serde_json::from_value(record["namespaces"].clone()).unwrap();
+
+    (capabilities, namespaces)
+  };
+
+  for role in ["worker", "coder"] {
+    let (capabilities, namespaces) = issue(role).await;
+
+    assert!(capabilities.contains(&"node.run".to_owned()), "{role}: {capabilities:?}");
+    assert!(
+      namespaces.contains(&"bmo".to_owned()),
+      "{role}: the namespace bmo/node_exec stands under: {namespaces:?}"
+    );
+    assert!(
+      !capabilities.contains(&"room.tools".to_owned()),
+      "{role}: a job holds no supervisor's tools: {capabilities:?}"
+    );
+  }
+
+  let (capabilities, _) = issue("producer").await;
+
+  assert!(!capabilities.contains(&"node.run".to_owned()), "{capabilities:?}");
+}
+
 // A run's record names the media its run model reads natively, so a placed tool hands its material only to
 // a run that can read it (docs/provider-order.md, 「The media a model reads」).
 #[tokio::test]

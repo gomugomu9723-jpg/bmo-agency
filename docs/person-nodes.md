@@ -838,6 +838,11 @@ them unless it is held off, and the listing of 「Attaching skills and MCP serve
   asked by hand and a script holding the hub's token are no way an agent takes. Agency's own setup, check and sync
   of a PC's workplace and the link it holds reach the hub for the deployment (「The workplace on a PC」, 「The link
   over jake」), and run no command an agent names.
+- **Which records are shown the tool:** a supervisor's, by the chat line's `room.tools`, which the entry's whole
+  form asks; and a job's of the `worker` and the `coder` roles, by the `node.run` bundle those roles give
+  (`docs/agent-roles.md`, 「The bundles」), which the entry's manifest declares a form of its own for, every
+  argument of the call among them. Holding it settles nothing about which node is reached: the tool judges that
+  per call, as below, so a job seated on an agent of no account holds the tool and reaches no node with it.
 - **A caller reaches the nodes its account owns, and a platform administrator's supervisors the platform's shared
   nodes besides.** Nothing else reaches a node, a platform administrator included (「Shared nodes and owned
   nodes」). The
