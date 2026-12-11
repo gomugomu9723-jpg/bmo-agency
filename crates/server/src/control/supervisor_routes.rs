@@ -216,10 +216,14 @@ impl Route for SupervisorRoad {
     let resolution = road::resolve_supervisor(call.ground(), &supervisor, now_ms(), None)
       .await
       .map_err(Refused::failed)?;
-    let answers = resolution.road().is_some();
+    let answers = resolution.walk.road().is_some();
     let reason = (!answers).then(|| resolution.sentence());
     // The road its next turn goes out on: the first of its list that can answer, else its first.
-    let going = resolution.going().map(|(_, entry)| entry.clone()).or_else(|| supervisor.road.clone());
+    let going = resolution
+      .walk
+      .going()
+      .map(|(_, entry)| entry.clone())
+      .or_else(|| supervisor.road.clone());
     let road = going.as_ref();
 
     Ok(answer(

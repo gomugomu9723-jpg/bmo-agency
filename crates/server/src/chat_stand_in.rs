@@ -133,7 +133,7 @@ pub async fn road_turn(
     Some(road) => road,
     None => {
       let resolution = road::resolve_supervisor(ground, &supervisor, began, None).await.map_err(failed)?;
-      resolution.road().cloned().ok_or_else(|| failed(resolution.sentence()))?
+      resolution.walk.road().cloned().ok_or_else(|| failed(resolution.sentence()))?
     }
   };
 

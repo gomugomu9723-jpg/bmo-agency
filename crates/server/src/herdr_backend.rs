@@ -671,7 +671,7 @@ where
 
   let mut selected = None;
   let mut refused_supply = None;
-  for step in &resolution.steps {
+  for step in &resolution.walk.steps {
     let crate::road::Answer::Can(candidate) = &step.answer else {
       continue;
     };
@@ -687,7 +687,12 @@ where
   }
 
   let Some((road, chosen)) = selected else {
-    if let Some((candidate, closed)) = refused_supply {
+    let refused =
+      refused_supply.map(|(road, closed)| (&road.provider, &road.model, closed)).or_else(|| {
+        let entry = supervisor.road.as_ref()?;
+        Some((&entry.provider, &entry.model, resolution.supply_refusal.clone()?))
+      });
+    if let Some((provider, model, closed)) = refused {
       let told = crate::supply::told::Told {
         supervisor: Some(agent.to_owned()),
         room,
@@ -697,8 +702,8 @@ where
         run,
         supervisor.owner_account,
         None,
-        &candidate.provider,
-        &candidate.model,
+        provider,
+        model,
         &told,
         &closed,
       )
@@ -838,7 +843,7 @@ async fn choice_of(
     Some(road) => road,
     None => {
       let resolution = crate::road::resolve_supervisor(ground, supervisor, now_ms(), None).await?;
-      resolution.road().cloned().ok_or_else(|| resolution.sentence())?
+      resolution.walk.road().cloned().ok_or_else(|| resolution.sentence())?
     }
   };
   let provider = harness_providers::provider(&road.provider)
