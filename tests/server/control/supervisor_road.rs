@@ -317,6 +317,104 @@ async fn a_running_server_answers_a_supervisor_s_road_and_call_names_and_refuses
   assert_ne!(get(port, token, "/sessions/digest@editor").await.0, 200);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_supervisor_walks_its_remaining_logins_across_providers() {
+  use agency_server::control::claude_account_changes::{
+    BasePromptGiven, CredentialGiven, Owning, add_owned,
+  };
+  use agency_server::control::claude_accounts::CredentialKind;
+  use std::os::unix::fs::PermissionsExt;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let data = home.path().join("data");
+  let bin = home.path().join("bin");
+  std::fs::create_dir_all(&bin).unwrap();
+  std::fs::create_dir_all(&data).unwrap();
+  let codex = bin.join("codex");
+  std::fs::write(&codex, "#!/bin/sh\nexit 0\n").unwrap();
+  std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+  let owner = crate::support::rows::OWNER;
+  let mut roads = Vec::new();
+  for (provider, model, filename, credential, names) in [
+    (
+      "claude-code",
+      "claude-opus-5",
+      ".credentials.json",
+      "{}",
+      ["claude-first", "claude-second"],
+    ),
+    (
+      "codex",
+      "gpt-5.6-sol",
+      "auth.json",
+      r#"{"tokens":{"access_token":"test"}}"#,
+      ["codex-first", "codex-second"],
+    ),
+  ] {
+    for name in names {
+      let dir = home.path().join(name);
+      std::fs::create_dir_all(&dir).unwrap();
+      std::fs::write(dir.join(filename), credential).unwrap();
+      let account = add_owned(
+        scratch.db(),
+        provider,
+        name,
+        &CredentialGiven {
+          kind: Some(CredentialKind::Directory),
+          path: Some(dir.to_string_lossy().into_owned()),
+          ..Default::default()
+        },
+        BasePromptGiven::Keep,
+        &Owning {
+          owner_account: Some(owner),
+          ..Default::default()
+        },
+      )
+      .await
+      .unwrap();
+      roads.push(json!({ "provider": provider, "account": account, "model": model }));
+    }
+  }
+
+  crate::support::rows::supervisor(
+    scratch.db(),
+    "chat-agent",
+    &[
+      ("owner_account", owner.into()),
+      ("account", roads[0]["account"].as_str().unwrap().into()),
+      ("fallbacks", Value::Array(roads[1..].to_vec()).to_string().into()),
+    ],
+  )
+  .await;
+  let path = format!("{}:/usr/bin:/bin", bin.display());
+  let token = "secret";
+  let server =
+    standing::stand_server_with(home.path(), &data, &scratch.address(), token, &[("PATH", &path)]);
+  let endpoint = "/supervisors/chat-agent/road";
+  let until = (agency_server::now_ms() / 1000 + 3_600).to_string();
+
+  for road in &roads {
+    let (status, current) = get(server.port, token, endpoint).await;
+    assert_eq!(status, 200, "{current}");
+    assert_eq!(current["answers"], true, "{current}");
+    assert_eq!(current["provider"], road["provider"], "{current}");
+    assert_eq!(current["account"], road["account"], "{current}");
+    let key = format!("rest_until:{}", road["account"].as_str().unwrap());
+    scratch
+      .run(
+        r#"INSERT INTO "settings" ("key", "value") VALUES ($1, $2)"#,
+        vec![key.into(), until.clone().into()],
+      )
+      .await;
+  }
+
+  let (_, closed) = get(server.port, token, endpoint).await;
+  assert_eq!(closed["answers"], false, "{closed}");
+  assert!(closed["reason"].as_str().is_some_and(|reason| !reason.is_empty()), "{closed}");
+}
+
 async fn send_as(port: u16, token: &str, account: &str, path: &str, body: Value) -> (u16, Value) {
   let answer = reqwest::Client::new()
     .patch(format!("http://127.0.0.1:{port}{path}"))

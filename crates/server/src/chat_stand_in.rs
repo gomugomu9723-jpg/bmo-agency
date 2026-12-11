@@ -129,21 +129,12 @@ pub async fn road_turn(
     return Err(failed(format!("{agent} names no road to go out on")));
   }
 
-  let order = supervisor.order();
-  // A supervisor's turn walks its owner's logins.
-  let ask = road::Ask::of(road::Row::Supervisor(agent), "chat", &order)
-    .carrying(crate::control::claude_accounts::Carrying::of_owner(supervisor.owner_account, None));
-  let resolution = match on {
-    Some(_) => None,
-    None => Some(road::resolve(ground, &ask).await.map_err(failed)?),
-  };
-  let taken = match (on, &resolution) {
-    (Some(on), _) => on,
-    (None, Some(resolution)) => match resolution.road() {
-      Some(taken) => taken,
-      None => return Err(failed(resolution.sentence())),
-    },
-    (None, None) => return Err(failed(format!("{agent} names no road to go out on"))),
+  let taken = match on.cloned().or_else(|| road::supplied_supervisor_road(agent)) {
+    Some(road) => road,
+    None => {
+      let resolution = road::resolve_supervisor(ground, &supervisor, began, None).await.map_err(failed)?;
+      resolution.road().cloned().ok_or_else(|| failed(resolution.sentence()))?
+    }
   };
 
   if stopped(ground, log).await {
@@ -156,7 +147,8 @@ pub async fn road_turn(
 
   run.note_persona(ground, log).await;
 
-  let step = road_step(ground, &machine, key, taken, &run.reasoning, None).await.map_err(failed)?;
+  let mut step = road_step(ground, &machine, key, &taken, &run.reasoning, None).await.map_err(failed)?;
+  step.account.clone_from(&taken.account);
   let outcome = match taken.provider.as_str() {
     name if inbox_declared(name) => {
       crate::on_heap(|| inbox_road(ground, &machine, run, &step, log, answers, began, shown)).await?

@@ -513,6 +513,37 @@ fn no_road_sentence(role: &str, asked_by: Option<&str>, asked_a_supervisor: bool
 /// Where a row's run goes out now (docs/provider-order.md, 「Whether a road can answer」): a road the caller fixes
 /// stands over a provider the owner forced on the row, which stands over the order.
 pub async fn resolve(ground: &Ground, ask: &Ask<'_>) -> Result<Resolution, String> {
+  resolve_walk(ground, ask, None).await
+}
+
+pub(crate) async fn resolve_supervisor(
+  ground: &Ground,
+  supervisor: &crate::supervisors::Supervisor,
+  id: i64,
+  room: Option<i64>,
+) -> Result<Resolution, String> {
+  let order = supervisor.order();
+  let ask = Ask::of(Row::Supervisor(&supervisor.name), "chat", &order)
+    .carrying(claude_accounts::Carrying::of_owner(supervisor.owner_account, None));
+  resolve_walk(ground, &ask, Some((supervisor, id, room))).await
+}
+
+tokio::task_local! {
+  pub(crate) static SUPPLIED_SUPERVISOR_ROAD: (String, Road);
+}
+
+pub(crate) fn supplied_supervisor_road(agent: &str) -> Option<Road> {
+  SUPPLIED_SUPERVISOR_ROAD
+    .try_with(|(owner, road)| (owner == agent).then(|| road.clone()))
+    .ok()
+    .flatten()
+}
+
+async fn resolve_walk(
+  ground: &Ground,
+  ask: &Ask<'_>,
+  supervisor: Option<(&crate::supervisors::Supervisor, i64, Option<i64>)>,
+) -> Result<Resolution, String> {
   let machine = ground.machine();
   let forced = ask.order.forced.as_ref().map(|forced| ask.order.entry_on(forced));
   let alone = ask.fixed.or(forced.as_ref());
@@ -528,7 +559,30 @@ pub async fn resolve(ground: &Ground, ask: &Ask<'_>) -> Result<Resolution, Strin
 
   for entry in walked {
     let provider = harness::named(&entry.provider).map_err(|refused| refused.error)?;
-    let mut asked = step(ground, &machine, ask, provider, entry).await?;
+    let mut asked = match supervisor {
+      Some((supervisor, id, room)) => {
+        let supply = crate::supply::Asked::supervisor(supervisor, entry, id, room);
+        match crate::supply::judged(ground, &supply).await.map_err(|why| why.detail)? {
+          Ok(carrying) => {
+            let user =
+              if matches!(carrying, claude_accounts::Carrying::Nobody) { ask.user } else { carrying };
+            step(ground, &machine, &ask.carrying(user), provider, entry).await?
+          }
+          Err(closed) => {
+            let mut asked = step(ground, &machine, ask, provider, entry).await?;
+            if matches!(asked.answer, Answer::Can(_)) {
+              asked.answer = Answer::Cannot(Closed {
+                account: entry.account.clone(),
+                reopens_at: closed.reopens_at.map(|at| at / 1000),
+                ..Closed::plain(&entry.provider, closed.sentence)
+              });
+            }
+            asked
+          }
+        }
+      }
+      None => step(ground, &machine, ask, provider, entry).await?,
+    };
 
     // A provider this job already left is one that cannot answer it, for the reason it was left.
     if let Some(left) = ask.left.iter().find(|left| {

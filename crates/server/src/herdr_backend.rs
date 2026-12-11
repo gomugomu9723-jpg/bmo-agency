@@ -660,46 +660,54 @@ where
   use crate::supply::meter::{self, Reading};
 
   let supervisor = crate::supervisors::named(&ground.db, agent).await.ok().flatten();
-  let Some((supervisor, road)) =
-    supervisor.and_then(|supervisor| supervisor.road.clone().map(|road| (supervisor, road)))
-  else {
+  let Some(supervisor) = supervisor.filter(|supervisor| supervisor.road.is_some()) else {
     return turn.await;
   };
-  let asked = crate::supply::Asked {
-    kind: crate::supply::Kind::Turn,
-    id: ledger.unwrap_or_else(now_ms),
-    agent,
-    account: crate::supply::payer_of_supervisor(&supervisor),
-    provider: &road.provider,
-    model: &road.model,
-    credential: road.account.as_deref(),
-    job: None,
-    supervisor: Some(agent),
-    room,
+  let id = ledger.unwrap_or_else(now_ms);
+  let resolution = match crate::road::resolve_supervisor(ground, &supervisor, id, room).await {
+    Ok(resolution) => resolution,
+    Err(why) => return Ok(Came::Failed(why, None)),
   };
-  let chosen = match crate::supply::choose(ground, &asked).await {
-    Ok(crate::supply::Choice::Go(chosen)) => chosen,
-    Ok(crate::supply::Choice::Closed(closed)) => {
+
+  let mut selected = None;
+  let mut refused_supply = None;
+  for step in &resolution.steps {
+    let crate::road::Answer::Can(candidate) = &step.answer else {
+      continue;
+    };
+    let asked = crate::supply::Asked::supervisor(&supervisor, &step.entry, id, room);
+    match crate::supply::choose(ground, &asked).await {
+      Ok(crate::supply::Choice::Go(chosen)) => {
+        selected = Some((candidate.clone(), chosen));
+        break;
+      }
+      Ok(crate::supply::Choice::Closed(closed)) => refused_supply = Some((candidate, closed)),
+      Err(refused) => return Ok(Came::Failed(refused.detail, None)),
+    }
+  }
+
+  let Some((road, chosen)) = selected else {
+    if let Some((candidate, closed)) = refused_supply {
       let told = crate::supply::told::Told {
         supervisor: Some(agent.to_owned()),
         room,
       };
-
       crate::supply::told::closed(
         ground,
         run,
         supervisor.owner_account,
         None,
-        &road.provider,
-        &road.model,
+        &candidate.provider,
+        &candidate.model,
         &told,
         &closed,
       )
       .await;
       return Ok(Came::Failed(closed.sentence, None));
     }
-    Err(refused) => return Ok(Came::Failed(refused.detail, None)),
+    return Ok(Came::Failed(resolution.sentence(), None));
   };
+  let turn = crate::road::SUPPLIED_SUPERVISOR_ROAD.scope((agent.to_owned(), road.clone()), turn);
 
   let told = crate::supply::told::Told {
     supervisor: Some(agent.to_owned()),
@@ -731,9 +739,7 @@ where
   };
   let watch = meter::watch(ground, shared.clone());
 
-  let mut turn = turn;
-  let watch = Box::pin(watch);
-
+  tokio::pin!(turn);
   tokio::pin!(watch);
 
   let came = tokio::select! {
@@ -828,17 +834,12 @@ async fn choice_of(
     return Err(format!("{} names no road to go out on", supervisor.name));
   }
 
-  let order = supervisor.order();
-  let mut ask = crate::road::Ask::of(crate::road::Row::Supervisor(&supervisor.name), "chat", &order);
-
-  // A supervisor walks the logins its supply took, its owner's otherwise.
-  ask.user = crate::supply::carrying(
-    crate::supply::chosen_for(&ground.roots.data, &supervisor.name).as_ref(),
-    crate::role_agents::carrying_of(&ground.db, &supervisor.name).await,
-  );
-  let resolution = crate::road::resolve(ground, &ask).await?;
-  let Some(road) = resolution.road() else {
-    return Err(resolution.sentence());
+  let road = match crate::road::supplied_supervisor_road(&supervisor.name) {
+    Some(road) => road,
+    None => {
+      let resolution = crate::road::resolve_supervisor(ground, supervisor, now_ms(), None).await?;
+      resolution.road().cloned().ok_or_else(|| resolution.sentence())?
+    }
   };
   let provider = harness_providers::provider(&road.provider)
     .ok_or_else(|| format!("{} is no provider of this build", road.provider))?;
@@ -2766,7 +2767,9 @@ impl HerdrSessions {
     // another, so the program holding the session writes the note (docs/sessions.md, 「A restart hands the session
     // over」).
     let handoff_road = if handoff { answered_road(&db, lane).await } else { None };
-    let handoff_model = handoff_road.as_ref().map(|road| road.model.as_str());
+    let supplied_claude = crate::road::supplied_supervisor_road(agent)
+      .filter(|road| !handoff && road.provider == CHAT_PROVIDER);
+    let claude_model = handoff_road.as_ref().or(supplied_claude.as_ref()).map(|road| road.model.as_str());
 
     // A reset the owner asked of the supervisor's one session closes it before this turn opens a new one,
     // and the session is asked for its handoff while agency still names it, as before any fresh session
@@ -2808,7 +2811,7 @@ impl HerdrSessions {
     let line_run = match crate::lines::chat::chat_run(
       ground,
       &ground.machine(),
-      &launch_on(agent, &place, room, context, road_resume, handoff_model, None),
+      &launch_on(agent, &place, room, context, road_resume, claude_model, None),
       prompt,
       false,
     )
@@ -2880,7 +2883,7 @@ impl HerdrSessions {
             context,
             prompt,
             claude_held.clone(),
-            handoff_model,
+            claude_model,
             began,
             shown,
           )
@@ -2914,7 +2917,7 @@ impl HerdrSessions {
           let carried = aside::carried(run, prompt);
 
           asked = crate::on_heap(|| {
-            self.agent_run(&mut log, lane, room, context, &carried, None, handoff_model, began, shown)
+            self.agent_run(&mut log, lane, room, context, &carried, None, claude_model, began, shown)
           })
           .await;
         }
