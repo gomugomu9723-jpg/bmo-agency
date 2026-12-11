@@ -13,6 +13,8 @@ pub struct Codex {
   pub catalogue: Catalogue,
   pub cache: Cache,
   pub usage: Usage,
+  /// How long a supplied chat prompt may wait for its first task record, in seconds.
+  pub chat_start_seconds: u64,
 }
 
 /// How the subscription's windows are read on a clock (docs/usage-windows.md, 「The Codex reader」).

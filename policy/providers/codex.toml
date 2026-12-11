@@ -11,6 +11,10 @@ caps_answer_tokens = false
 # Its engine is not the owner's own: what a session reads goes to the outside service.
 owners_engine = false
 
+# A chat prompt the pane accepted must be followed by a task in the rollout. Once started, a task can
+# take as long as it needs.
+chat_start_seconds = 60
+
 [effort]
 # Every effort word a mapping of it may hold.
 words = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
