@@ -132,8 +132,11 @@ pub async fn road_turn(
   let taken = match on.cloned().or_else(|| road::supplied_supervisor_road(agent)) {
     Some(road) => road,
     None => {
-      let resolution = road::resolve_supervisor(ground, &supervisor, began, None).await.map_err(failed)?;
-      resolution.walk.road().cloned().ok_or_else(|| failed(resolution.sentence()))?
+      let order = supervisor.order();
+      let ask = road::Ask::of(road::Row::Supervisor(agent), "chat", &order)
+        .carrying(crate::control::claude_accounts::Carrying::of_owner(supervisor.owner_account, None));
+      let resolution = road::resolve(ground, &ask).await.map_err(failed)?;
+      resolution.road().cloned().ok_or_else(|| failed(resolution.sentence()))?
     }
   };
 
