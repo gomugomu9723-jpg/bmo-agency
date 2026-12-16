@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
+use tokio::time::{Instant, timeout_at};
 
 use agent_host::place::ResidentCommand;
 use cache_siren::codex::windows_of_rollout;
@@ -245,6 +246,8 @@ pub enum State {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reading {
   pub state: State,
+  /// The rollout confirms that the program started a task after the prompt.
+  pub started: bool,
   /// The program's own words where it wrote them in the answer's place.
   pub error: Option<String>,
   pub reply: Reply,
@@ -281,10 +284,8 @@ pub fn read_rollout(lines: &[Value], run: &Run, provider: &str) -> Reading {
     .filter(|line| kind(line) == Some("event_msg"))
     .map(|line| line.get("payload").unwrap_or(&NOTHING))
     .collect();
-  let turn = events
-    .iter()
-    .rposition(|event| kind(event) == Some("task_started"))
-    .map_or(events.as_slice(), |start| &events[start..]);
+  let start = events.iter().rposition(|event| kind(event) == Some("task_started"));
+  let turn = start.map_or(events.as_slice(), |start| &events[start..]);
   let completed = turn.iter().rev().find(|event| kind(event) == Some("task_complete"));
   let aborted = turn.iter().any(|event| kind(event) == Some("turn_aborted"));
   let said = turn
@@ -360,6 +361,7 @@ pub fn read_rollout(lines: &[Value], run: &Run, provider: &str) -> Reading {
     } else {
       State::Working
     },
+    started: start.is_some(),
     reply: Reply {
       mode: provider.to_owned(),
       model: Some(model.clone()),
@@ -585,7 +587,10 @@ async fn put<W: Watch>(
 
   let text = format!("{}\n\n{}", run_header(&turn.name, &turn.title, prompted_at), turn.run.prompt);
 
-  if let Err(fault) = herdr.call("agent.prompt", json!({ "target": pane, "text": text }), None).await {
+  let start_bound = (turn.run.line == "chat").then(|| Duration::from_secs(CODEX.chat_start_seconds));
+  let mut start_by = start_bound.map(|bound| Instant::now() + bound);
+  if let Err(fault) = herdr.call("agent.prompt", json!({ "target": pane, "text": text }), start_bound).await
+  {
     execution.ending = "cancelled";
 
     return Ok(SurfaceEnding::Error(format!(
@@ -605,9 +610,13 @@ async fn put<W: Watch>(
       return Ok(SurfaceEnding::Error("the turn was stopped".to_owned()));
     }
 
-    let now = status_of(herdr, &pane, GoneConfirm::default()).await;
+    let look = status_of(herdr, &pane, GoneConfirm::default());
+    let now = match start_by {
+      Some(deadline) => timeout_at(deadline, look).await.ok(),
+      None => Some(look.await),
+    };
 
-    if now == Look::Gone {
+    if now == Some(Look::Gone) {
       return Err("codex's pane went away during the turn".to_owned());
     }
 
@@ -651,6 +660,19 @@ async fn put<W: Watch>(
       if reading.state != State::Working {
         break reading;
       }
+
+      if reading.started {
+        start_by = None;
+      }
+    }
+
+    if start_by.is_some_and(|deadline| Instant::now() >= deadline) {
+      let _ = tokio::time::timeout(every, interrupt_program(place, &turn.home, &pane, &interrupt)).await;
+      execution.ending = "cancelled";
+      return Ok(SurfaceEnding::Unsubmitted(format!(
+        "Codex did not start the chat request within {} seconds. Send the message again.",
+        CODEX.chat_start_seconds
+      )));
     }
 
     tokio::time::sleep(every).await;

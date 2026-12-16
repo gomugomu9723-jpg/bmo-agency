@@ -513,6 +513,68 @@ fn no_road_sentence(role: &str, asked_by: Option<&str>, asked_a_supervisor: bool
 /// Where a row's run goes out now (docs/provider-order.md, 「Whether a road can answer」): a road the caller fixes
 /// stands over a provider the owner forced on the row, which stands over the order.
 pub async fn resolve(ground: &Ground, ask: &Ask<'_>) -> Result<Resolution, String> {
+  resolve_walk(ground, ask, None).await
+}
+
+pub(crate) struct SupervisorResolution {
+  pub walk: Resolution,
+  pub supply_refusal: Option<crate::supply::Closed>,
+}
+
+impl SupervisorResolution {
+  pub fn sentence(&self) -> String {
+    self
+      .supply_refusal
+      .as_ref()
+      .map_or_else(|| self.walk.sentence(), |closed| closed.sentence.clone())
+  }
+}
+
+struct SupervisorSupply<'a> {
+  supervisor: &'a crate::supervisors::Supervisor,
+  id: i64,
+  room: Option<i64>,
+  refusal: Option<crate::supply::Closed>,
+}
+
+pub(crate) async fn resolve_supervisor(
+  ground: &Ground,
+  supervisor: &crate::supervisors::Supervisor,
+  id: i64,
+  room: Option<i64>,
+) -> Result<SupervisorResolution, String> {
+  let order = supervisor.order();
+  let ask = Ask::of(Row::Supervisor(&supervisor.name), "chat", &order)
+    .carrying(claude_accounts::Carrying::of_owner(supervisor.owner_account, None));
+  let mut supply = SupervisorSupply {
+    supervisor,
+    id,
+    room,
+    refusal: None,
+  };
+  let walk = resolve_walk(ground, &ask, Some(&mut supply)).await?;
+  Ok(SupervisorResolution {
+    walk,
+    supply_refusal: supply.refusal,
+  })
+}
+
+tokio::task_local! {
+  pub(crate) static SUPPLIED_SUPERVISOR_ROAD: (String, Road);
+}
+
+pub(crate) fn supplied_supervisor_road(agent: &str) -> Option<Road> {
+  SUPPLIED_SUPERVISOR_ROAD
+    .try_with(|(owner, road)| (owner == agent).then(|| road.clone()))
+    .ok()
+    .flatten()
+}
+
+async fn resolve_walk(
+  ground: &Ground,
+  ask: &Ask<'_>,
+  mut supervisor: Option<&mut SupervisorSupply<'_>>,
+) -> Result<Resolution, String> {
   let machine = ground.machine();
   let forced = ask.order.forced.as_ref().map(|forced| ask.order.entry_on(forced));
   let alone = ask.fixed.or(forced.as_ref());
@@ -525,10 +587,37 @@ pub async fn resolve(ground: &Ground, ask: &Ask<'_>) -> Result<Resolution, Strin
     ..*ask
   };
   let mut steps = vec![];
+  let sole = walked.len() == 1;
 
   for entry in walked {
     let provider = harness::named(&entry.provider).map_err(|refused| refused.error)?;
-    let mut asked = step(ground, &machine, ask, provider, entry).await?;
+    let mut asked = match supervisor.as_deref_mut() {
+      Some(check) => {
+        let supply = crate::supply::Asked::supervisor(check.supervisor, entry, check.id, check.room);
+        match crate::supply::judged(ground, &supply).await.map_err(|why| why.detail)? {
+          Ok(carrying) => {
+            let user =
+              if matches!(carrying, claude_accounts::Carrying::Nobody) { ask.user } else { carrying };
+            step(ground, &machine, &ask.carrying(user), provider, entry).await?
+          }
+          Err(closed) => {
+            let mut asked = step(ground, &machine, ask, provider, entry).await?;
+            if matches!(asked.answer, Answer::Can(_)) {
+              asked.answer = Answer::Cannot(Closed {
+                account: entry.account.clone(),
+                reopens_at: closed.reopens_at.map(|at| at / 1000),
+                ..Closed::plain(&entry.provider, &closed.sentence)
+              });
+            }
+            if sole {
+              check.refusal = Some(closed);
+            }
+            asked
+          }
+        }
+      }
+      None => step(ground, &machine, ask, provider, entry).await?,
+    };
 
     // A provider this job already left is one that cannot answer it, for the reason it was left.
     if let Some(left) = ask.left.iter().find(|left| {

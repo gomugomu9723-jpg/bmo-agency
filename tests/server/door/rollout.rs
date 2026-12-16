@@ -47,6 +47,7 @@ fn a_completed_task_is_its_last_message_with_its_requests_and_the_newest_windows
   let read = read_rollout(&lines, &run(None), "codex");
 
   assert_eq!(read.state, State::Ended);
+  assert!(read.started);
   assert_eq!(
     (read.reply.text.as_str(), read.reply.session_id.as_deref()),
     ("first answer", Some("thread-1"))
@@ -81,7 +82,17 @@ fn only_the_last_task_is_read_and_one_still_going_works() {
 
   assert_eq!((read.state, read.reply.text.as_str()), (State::Working, "half"));
   assert_eq!(read.reply.session_id.as_deref(), Some("thread-2"));
+  assert!(read.started);
   assert!(read.reply.spend.is_empty() && read.reply.request_usages.is_none());
+}
+
+#[test]
+fn a_new_rollout_with_only_session_metadata_does_not_confirm_submission() {
+  let header = json!({ "type": "session_meta", "payload": { "id": "thread-1", "cwd": "/w" } });
+  let read = read_rollout(&[header], &run(None), "codex");
+
+  assert_eq!(read.state, State::Working);
+  assert!(!read.started);
 }
 
 #[test]

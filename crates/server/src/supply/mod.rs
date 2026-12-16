@@ -265,6 +265,28 @@ pub struct Asked<'a> {
   pub room: Option<i64>,
 }
 
+impl<'a> Asked<'a> {
+  pub(crate) fn supervisor(
+    supervisor: &'a crate::supervisors::Supervisor,
+    entry: &'a crate::order::Entry,
+    id: i64,
+    room: Option<i64>,
+  ) -> Self {
+    Self {
+      kind: Kind::Turn,
+      id,
+      agent: &supervisor.name,
+      account: payer_of_supervisor(supervisor),
+      provider: &entry.provider,
+      model: &entry.model,
+      credential: entry.account.as_deref(),
+      job: None,
+      supervisor: Some(&supervisor.name),
+      room,
+    }
+  }
+}
+
 // Each agent's supply as its last run chose it, by the data root it was chosen under and the agent, so two
 // stores a process serves at once never read each other's.
 static CHOSEN: Mutex<Option<HashMap<(PathBuf, String), Chosen>>> = Mutex::new(None);

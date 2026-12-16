@@ -14,6 +14,8 @@ pub struct Codex {
   pub catalogue: Catalogue,
   pub cache: Cache,
   pub usage: Usage,
+  /// How long a supplied chat prompt may wait for its first task record, in seconds.
+  pub chat_start_seconds: u64,
 }
 
 /// Codex's own features, by the names its `features list` prints, each written on every launch so a switch

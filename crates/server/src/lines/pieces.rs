@@ -192,7 +192,10 @@ pub(crate) async fn walked_login_for(
   };
   let carrying =
     crate::supply::carrying(crate::supply::chosen_for(&ground.roots.data, &run_agent).as_ref(), owner);
-  let roads = road_accounts(ground, provider, &run_agent).await;
+  let roads = match crate::road::supplied_supervisor_road(&run_agent) {
+    Some(road) if road.provider == provider => vec![road.account],
+    _ => road_accounts(ground, provider, &run_agent).await,
+  };
 
   // A row whose roads name their accounts goes out on the first login its roads offer that answers, in its list's
   // order: a road naming an account offers that account, and one naming none, in its own place in the list, the

@@ -32,7 +32,7 @@ use crate::peers::brain::{Brain, Made};
 use crate::places::Ground;
 use crate::places::locks::{agent_lock_path, held};
 use crate::queue::settings;
-use crate::road::{self, Ask, Row};
+use crate::road;
 use crate::supervisors::{self, ResearchRoad, Supervisor};
 
 /// The most characters a supervisor's name tag holds.
@@ -42,9 +42,6 @@ const ICON_MOST: usize = 80;
 
 static NAME: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(&SUPERVISORS.name_pattern).expect("the supervisor name pattern reads"));
-
-// The line every supervisor's turns go out on.
-const CHAT_LINE: &str = "chat";
 
 fn bad(field: &str, error: impl Into<String>) -> Refused {
   Refused::new(StatusCode::BAD_REQUEST, error).with_field(field)
@@ -216,49 +213,17 @@ impl Route for SupervisorRoad {
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let name = call.param("supervisorName").unwrap_or_default().to_owned();
     let supervisor = supervisors::named(call.store(), &name).await?.ok_or_else(|| not_found(&name))?;
-    let order = supervisor.order();
-    let mut ask = Ask::of(Row::Supervisor(&name), CHAT_LINE, &order)
-      .carrying(crate::control::claude_accounts::Carrying::of_owner(supervisor.owner_account, None));
-    // A person's supervisor is judged on the logins its supply would carry, and where none is left, by the one
-    // sentence its turn would end with (docs/api.md, 「supervisors」).
-    let closed = match &supervisor.road {
-      None => None,
-      Some(first) => {
-        let asked = crate::supply::Asked {
-          kind: crate::supply::Kind::Turn,
-          id: now_ms(),
-          agent: &name,
-          account: crate::supply::payer_of_supervisor(&supervisor),
-          provider: &first.provider,
-          model: &first.model,
-          credential: first.account.as_deref(),
-          job: None,
-          supervisor: Some(&name),
-          room: None,
-        };
-
-        match crate::supply::judged(call.ground(), &asked)
-          .await
-          .map_err(|why| Refused::failed(why.detail))?
-        {
-          // A run no person pays for, as a supervisor serving the platform runs, still walks its owner's logins.
-          Ok(crate::control::claude_accounts::Carrying::Nobody) => {
-            ask.user = crate::control::claude_accounts::Carrying::of_owner(supervisor.owner_account, None);
-            None
-          }
-          Ok(carrying) => {
-            ask.user = carrying;
-            None
-          }
-          Err(closed) => Some(closed.sentence),
-        }
-      }
-    };
-    let resolution = road::resolve(call.ground(), &ask).await.map_err(Refused::failed)?;
-    let answers = closed.is_none() && resolution.road().is_some();
-    let reason = closed.or_else(|| (!answers).then(|| resolution.sentence()));
+    let resolution = road::resolve_supervisor(call.ground(), &supervisor, now_ms(), None)
+      .await
+      .map_err(Refused::failed)?;
+    let answers = resolution.walk.road().is_some();
+    let reason = (!answers).then(|| resolution.sentence());
     // The road its next turn goes out on: the first of its list that can answer, else its first.
-    let going = resolution.going().map(|(_, entry)| entry.clone()).or_else(|| supervisor.road.clone());
+    let going = resolution
+      .walk
+      .going()
+      .map(|(_, entry)| entry.clone())
+      .or_else(|| supervisor.road.clone());
     let road = going.as_ref();
 
     Ok(answer(
