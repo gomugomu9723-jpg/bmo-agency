@@ -84,8 +84,11 @@ fn every_order_names_a_provider_once_and_every_role_names_its_line() {
   }
 }
 
+// The coder's Claude Code runs are told how the program's own subagents are used, and the Codex runs of both
+// roles on the worker line that their shell is reached inside the `exec` tool (docs/agent-roles.md, 「A role's
+// provider prompts」).
 #[test]
-fn only_the_coder_carries_a_provider_prompt_and_only_on_claude_code() {
+fn only_the_worker_line_s_roles_carry_provider_prompts() {
   let carrying: Vec<(&str, Vec<&str>)> = ROLES
     .roles
     .iter()
@@ -93,7 +96,7 @@ fn only_the_coder_carries_a_provider_prompt_and_only_on_claude_code() {
     .map(|role| (role.name.as_str(), role.provider_prompts.keys().map(String::as_str).collect()))
     .collect();
 
-  assert_eq!(carrying, [("coder", vec!["claude-code"])]);
+  assert_eq!(carrying, [("worker", vec!["codex"]), ("coder", vec!["claude-code", "codex"])]);
 }
 
 #[test]
