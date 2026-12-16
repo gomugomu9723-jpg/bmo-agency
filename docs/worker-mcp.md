@@ -19,6 +19,12 @@
   served by the tool host; what each answers, and how it reads a title, are the job service's
   `docs/tools.md`. The chat agent's readings of the same queue, in the `bmo` namespace, show every text
   as it was written, in the reader's language.
+- **What they reach the two services with is the line's record.** The worker line hands every record of its
+  runs the job service's address and the path of its token file, and the gate's, as `policy/run-lines.toml`'s
+  `variables` names them: `BMO_JOB_URL` and `BMO_JOB_TOKEN_FILE`, `BMO_GATE_URL` and `BMO_GATE_TOKEN_FILE`.
+  Each token is the file it stands in and never the token, so no record holds one
+  (`docs/agent-control.md`, 「A token is handed as the file it stands in」); the tool host, which starts the
+  tool, holds neither address nor token of its own.
 
 ## What they serve
 

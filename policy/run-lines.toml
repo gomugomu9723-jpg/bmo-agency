@@ -183,8 +183,11 @@ guards_job_shell = true
 # (docs/pull-request-reviews.md, 「Its reach」); no configuration names either.
 capabilities = ["review.code"]
 namespaces = ["web", "worker", "bmo", "review"]
-# The gate's address and the path of its token file, which the queue tools read the titles' kept translations with.
-variables = ["BMO_GATE_URL", "BMO_GATE_TOKEN_FILE"]
+# The gate's address and the path of its token file, which the queue tools read the titles' kept translations
+# with; and the job service's own, which they read the queue itself with. Each token is the file it stands in,
+# never the token, so no record of the line holds one (docs/agent-control.md, 「A token is handed as the file it
+# stands in」).
+variables = ["BMO_GATE_URL", "BMO_GATE_TOKEN_FILE", "BMO_JOB_URL", "BMO_JOB_TOKEN_FILE"]
 lessons = true
 shown = [
   "web/web_fetch", "web/web_search", "worker/todo_show",

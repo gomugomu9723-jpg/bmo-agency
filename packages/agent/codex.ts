@@ -87,6 +87,29 @@ function config(key: string, value: string | number | boolean | string[]): strin
   return `${key}=${typeof value === "string" ? JSON.stringify(value) : JSON.stringify(value)}`;
 }
 
+// What Codex's own features are set to on a launch, as its declaration names them: the program reads a
+// switch from the service where the launch names none, so each is written whatever it would read
+// (docs/launch-lines.md, 「What Codex is pinned to」).
+const declaredFeatures = declaredCodex.features as {
+  off: string[];
+  with_tools: string[];
+  worker_only: string[];
+  resident_off: string[];
+};
+
+function featureRows(hasTools: boolean, worker: boolean): string[] {
+  return [
+    ...declaredFeatures.off.map((name) => [name, false] as const),
+    ...declaredFeatures.with_tools.map((name) => [name, hasTools] as const),
+    ...declaredFeatures.worker_only.map((name) => [name, worker] as const),
+  ].flatMap(([name, held]) => ["--config", config(`features.${name}`, held)]);
+}
+
+// The feature rows a program standing in a pane carries besides those, whose screens nobody in a pane answers.
+function residentRows(): string[] {
+  return declaredFeatures.resident_off.flatMap((name) => ["--config", config(`features.${name}`, false)]);
+}
+
 interface McpServerEntry {
   command?: unknown;
   args?: unknown;
@@ -276,16 +299,7 @@ function configRows(run: HarnessRun, shape: CodexShape): string[] {
     config("model_reasoning_effort", reasoning),
     "--config",
     config("web_search", "disabled"),
-    "--config",
-    config("features.apps", false),
-    "--config",
-    config("features.multi_agent", worker),
-    "--config",
-    config("features.memories", false),
-    "--config",
-    config("features.goals", false),
-    "--config",
-    config("features.shell_tool", hasTools),
+    ...featureRows(hasTools, worker),
   );
 
   if (!worker) {
@@ -337,8 +351,7 @@ async function residentCommandFor(given: HarnessRun): Promise<HarnessCommand> {
     ...configRows(run, shape),
     "--config",
     config("check_for_update_on_startup", false),
-    "--config",
-    config("features.hooks", false),
+    ...residentRows(),
   );
 
   // The program runs under the home agency keeps for the login the run's road chose, and under the one it

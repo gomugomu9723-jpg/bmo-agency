@@ -87,8 +87,12 @@ fn only_the_worker_runner_and_chat_lines_show_their_most_called_entries_by_name(
   assert_eq!(RUN_LINES.variables("chat"), ["BMO_GATE_URL", "BMO_GATE_TOKEN_FILE"]);
   assert_eq!(
     RUN_LINES.variables("worker"),
-    ["BMO_GATE_URL", "BMO_GATE_TOKEN_FILE"],
-    "the queue tools read the titles' kept translations from the gate"
+    ["BMO_GATE_URL", "BMO_GATE_TOKEN_FILE", "BMO_JOB_URL", "BMO_JOB_TOKEN_FILE"],
+    "the queue tools read the queue from the job service and the titles' kept translations from the gate"
+  );
+  assert!(
+    !RUN_LINES.variables("worker").iter().any(|name| name == "BMO_JOB_TOKEN"),
+    "a token is handed as the file it stands in, so no record of the line holds one"
   );
   assert!(!RUN_LINES.shows("supervisor", "worker/todo_show"));
 }

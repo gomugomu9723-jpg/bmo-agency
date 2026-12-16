@@ -20,6 +20,24 @@ none_held = true
 launch = "required"
 fault = "This harness requires explicit effort"
 
+# Codex's own features, by the names its `features list` prints. Each is a switch the program reads from
+# the service where a launch names none, so a launch that named none would hold one tool set today and
+# another tomorrow, whatever the deployment is (docs/launch-lines.md, 「What Codex is pinned to」). Every
+# name below is written on every launch, so what a run holds is the deployment's and nothing else's.
+[features]
+# Switched off on every line: the program's own app store and the plugins it installs from it, each of
+# which reaches the run as an MCP server of Codex's own; its memories and goals, which are a store of its
+# own beside the brain; and its managed worktrees, which would take a job's work out of the checkout it
+# was handed.
+off = ["apps", "plugins", "remote_plugin", "memories", "goals", "tui_workspace"]
+# Switched on where the line is shown tools, off where it is shown none: the shell every tool of Codex's
+# own is reached through.
+with_tools = ["shell_tool"]
+# Switched on for the worker's line alone, whose runs open co-workers of their own.
+worker_only = ["multi_agent"]
+# Switched off besides those in the program that stands in a pane, whose review screen nobody answers.
+resident_off = ["hooks"]
+
 [presence]
 # The executable is looked up on the asking process's PATH.
 program = "codex"

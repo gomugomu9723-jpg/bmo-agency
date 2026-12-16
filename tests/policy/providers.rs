@@ -73,3 +73,26 @@ fn the_longest_model_start_wins_and_an_unnamed_model_reads_nothing() {
   assert_eq!(declared.media_of("example-3"), [Media::Image]);
   assert!(declared.media_of("other").is_empty());
 }
+
+#[test]
+fn codex_is_pinned_to_its_own_features_rather_than_to_what_its_service_answers() {
+  // Each feature Codex reads a switch for is written on every launch, so what a run holds is the
+  // deployment's (docs/launch-lines.md, 「What Codex is pinned to」).
+  let features = &codex::CODEX.features;
+  let gate = features.rows(false, false);
+  let worker = features.rows(true, true);
+  let held = |rows: &[(&str, bool)], name: &str| {
+    rows.iter().find(|(held, _)| *held == name).map(|(_, value)| *value)
+  };
+
+  for name in ["apps", "plugins", "remote_plugin", "tui_workspace"] {
+    assert_eq!(held(&gate, name), Some(false), "{name} is off on every line");
+    assert_eq!(held(&worker, name), Some(false), "{name} is off on the worker's line too");
+  }
+
+  assert_eq!(held(&gate, "shell_tool"), Some(false), "a line shown no tools is given no shell");
+  assert_eq!(held(&worker, "shell_tool"), Some(true), "a line shown tools is given the shell");
+  assert_eq!(held(&gate, "multi_agent"), Some(false), "no line but the worker's opens co-workers");
+  assert_eq!(held(&worker, "multi_agent"), Some(true));
+  assert_eq!(features.resident_off, ["hooks"], "a pane has nobody to answer the review screen");
+}

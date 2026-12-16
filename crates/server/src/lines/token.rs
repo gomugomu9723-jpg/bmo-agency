@@ -665,13 +665,16 @@ async fn granted(ground: &Ground, caller: Caller<'_>) -> Result<Vec<String>, Ref
   )
 }
 
-/// The deployment's variables the line hands every record of its runs, each the deployment sets.
+/// The deployment's variables the line hands every record of its runs, each the deployment sets. They are
+/// read off what a launch composes a program's environment from rather than off the machine's own, so a token
+/// agency holds by value is handed as the file it stands in and no record holds one (docs/agent-control.md,
+/// 「A token is handed as the file it stands in」).
 pub fn line_variables(ground: &Ground, line: &str) -> Vec<(String, String)> {
   RUN_LINES
     .variables(line)
     .iter()
     .filter_map(|name| {
-      let value = ground.vars().get(name).map(|value| value.trim()).filter(|value| !value.is_empty())?;
+      let value = ground.env().get(name).map(|value| value.trim()).filter(|value| !value.is_empty())?;
 
       Some((name.clone(), value.to_owned()))
     })

@@ -183,3 +183,33 @@ fn a_place_s_records_hold_no_token_shaped_value() {
   assert!(text.contains("T=[redacted]"), "{text}");
   assert_eq!(read_hooks(place.path(), 0).len(), 1);
 }
+
+// The worker line's queue tools reach the job service and the gate with what its record carries, and a
+// record holds no token: the line's variables are read off what a launch composes a program's environment
+// from, where agency's own tokens already stand as the files they are kept in.
+#[test]
+fn a_line_hands_its_record_the_job_service_s_file_and_never_its_token() {
+  use agency_server::lines::token::line_variables;
+
+  let data = tempfile::tempdir().unwrap();
+  let ground = ground(
+    &[
+      ("BMO_JOB_TOKEN", "job-token"),
+      ("BMO_JOB_URL", "http://[::1]:1"),
+      ("BMO_GATE_URL", "http://[::1]:2"),
+      ("BMO_GATE_TOKEN_FILE", "/env/gate.token"),
+    ],
+    data.path(),
+  );
+  let handed: BTreeMap<String, String> = line_variables(&ground, "worker").into_iter().collect();
+
+  assert_eq!(handed["BMO_JOB_URL"], "http://[::1]:1");
+  assert_eq!(
+    handed["BMO_JOB_TOKEN_FILE"],
+    secret_file(data.path(), "BMO_JOB_TOKEN").to_string_lossy(),
+    "the job service's token is handed as the file it stands in"
+  );
+  assert_eq!(handed["BMO_GATE_URL"], "http://[::1]:2");
+  assert_eq!(handed["BMO_GATE_TOKEN_FILE"], "/env/gate.token");
+  assert!(!handed.contains_key("BMO_JOB_TOKEN"), "{handed:?}");
+}

@@ -115,3 +115,63 @@ fn a_run_goes_out_on_the_login_its_road_chose() {
     None
   );
 }
+
+// Codex reads a switch from its own service for each of its features where a launch names none, so a run
+// would hold one tool set today and another tomorrow. Every one agency pins is written on every launch:
+// its app store and the plugins installed from it, each of which reaches a run as an MCP server of
+// Codex's own, and its managed worktrees, which would take a job's work out of its checkout.
+#[test]
+fn every_launch_pins_codex_s_own_features_and_no_app_of_its_own_reaches_a_run() {
+  use std::path::Path;
+
+  let env: BTreeMap<String, String> = [("PATH".to_owned(), "/bin".to_owned())].into_iter().collect();
+  let worker = Shape::of_line("worker", "m", "high", true, "/w", None, None, "Bash", "Bash");
+  let gate = Shape::of_line("gate", "m", "high", false, "/w", None, None, "", "");
+  let rows = |shape: &Shape| exec_command_of(shape, true, None, "say", &env, None).unwrap().args.join(" ");
+  let worker_rows = rows(&worker);
+  let gate_rows = rows(&gate);
+
+  for name in ["apps", "plugins", "remote_plugin", "tui_workspace", "memories", "goals"] {
+    assert!(worker_rows.contains(&format!("features.{name}=false")), "{name}: {worker_rows}");
+    assert!(gate_rows.contains(&format!("features.{name}=false")), "{name}: {gate_rows}");
+  }
+
+  assert!(worker_rows.contains("features.shell_tool=true"));
+  assert!(gate_rows.contains("features.shell_tool=false"));
+
+  // The program standing in a pane answers no review screen of its own, and the pinning stands there too.
+  let standing = resident_command_of(&worker, None, &env, Some(Path::new("/logins/codex-01")))
+    .unwrap()
+    .args
+    .join(" ");
+
+  assert!(standing.contains("features.hooks=false"));
+  assert!(standing.contains("features.plugins=false"));
+  assert!(standing.contains("features.tui_workspace=false"));
+}
+
+// A job's shell is the one its program opens, so what the deployment hands a run has to stand in the
+// program's own environment: `bmo job done` reads the job service's token out of the file named there.
+// Only a turn's own variables are kept out, since the program stands across many turns.
+#[test]
+fn the_standing_program_keeps_what_a_jobs_shell_calls_the_deployment_with() {
+  let env: BTreeMap<String, String> = [
+    ("PATH", "/bin"),
+    ("BMO_JOB_URL", "http://127.0.0.1:1"),
+    ("BMO_JOB_TOKEN_FILE", "/secrets/BMO_JOB_TOKEN"),
+    ("BMO_DATA_DIR", "/data"),
+    ("BMO_RUN_NAME", "a-run"),
+    ("BMO_TURN_CHAT", "1"),
+  ]
+  .into_iter()
+  .map(|(name, value)| (name.to_owned(), value.to_owned()))
+  .collect();
+  let worker = Shape::of_line("worker", "m", "high", true, "/w", None, None, "Bash", "Bash");
+  let standing = resident_command_of(&worker, None, &env, None).unwrap().env;
+
+  assert_eq!(standing.get("BMO_JOB_TOKEN_FILE").map(String::as_str), Some("/secrets/BMO_JOB_TOKEN"));
+  assert_eq!(standing.get("BMO_JOB_URL").map(String::as_str), Some("http://127.0.0.1:1"));
+  assert_eq!(standing.get("BMO_DATA_DIR").map(String::as_str), Some("/data"));
+  assert_eq!(standing.get("BMO_RUN_NAME"), None, "a turn's own variables are the place's");
+  assert_eq!(standing.get("BMO_TURN_CHAT"), None);
+}

@@ -39,6 +39,29 @@ fn config(key: &str, value: Value) -> [String; 2] {
   ["--config".to_owned(), format!("{key}={value}")]
 }
 
+/// Every feature row a launch carries, as Codex's own declaration names them: the program reads a switch
+/// from the service where the launch names none, so each is written whatever it would read
+/// (docs/launch-lines.md, 「What Codex is pinned to」).
+pub fn feature_rows(has_tools: bool, worker: bool) -> Vec<String> {
+  CODEX
+    .features
+    .rows(has_tools, worker)
+    .into_iter()
+    .flat_map(|(name, held)| config(&format!("features.{name}"), json!(held)))
+    .collect()
+}
+
+/// The feature rows a program standing in a pane carries besides those every launch carries: the screens
+/// of Codex's own that nobody in a pane answers.
+pub fn resident_rows() -> Vec<String> {
+  CODEX
+    .features
+    .resident_off
+    .iter()
+    .flat_map(|name| config(&format!("features.{name}"), json!(false)))
+    .collect()
+}
+
 #[derive(Deserialize)]
 struct McpFile {
   #[serde(default, rename = "mcpServers")]
@@ -249,11 +272,7 @@ fn config_rows(shape: &Shape, env: &BTreeMap<String, String>) -> Result<Vec<Stri
 
   rows.extend(config("model_reasoning_effort", json!(shape.reasoning)));
   rows.extend(config("web_search", json!("disabled")));
-  rows.extend(config("features.apps", json!(false)));
-  rows.extend(config("features.multi_agent", json!(shape.worker)));
-  rows.extend(config("features.memories", json!(false)));
-  rows.extend(config("features.goals", json!(false)));
-  rows.extend(config("features.shell_tool", json!(shape.has_tools)));
+  rows.extend(feature_rows(shape.has_tools, shape.worker));
 
   if !shape.worker {
     for switch in [
@@ -330,7 +349,7 @@ pub fn resident_command_of(
   args.extend(["--cd".to_owned(), shape.cwd.clone()]);
   args.extend(config_rows(shape, &env)?);
   args.extend(config("check_for_update_on_startup", json!(false)));
-  args.extend(config("features.hooks", json!(false)));
+  args.extend(resident_rows());
 
   // The login the run goes out on is named by its file alone: the home the program itself runs under is
   // agency's own for that login, which the door makes and names as it stands the program
@@ -585,10 +604,7 @@ pub fn gate_exec_command(
   args.extend(config("project_doc_max_bytes", json!(0)));
   args.extend(config("model_reasoning_effort", json!(if thinking { effort } else { "low" })));
   args.extend(config("web_search", json!("disabled")));
-
-  for feature in ["apps", "multi_agent", "memories", "goals", "shell_tool"] {
-    args.extend(config(&format!("features.{feature}"), json!(false)));
-  }
+  args.extend(feature_rows(false, false));
 
   for instructions in ["permissions", "apps", "collaboration_mode"] {
     args.extend(config(&format!("include_{instructions}_instructions"), json!(false)));

@@ -91,6 +91,12 @@ describe("the Codex fallback harness", () => {
     expect(settings.get("features.apps")).toBe("false");
     expect(settings.get("features.multi_agent")).toBe("false");
     expect(settings.get("features.shell_tool")).toBe("false");
+    // Codex reads a switch from its own service for each feature a launch names none of, so every one
+    // agency pins is written here: its app store, the plugins installed from it and its managed
+    // worktrees all reach a run as tools of Codex's own (docs/launch-lines.md, 「What Codex is pinned to」).
+    for (const name of ["plugins", "remote_plugin", "tui_workspace", "memories", "goals"]) {
+      expect(settings.get(`features.${name}`)).toBe("false");
+    }
     expect(command.args.at(-1)).toBe("-");
     expect(command.stdin).toBe("something to judge");
   });

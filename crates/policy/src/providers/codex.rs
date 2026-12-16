@@ -8,11 +8,42 @@ use super::Declared;
 pub struct Codex {
   #[serde(flatten)]
   pub declared: Declared,
+  pub features: Features,
   pub presence: Presence,
   pub login: Login,
   pub catalogue: Catalogue,
   pub cache: Cache,
   pub usage: Usage,
+}
+
+/// Codex's own features, by the names its `features list` prints, each written on every launch so a switch
+/// the program would otherwise read from the service answers to the deployment alone
+/// (docs/launch-lines.md, 「What Codex is pinned to」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Features {
+  /// Switched off on every line.
+  pub off: Vec<String>,
+  /// Switched on where the line is shown tools, off where it is shown none.
+  pub with_tools: Vec<String>,
+  /// Switched on for the worker's line alone.
+  pub worker_only: Vec<String>,
+  /// Switched off besides those in the program that stands in a pane.
+  pub resident_off: Vec<String>,
+}
+
+impl Features {
+  /// Every feature a line is launched with and what it is set to: those switched off on every line, the
+  /// shell where the line is shown tools, and the co-workers for the worker's line.
+  pub fn rows(&self, has_tools: bool, worker: bool) -> Vec<(&str, bool)> {
+    self
+      .off
+      .iter()
+      .map(|name| (name.as_str(), false))
+      .chain(self.with_tools.iter().map(|name| (name.as_str(), has_tools)))
+      .chain(self.worker_only.iter().map(|name| (name.as_str(), worker)))
+      .collect()
+  }
 }
 
 /// How the subscription's windows are read on a clock (docs/usage-windows.md, 「The Codex reader」).

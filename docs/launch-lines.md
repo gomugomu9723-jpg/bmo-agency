@@ -108,6 +108,33 @@
   machine's own login, its JSON events read back into the same reply, a thread id kept per scope, model and
   effort. Its program takes its tools whole or not at all, so it carries the chat, the gate and the worker and
   not the lines that need every tool call gated.
+- **What Codex is pinned to.** Codex carries features of its own, and a launch that names none of them leaves
+  each to a switch the program reads from Codex's own service, so the same deployment would hold one tool set
+  today and another tomorrow. Every feature agency depends on is therefore written on every launch, by the
+  names Codex's own `features list` prints, and the list of them is `policy/providers/codex.toml`'s
+  `[features]`, read by the server's line and by the agent base and by nothing else. Switched off on every
+  line: `apps` and `plugins` with `remote_plugin`, since Codex's app store and the plugins it installs from
+  the catalogue reach a run as MCP servers of Codex's own, its security scan among them, beside the servers
+  the line hands over; `memories` and `goals`, which are a store of Codex's own beside the brain; and
+  `tui_workspace`, whose managed worktrees would take a job's work out of the checkout it was handed. The
+  shell, `shell_tool`, follows whether the line is shown tools at all, and the co-workers, `multi_agent`,
+  the worker's line alone. The program standing in a pane switches off `hooks` besides, whose review screen
+  nobody in a pane answers.
+- **One server of Codex's own stands whatever the launch says.** The screen registers a server of its own,
+  `codex_tui`, and no configuration of the program takes it away; what a run carrying the pinning above was
+  measured to hold, asked to name its tools, is the shell, the co-workers and the clock, and nothing of that
+  server's. So it is left standing and watched rather than written against.
+- **How a run reaches the shell is Codex's, not the line's.** A run is given either the shell as a tool of
+  its own or one freeform tool, `exec`, which runs JavaScript and holds the shell, the patch writer and the
+  image reader inside it as `exec_command`, `apply_patch` and `view_image`; which of the two a run gets
+  follows the program and the model, and no configuration moves it from the one to the other. Either way the
+  run reaches the checkout, the deployment's commands and the servers the line handed it — a run of the
+  second kind was measured reading a repository's log, writing a file with `apply_patch`, committing it and
+  calling `bmo job` — and what a worker is told about the difference is its role's Codex prompt
+  (`docs/agent-roles.md`, 「A role's provider prompts」), not a line of code.
+- **A model a run names has to be one the login holds.** The catalogue the executable bundles is the
+  program's, not the account's, and a model the account's plan does not carry is refused as the turn goes
+  out, whatever the road named (`docs/provider-presence.md`).
 - **A harness after those is one more file.** What it has to write is the whole of the interface: a name to be
   registered under, the lines it can really carry, the word its own program folds a session with, a command
   for each of those lines, a reader, and — where its program has them — the session one of its streamed events
