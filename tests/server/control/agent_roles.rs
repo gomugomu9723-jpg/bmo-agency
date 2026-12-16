@@ -677,17 +677,18 @@ async fn a_roles_prompt_follows_the_release_through_a_change_and_a_start() {
     let server = standing::stand_server(home.path(), &data, &scratch.address(), TOKEN);
     let (_, listing) = ask(reqwest::Method::GET, server.port, "/roles", None).await;
 
-    // The seeded row holds the release's text and says so; its Claude Code prompt does the same.
+    // The seeded row holds the release's text and says so; its Claude Code and Codex prompts do the same.
     assert_eq!(
       marks(&listing, "coder"),
-      (json!(coder_text), json!(true), json!(false), json!(["claude-code"]), json!([])),
+      (json!(coder_text), json!(true), json!(false), json!(["claude-code", "codex"]), json!([])),
       "{}",
       role(&listing, "coder").unwrap()
     );
-    // A role the release gives no prompt for holds none and has nothing to differ from.
+    // A role the release gives no prompt for holds none and has nothing to differ from; its Codex prompt
+    // is the release's.
     assert_eq!(
       marks(&listing, "worker"),
-      (Value::Null, json!(true), json!(false), json!([]), json!([]))
+      (Value::Null, json!(true), json!(false), json!(["codex"]), json!([]))
     );
 
     // A text written by a person is theirs: it stands, and it differs from what the release gives.
@@ -714,7 +715,7 @@ async fn a_roles_prompt_follows_the_release_through_a_change_and_a_start() {
     .await;
     assert_eq!(
       (&wrote["providerPromptsFollowing"], &wrote["providerPromptsDiffering"]),
-      (&json!([]), &json!(["claude-code"]))
+      (&json!(["codex"]), &json!(["claude-code"]))
     );
 
     let (_, gave) = ask(
@@ -730,7 +731,7 @@ async fn a_roles_prompt_follows_the_release_through_a_change_and_a_start() {
         &gave["providerPromptsFollowing"],
         &gave["providerPromptsDiffering"]
       ),
-      (&json!(coder_provider), &json!(["claude-code"]), &json!([]))
+      (&json!(coder_provider), &json!(["claude-code", "codex"]), &json!([]))
     );
 
     // Where the release gives a slot no text there is nothing to put back.

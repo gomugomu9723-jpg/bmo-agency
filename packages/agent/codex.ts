@@ -87,27 +87,42 @@ function config(key: string, value: string | number | boolean | string[]): strin
   return `${key}=${typeof value === "string" ? JSON.stringify(value) : JSON.stringify(value)}`;
 }
 
-// What Codex's own features are set to on a launch, as its declaration names them: the program reads a
-// switch from the service where the launch names none, so each is written whatever it would read
+// What Codex's own features and settings are set to on a launch, as its declaration names them: the program
+// reads a switch from the service where the launch names none, so each is written whatever it would read
 // (docs/launch-lines.md, 「What Codex is pinned to」).
 const declaredFeatures = declaredCodex.features as {
   off: string[];
   with_tools: string[];
-  worker_only: string[];
   resident_off: string[];
 };
+const declaredSettings = declaredCodex.settings as {
+  every: Record<string, string | boolean>;
+  resident: Record<string, string | boolean>;
+};
 
-function featureRows(hasTools: boolean, worker: boolean): string[] {
-  return [
-    ...declaredFeatures.off.map((name) => [name, false] as const),
-    ...declaredFeatures.with_tools.map((name) => [name, hasTools] as const),
-    ...declaredFeatures.worker_only.map((name) => [name, worker] as const),
-  ].flatMap(([name, held]) => ["--config", config(`features.${name}`, held)]);
+function settingRows(settings: Record<string, string | boolean>): string[] {
+  return Object.entries(settings)
+    .sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
+    .flatMap(([key, value]) => ["--config", config(key, value)]);
 }
 
-// The feature rows a program standing in a pane carries besides those, whose screens nobody in a pane answers.
+function featureRows(hasTools: boolean): string[] {
+  return [
+    ...[
+      ...declaredFeatures.off.map((name) => [name, false] as const),
+      ...declaredFeatures.with_tools.map((name) => [name, hasTools] as const),
+    ].flatMap(([name, held]) => ["--config", config(`features.${name}`, held)]),
+    ...settingRows(declaredSettings.every),
+  ];
+}
+
+// The rows a program standing in a pane carries besides those: the screens nobody in a pane answers, and the
+// name its screen's own task server would take.
 function residentRows(): string[] {
-  return declaredFeatures.resident_off.flatMap((name) => ["--config", config(`features.${name}`, false)]);
+  return [
+    ...declaredFeatures.resident_off.flatMap((name) => ["--config", config(`features.${name}`, false)]),
+    ...settingRows(declaredSettings.resident),
+  ];
 }
 
 interface McpServerEntry {
@@ -299,7 +314,7 @@ function configRows(run: HarnessRun, shape: CodexShape): string[] {
     config("model_reasoning_effort", reasoning),
     "--config",
     config("web_search", "disabled"),
-    ...featureRows(hasTools, worker),
+    ...featureRows(hasTools),
   );
 
   if (!worker) {

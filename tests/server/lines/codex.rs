@@ -17,6 +17,31 @@ fn a_chat_allowed_all_it_shows_puts_every_gate_aside_and_a_line_with_no_tools_re
   assert_eq!((gate.sandbox(), gate.reasoning.as_str()), ("read-only", "low"));
 }
 
+// A job's run reaches Codex as the worker line names it to a road that is not Claude Code's own: shown
+// nothing and allowed `Bash` (`lines::role`). Read as any other line, that was a line shown no tools, and the
+// run went out with no shell in a read-only sandbox. The worker's line is the worker's whatever it shows: the
+// shell, writing and every gate aside, since a job runs commands, commits and calls the deployment.
+#[test]
+fn a_job_on_codex_is_given_the_shell_and_every_gate_aside_whatever_its_line_shows() {
+  let env: BTreeMap<String, String> = [("PATH".to_owned(), "/bin".to_owned())].into_iter().collect();
+  let system = Some(std::path::PathBuf::from("/prompts/worker.md"));
+  let worker = Shape::of_line("worker", "m", "high", true, "/w", system, None, "", "Bash");
+
+  assert!(worker.worker && worker.has_tools && worker.may_write && worker.bypass);
+  assert_eq!(worker.sandbox(), "danger-full-access");
+
+  let standing = resident_command_of(&worker, None, &env, None).unwrap().args;
+  let rows = standing.join(" ");
+
+  assert!(standing.contains(&"--dangerously-bypass-approvals-and-sandbox".to_owned()), "{rows}");
+  assert!(!standing.contains(&"--sandbox".to_owned()), "{rows}");
+  assert!(rows.contains("sandbox_mode=\"danger-full-access\""), "{rows}");
+  assert!(rows.contains("features.shell_tool=true"), "{rows}");
+  assert!(rows.contains("model_instructions_file=\"/prompts/worker.md\""), "{rows}");
+  assert!(rows.contains("project_doc_fallback_filenames=[\"CLAUDE.md\"]"), "{rows}");
+  assert!(!rows.contains("project_doc_max_bytes"), "a job reads its checkout's documents: {rows}");
+}
+
 #[test]
 fn a_bearer_header_names_the_variable_its_token_is_read_from() {
   let headers: IndexMap<String, Value> =
@@ -131,13 +156,32 @@ fn every_launch_pins_codex_s_own_features_and_no_app_of_its_own_reaches_a_run() 
   let worker_rows = rows(&worker);
   let gate_rows = rows(&gate);
 
-  for name in ["apps", "plugins", "remote_plugin", "tui_workspace", "memories", "goals"] {
+  for name in [
+    "apps",
+    "plugins",
+    "remote_plugin",
+    "tui_workspace",
+    "memories",
+    "goals",
+    "multi_agent",
+    "multi_agent_v2",
+    "sleep_tool",
+    "image_generation",
+  ] {
     assert!(worker_rows.contains(&format!("features.{name}=false")), "{name}: {worker_rows}");
     assert!(gate_rows.contains(&format!("features.{name}=false")), "{name}: {gate_rows}");
   }
 
   assert!(worker_rows.contains("features.shell_tool=true"));
   assert!(gate_rows.contains("features.shell_tool=false"));
+
+  // A model's catalogue entry hands a run co-workers whatever its features say, and the question tool asks a
+  // person nobody is: both are switched off on every line too.
+  for rows in [&worker_rows, &gate_rows] {
+    assert!(rows.contains("agents.enabled=false"), "{rows}");
+    assert!(rows.contains("tools.experimental_request_user_input.enabled=false"), "{rows}");
+    assert!(rows.contains("skills.bundled.enabled=false"), "{rows}");
+  }
 
   // The program standing in a pane answers no review screen of its own, and the pinning stands there too.
   let standing = resident_command_of(&worker, None, &env, Some(Path::new("/logins/codex-01")))
@@ -148,11 +192,18 @@ fn every_launch_pins_codex_s_own_features_and_no_app_of_its_own_reaches_a_run() 
   assert!(standing.contains("features.hooks=false"));
   assert!(standing.contains("features.plugins=false"));
   assert!(standing.contains("features.tui_workspace=false"));
+
+  // The screen registers a task server of its own, whose tools open and message other tasks, unless its name
+  // is already taken: a server switched off takes it.
+  assert!(standing.contains("mcp_servers.codex_tui.enabled=false"), "{standing}");
+  assert!(standing.contains("mcp_servers.codex_tui.command=\"true\""), "{standing}");
+  assert!(!worker_rows.contains("codex_tui"), "a run of `exec` raises no screen: {worker_rows}");
 }
 
 // A job's shell is the one its program opens, so what the deployment hands a run has to stand in the
 // program's own environment: `bmo job done` reads the job service's token out of the file named there.
-// Only a turn's own variables are kept out, since the program stands across many turns.
+// Only a turn's own variables are kept out, since the program stands across many turns. Codex's shell
+// inherits the whole of it, the variables naming a token's file among them, whatever its default becomes.
 #[test]
 fn the_standing_program_keeps_what_a_jobs_shell_calls_the_deployment_with() {
   let env: BTreeMap<String, String> = [
@@ -174,4 +225,9 @@ fn the_standing_program_keeps_what_a_jobs_shell_calls_the_deployment_with() {
   assert_eq!(standing.get("BMO_DATA_DIR").map(String::as_str), Some("/data"));
   assert_eq!(standing.get("BMO_RUN_NAME"), None, "a turn's own variables are the place's");
   assert_eq!(standing.get("BMO_TURN_CHAT"), None);
+
+  let rows = resident_command_of(&worker, None, &env, None).unwrap().args.join(" ");
+
+  assert!(rows.contains("shell_environment_policy.inherit=\"all\""), "{rows}");
+  assert!(rows.contains("shell_environment_policy.ignore_default_excludes=true"), "{rows}");
 }

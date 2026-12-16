@@ -294,7 +294,9 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   prompt where it lays one over the role's), on every line that composes the role's prompt into the run's
   system prompt; a run on any other provider carries none of it. It is how one provider's way of working is
   told to the runs on that provider alone: the coder's Claude Code runs are told how the program's own
-  subagents are used, which a run on another provider has no use for.
+  subagents are used, which a run on another provider has no use for, and the Codex runs of the worker and
+  the coder that their shell is reached inside the `exec` tool (`docs/launch-lines.md`, 「How a run reaches
+  the shell is Codex's, not the line's」).
 - **Kept by the role and the provider,** the `role_provider_prompts` table (`docs/store.md`), each read at the
   run's start, so a change holds from the next run; set and taken away through `PATCH /roles/{roleName}`'s
   `providerPrompts`, a provider of this build each, and taken away with the role.

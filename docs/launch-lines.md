@@ -115,23 +115,36 @@
   `[features]`, read by the server's line and by the agent base and by nothing else. Switched off on every
   line: `apps` and `plugins` with `remote_plugin`, since Codex's app store and the plugins it installs from
   the catalogue reach a run as MCP servers of Codex's own, its security scan among them, beside the servers
-  the line hands over; `memories` and `goals`, which are a store of Codex's own beside the brain; and
-  `tui_workspace`, whose managed worktrees would take a job's work out of the checkout it was handed. The
-  shell, `shell_tool`, follows whether the line is shown tools at all, and the co-workers, `multi_agent`,
-  the worker's line alone. The program standing in a pane switches off `hooks` besides, whose review screen
-  nobody in a pane answers.
-- **One server of Codex's own stands whatever the launch says.** The screen registers a server of its own,
-  `codex_tui`, and no configuration of the program takes it away; what a run carrying the pinning above was
-  measured to hold, asked to name its tools, is the shell, the co-workers and the clock, and nothing of that
-  server's. So it is left standing and watched rather than written against.
+  the line hands over; `memories` and `goals`, which are a store of Codex's own beside the brain;
+  `tui_workspace`, whose managed worktrees would take a job's work out of the checkout it was handed; the
+  co-workers, `multi_agent` and `multi_agent_v2`; and the tools of its own beside the shell, the clock's
+  sleep, the image maker, the browser, the computer it drives and the offer to install more. The shell,
+  `shell_tool`, follows whether the line is shown tools at all. The program standing in a pane switches off
+  `hooks` besides, whose review screen nobody in a pane answers.
+- **Its settings beyond the features are pinned the same way,** from the same file's `[settings]`. A model's
+  catalogue entry names a version of the co-workers, and a run on it is handed them whatever the features
+  say, so `agents.enabled` is written off. The question tool, which asks a person at the screen, and the
+  skills bundled with the program are off. A run's shell inherits the program's whole environment, the
+  variables naming a token's file among them, through which a job's commands such as `bmo job done` reach
+  the deployment.
+- **The screen's own task server is kept out by its name.** The screen registers a server of its own,
+  `codex_tui`, whose tools open, fork and message other Codex tasks, and no configuration switches it off;
+  but the screen never registers it over a server of the same name. The program standing in a pane is
+  therefore handed a server under that name that is switched off and never started, and the screen falls
+  back to handing a run the reading of its tasks alone (list, read, wait, title, archive), none of which
+  starts one.
+- **The worker's line is the worker's whatever it shows.** A job's run reaches a road that is not Claude
+  Code's own shown nothing and allowed `Bash` (`crates/server/src/lines/role.rs`), which a line read by
+  what it shows would take for a line with no tools. The worker's is given the shell, writing and every
+  gate of Codex's own aside, as on Claude Code, since a job runs commands, commits and calls the deployment.
 - **How a run reaches the shell is Codex's, not the line's.** A run is given either the shell as a tool of
   its own or one freeform tool, `exec`, which runs JavaScript and holds the shell, the patch writer and the
   image reader inside it as `exec_command`, `apply_patch` and `view_image`; which of the two a run gets
-  follows the program and the model, and no configuration moves it from the one to the other. Either way the
-  run reaches the checkout, the deployment's commands and the servers the line handed it — a run of the
-  second kind was measured reading a repository's log, writing a file with `apply_patch`, committing it and
-  calling `bmo job` — and what a worker is told about the difference is its role's Codex prompt
-  (`docs/agent-roles.md`, 「A role's provider prompts」), not a line of code.
+  follows the model's catalogue entry, and no configuration moves it from the one to the other. Either way
+  the run reaches the checkout, the deployment's commands and the servers the line handed it, provided the
+  shell is switched on: without it `exec` holds no `exec_command`. What a worker is told about the
+  difference is its role's Codex prompt (`docs/agent-roles.md`, 「A role's provider prompts」), not a line
+  of code.
 - **A model a run names has to be one the login holds.** The catalogue the executable bundles is the
   program's, not the account's, and a model the account's plan does not carry is refused as the turn goes
   out, whatever the road named (`docs/provider-presence.md`).

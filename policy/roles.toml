@@ -86,6 +86,7 @@ name = "worker"
 label = "Worker"
 description = "Works one job of a repository's queue in its checkout, from the item's brief to its report, where the item names no other role."
 line = "worker"
+provider_prompts = { codex = "worker-codex.md" }
 agents = 3
 bundles = ["queue.read", "web.read", "brain.lessons", "node.run"]
 order = [
@@ -104,7 +105,7 @@ label = "Coder"
 description = "Holds the coding work of a job's item: the code, its design and its tests, in the item's repository under the worker line's rules."
 line = "worker"
 prompt = "coder.md"
-provider_prompts = { claude-code = "coder-claude-code.md" }
+provider_prompts = { claude-code = "coder-claude-code.md", codex = "worker-codex.md" }
 agents = 3
 bundles = ["queue.read", "web.read", "brain.lessons", "node.run"]
 order = []

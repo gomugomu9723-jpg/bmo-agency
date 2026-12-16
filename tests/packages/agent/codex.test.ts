@@ -231,6 +231,28 @@ describe("a job on Codex", () => {
     }
   });
 
+  // A job is handed the shell and nothing of Codex's own beside it: no co-workers, which a model's catalogue
+  // entry hands whatever the features say, no question tool, no task server of the screen's own, and a shell
+  // that inherits the variables a job's commands reach the deployment with (docs/launch-lines.md, 「What
+  // Codex is pinned to」).
+  test("is given the shell and none of Codex's own co-workers, questions or task server", async () => {
+    const run = configValues((await codex.command(worker())).args);
+    const resident = configValues((await codexResident.command(worker())).args);
+
+    for (const settings of [run, resident]) {
+      expect(settings.get("features.shell_tool")).toBe("true");
+      expect(settings.get("features.multi_agent")).toBe("false");
+      expect(settings.get("features.multi_agent_v2")).toBe("false");
+      expect(settings.get("agents.enabled")).toBe("false");
+      expect(settings.get("tools.experimental_request_user_input.enabled")).toBe("false");
+      expect(settings.get("shell_environment_policy.inherit")).toBe('"all"');
+      expect(settings.get("shell_environment_policy.ignore_default_excludes")).toBe("true");
+    }
+
+    expect(resident.get("mcp_servers.codex_tui.enabled")).toBe("false");
+    expect(run.has("mcp_servers.codex_tui.enabled")).toBe(false);
+  });
+
   test("is refused when its line handed it no rules", () => {
     expect(() => codex.command(worker({ extensions: undefined }))).toThrow("no rules");
   });

@@ -39,26 +39,36 @@ fn config(key: &str, value: Value) -> [String; 2] {
   ["--config".to_owned(), format!("{key}={value}")]
 }
 
-/// Every feature row a launch carries, as Codex's own declaration names them: the program reads a switch
-/// from the service where the launch names none, so each is written whatever it would read
-/// (docs/launch-lines.md, 「What Codex is pinned to」).
-pub fn feature_rows(has_tools: bool, worker: bool) -> Vec<String> {
-  CODEX
-    .features
-    .rows(has_tools, worker)
-    .into_iter()
-    .flat_map(|(name, held)| config(&format!("features.{name}"), json!(held)))
+// One row for each of Codex's own settings a declaration names, by its dotted key.
+fn setting_rows(settings: &BTreeMap<String, toml::Value>) -> Vec<String> {
+  settings
+    .iter()
+    .flat_map(|(key, value)| config(key, serde_json::to_value(value).unwrap_or(Value::Null)))
     .collect()
 }
 
-/// The feature rows a program standing in a pane carries besides those every launch carries: the screens
-/// of Codex's own that nobody in a pane answers.
+/// Every feature and setting row a launch carries, as Codex's own declaration names them: the program reads a
+/// switch from the service where the launch names none, so each is written whatever it would read
+/// (docs/launch-lines.md, 「What Codex is pinned to」).
+pub fn feature_rows(has_tools: bool) -> Vec<String> {
+  CODEX
+    .features
+    .rows(has_tools)
+    .into_iter()
+    .flat_map(|(name, held)| config(&format!("features.{name}"), json!(held)))
+    .chain(setting_rows(&CODEX.settings.every))
+    .collect()
+}
+
+/// The rows a program standing in a pane carries besides those every launch carries: the screens of Codex's
+/// own that nobody in a pane answers, and the name its screen's own task server would take.
 pub fn resident_rows() -> Vec<String> {
   CODEX
     .features
     .resident_off
     .iter()
     .flat_map(|name| config(&format!("features.{name}"), json!(false)))
+    .chain(setting_rows(&CODEX.settings.resident))
     .collect()
 }
 
@@ -120,30 +130,14 @@ pub struct Shape {
   pub cwd: String,
   /// The whole system file in Codex's place, where the run names one.
   pub system: Option<PathBuf>,
-  /// The worker's rules, where it names no system file of its own.
-  pub rules: Option<PathBuf>,
   pub mcp: Option<PathBuf>,
 }
 
 impl Shape {
-  /// A worker's run: everything allowed, every gate aside.
-  pub fn of_worker(run: &StandInRun) -> Self {
-    Self {
-      worker: true,
-      has_tools: true,
-      may_write: true,
-      bypass: true,
-      reasoning: if run.thinking { run.effort.clone() } else { "low".to_owned() },
-      model: run.model.clone(),
-      cwd: run.cwd.clone(),
-      system: run.system_prompt_path.clone(),
-      rules: Some(run.extensions.rules_path.clone()),
-      mcp: Some(run.mcp_config_path.clone()),
-    }
-  }
-
-  /// A run of a line other than the worker's: tools where it shows any, writing where it allows what it
-  /// shows, and every gate aside only for a chat allowed all it shows.
+  /// A run of a line: the worker's with everything allowed and every gate aside, since a job runs commands,
+  /// commits and reaches the deployment's services, whatever its line names as shown; any other with tools
+  /// where it shows any, writing where it allows what it shows, and every gate aside only for a chat allowed
+  /// all it shows.
   #[allow(clippy::too_many_arguments)]
   pub fn of_line(
     line: &str,
@@ -156,7 +150,8 @@ impl Shape {
     shown: &str,
     allowed: &str,
   ) -> Self {
-    let has_tools = !shown.is_empty();
+    let worker = line == super::worker::LINE;
+    let has_tools = worker || !shown.is_empty();
     let listed = |tools: &str, keep: &dyn Fn(&str) -> bool| {
       tools
         .split(',')
@@ -165,19 +160,18 @@ impl Shape {
         .collect::<Vec<_>>()
         .join(",")
     };
-    let may_write =
-      has_tools && listed(allowed, &|tool| !tool.starts_with("mcp__")) == listed(shown, &|_| true);
+    let may_write = worker
+      || (has_tools && listed(allowed, &|tool| !tool.starts_with("mcp__")) == listed(shown, &|_| true));
 
     Self {
-      worker: false,
+      worker,
       has_tools,
       may_write,
-      bypass: line == "chat" && may_write,
+      bypass: worker || (line == super::chat::LINE && may_write),
       reasoning: if thinking { effort.to_owned() } else { "low".to_owned() },
       model: model.to_owned(),
       cwd: cwd.to_owned(),
       system,
-      rules: None,
       mcp,
     }
   }
@@ -239,8 +233,8 @@ fn mcp_rows(shape: &Shape, env: &BTreeMap<String, String>) -> Result<Vec<String>
   Ok(rows)
 }
 
-// The configuration the program is handed row by row: its approvals and sandbox; a worker's own prompt
-// beside Codex's or its base prompt in Codex's place with the checkout's documents read either way, and any
+// The configuration the program is handed row by row: its approvals and sandbox; a worker's whole system
+// file, or Codex's own prompt where it names none, with the checkout's documents read either way, and any
 // other line's whole system file in Codex's place with no document of where it stands; how hard it thinks,
 // what is switched off, and the run's MCP servers.
 fn config_rows(shape: &Shape, env: &BTreeMap<String, String>) -> Result<Vec<String>, Refusal> {
@@ -249,22 +243,13 @@ fn config_rows(shape: &Shape, env: &BTreeMap<String, String>) -> Result<Vec<Stri
   rows.extend(config("approval_policy", json!("never")));
   rows.extend(config("sandbox_mode", json!(shape.sandbox())));
 
-  match (&shape.system, &shape.rules) {
-    (None, rules) => {
-      rows.extend(config("project_doc_fallback_filenames", json!(["CLAUDE.md"])));
-
-      if let (true, Some(rules)) = (shape.worker, rules) {
-        let rules =
-          std::fs::read_to_string(rules).map_err(|why| fault(format!("{}: {why}", rules.display())))?;
-
-        rows.extend(config("developer_instructions", json!(rules)));
-      }
-    }
-    (Some(system), _) if shape.worker => {
+  match &shape.system {
+    None => rows.extend(config("project_doc_fallback_filenames", json!(["CLAUDE.md"]))),
+    Some(system) if shape.worker => {
       rows.extend(config("model_instructions_file", json!(system)));
       rows.extend(config("project_doc_fallback_filenames", json!(["CLAUDE.md"])));
     }
-    (Some(system), _) => {
+    Some(system) => {
       rows.extend(config("model_instructions_file", json!(system)));
       rows.extend(config("project_doc_max_bytes", json!(0)));
     }
@@ -272,7 +257,7 @@ fn config_rows(shape: &Shape, env: &BTreeMap<String, String>) -> Result<Vec<Stri
 
   rows.extend(config("model_reasoning_effort", json!(shape.reasoning)));
   rows.extend(config("web_search", json!("disabled")));
-  rows.extend(feature_rows(shape.has_tools, shape.worker));
+  rows.extend(feature_rows(shape.has_tools));
 
   if !shape.worker {
     for switch in [
@@ -290,18 +275,6 @@ fn config_rows(shape: &Shape, env: &BTreeMap<String, String>) -> Result<Vec<Stri
   Ok(rows)
 }
 
-/// The command the worker's Codex program stands on: on the thread it resumes where it has one, with the
-/// run's configuration and with the update offer and the hooks review switched off, under the program's
-/// own variables, none of one turn's.
-pub fn resident_command(
-  run: &StandInRun,
-  thread: Option<&str>,
-  env: &BTreeMap<String, String>,
-  home: Option<&Path>,
-) -> Result<ResidentCommand, Refusal> {
-  resident_command_of(&Shape::of_worker(run), thread, env, home)
-}
-
 /// The home a run goes out under for the login `account` names: that account's own, and none where the step
 /// names no login or no account of Codex's is registered under it, in which case the program takes the
 /// machine's own home as it always did.
@@ -316,8 +289,9 @@ pub async fn codex_home(ground: &crate::places::Ground, account: Option<&str>) -
 }
 
 /// The command a run's Codex program stands on, by the run's shape: on the thread it resumes where it has
-/// one, its sandbox put aside or named, with the run's configuration and with the update offer and the
-/// hooks review switched off, under the program's own variables, none of one turn's.
+/// one, its sandbox put aside or named, with the run's configuration and with the update offer, the hooks
+/// review and the screen's own task server switched off, under the program's own variables, none of one
+/// turn's.
 pub fn resident_command_of(
   shape: &Shape,
   thread: Option<&str>,
@@ -360,19 +334,6 @@ pub fn resident_command_of(
     login_file: home.map(|home| home.join(&CODEX.login.credential_file)),
     env,
   })
-}
-
-/// The command a run of `exec` is: the worker's run with every gate of Codex's own put aside, on the thread
-/// it resumes where it names one and opening one otherwise, kept where the run keeps its session, with the
-/// prompt on its input and the run's whole environment.
-pub fn exec_command(
-  run: &StandInRun,
-  thread: Option<&str>,
-  prompt: &str,
-  env: &BTreeMap<String, String>,
-  home: Option<&Path>,
-) -> Result<Command, Refusal> {
-  exec_command_of(&Shape::of_worker(run), run.keep_session, thread, prompt, env, home)
 }
 
 /// The command a run of `exec` is, by the run's shape: every gate of Codex's own put aside where the shape
@@ -604,7 +565,7 @@ pub fn gate_exec_command(
   args.extend(config("project_doc_max_bytes", json!(0)));
   args.extend(config("model_reasoning_effort", json!(if thinking { effort } else { "low" })));
   args.extend(config("web_search", json!("disabled")));
-  args.extend(feature_rows(false, false));
+  args.extend(feature_rows(false));
 
   for instructions in ["permissions", "apps", "collaboration_mode"] {
     args.extend(config(&format!("include_{instructions}_instructions"), json!(false)));

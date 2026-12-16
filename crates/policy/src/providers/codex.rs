@@ -1,5 +1,7 @@
 //! What Codex declares (docs/provider-presence.md).
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use super::Declared;
@@ -9,6 +11,7 @@ pub struct Codex {
   #[serde(flatten)]
   pub declared: Declared,
   pub features: Features,
+  pub settings: Settings,
   pub presence: Presence,
   pub login: Login,
   pub catalogue: Catalogue,
@@ -28,24 +31,32 @@ pub struct Features {
   pub off: Vec<String>,
   /// Switched on where the line is shown tools, off where it is shown none.
   pub with_tools: Vec<String>,
-  /// Switched on for the worker's line alone.
-  pub worker_only: Vec<String>,
   /// Switched off besides those in the program that stands in a pane.
   pub resident_off: Vec<String>,
 }
 
 impl Features {
-  /// Every feature a line is launched with and what it is set to: those switched off on every line, the
-  /// shell where the line is shown tools, and the co-workers for the worker's line.
-  pub fn rows(&self, has_tools: bool, worker: bool) -> Vec<(&str, bool)> {
+  /// Every feature a line is launched with and what it is set to: those switched off on every line, and the
+  /// shell where the line is shown tools.
+  pub fn rows(&self, has_tools: bool) -> Vec<(&str, bool)> {
     self
       .off
       .iter()
       .map(|name| (name.as_str(), false))
       .chain(self.with_tools.iter().map(|name| (name.as_str(), has_tools)))
-      .chain(self.worker_only.iter().map(|name| (name.as_str(), worker)))
       .collect()
   }
+}
+
+/// Codex's own settings beyond its features, by the dotted keys its configuration names them with, each
+/// written on every launch (docs/launch-lines.md, 「What Codex is pinned to」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+  /// Written on every line.
+  pub every: BTreeMap<String, toml::Value>,
+  /// Written besides those in the program that stands in a pane.
+  pub resident: BTreeMap<String, toml::Value>,
 }
 
 /// How the subscription's windows are read on a clock (docs/usage-windows.md, 「The Codex reader」).

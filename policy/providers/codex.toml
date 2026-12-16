@@ -30,17 +30,43 @@ fault = "This harness requires explicit effort"
 # name below is written on every launch, so what a run holds is the deployment's and nothing else's.
 [features]
 # Switched off on every line: the program's own app store and the plugins it installs from it, each of
-# which reaches the run as an MCP server of Codex's own; its memories and goals, which are a store of its
-# own beside the brain; and its managed worktrees, which would take a job's work out of the checkout it
-# was handed.
-off = ["apps", "plugins", "remote_plugin", "memories", "goals", "tui_workspace"]
+# which reaches the run as an MCP server of Codex's own, its security scan among them; its memories and
+# goals, which are a store of its own beside the brain; its managed worktrees, which would take a job's
+# work out of the checkout it was handed; its co-workers, of either version; and the tools of its own a
+# run is otherwise handed beside the shell: the clock's sleep, the image maker, the browser and the
+# computer it drives, and the offer to install more.
+off = [
+  "apps", "plugins", "remote_plugin", "memories", "goals", "tui_workspace", "multi_agent", "multi_agent_v2",
+  "sleep_tool", "image_generation", "browser_use", "computer_use", "in_app_browser", "tool_suggest",
+]
 # Switched on where the line is shown tools, off where it is shown none: the shell every tool of Codex's
 # own is reached through.
 with_tools = ["shell_tool"]
-# Switched on for the worker's line alone, whose runs open co-workers of their own.
-worker_only = ["multi_agent"]
 # Switched off besides those in the program that stands in a pane, whose review screen nobody answers.
 resident_off = ["hooks"]
+
+# Codex's own settings beyond its features, each written on every launch as a configuration row
+# (docs/launch-lines.md, 「What Codex is pinned to」).
+[settings.every]
+# A model whose catalogue entry names a version of the co-workers is handed them whatever the features
+# say; only this switch takes them away.
+"agents.enabled" = false
+# The question tool asks a person at the screen, and none answers a run.
+"tools.experimental_request_user_input.enabled" = false
+# The skills bundled with the program (its image maker, its own documents, its plugin and skill makers).
+"skills.bundled.enabled" = false
+# A run's shell inherits the whole environment its program stands in, the variables naming a token's
+# file among them, which a job's commands reach the deployment with.
+"shell_environment_policy.inherit" = "all"
+"shell_environment_policy.ignore_default_excludes" = true
+
+# Besides those, in the program that stands in a pane: its screen registers a task server of its own,
+# `codex_tui`, whose tools open, fork and message other tasks of Codex's. The screen never registers it
+# over a server of the same name, so the name is taken by a server that is switched off and never started;
+# the screen then hands a run only the reading of its tasks.
+[settings.resident]
+"mcp_servers.codex_tui.command" = "true"
+"mcp_servers.codex_tui.enabled" = false
 
 [presence]
 # The executable is looked up on the asking process's PATH.

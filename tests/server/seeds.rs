@@ -166,9 +166,10 @@ fn every_declared_role_is_seeded_with_its_prompt_and_its_description() {
   }
   assert!(seeds.iter().any(|seed| seed.name == "producer" && seed.prompt.is_some()));
 
-  // A role whose prompt file cannot be read waits for a settling that can; one naming none is given.
+  // A role whose prompt file or provider prompt file cannot be read waits for a settling that can; one naming
+  // none is given.
   let elsewhere: Vec<String> =
     role_seeds(std::path::Path::new("/nowhere")).into_iter().map(|seed| seed.name).collect();
 
-  assert_eq!(elsewhere, ["worker", "voyager", "seeker", "transliterator", "note-assistant"]);
+  assert_eq!(elsewhere, ["voyager", "seeker", "transliterator", "note-assistant"]);
 }
