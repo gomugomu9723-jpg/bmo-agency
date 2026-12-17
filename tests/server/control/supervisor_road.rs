@@ -433,6 +433,7 @@ async fn a_supervisor_walks_its_remaining_logins_across_providers() {
   .await;
   let path = format!("{}:/usr/bin:/bin", bin.display());
   let token = "secret";
+  crate::support::grounds::standalone(&data);
   let server =
     standing::stand_server_with(home.path(), &data, &scratch.address(), token, &[("PATH", &path)]);
   let endpoint = "/supervisors/chat-agent/road";
