@@ -1304,7 +1304,7 @@ async fn logins(
 ) -> Result<Result<Option<String>, Closed>, String> {
   let judging = Judging::of(ground);
   let refused = |refused: crate::control::Refused| refused.error;
-  let open = claude_accounts::walk_for_user(judging, name, ask.user, Some(model))
+  let open = claude_accounts::walk_for_provider(judging, name, ask.user, Some(model))
     .await
     .map_err(refused)?;
 

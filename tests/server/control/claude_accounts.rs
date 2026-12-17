@@ -85,7 +85,7 @@ async fn a_login_rests_until_a_full_window_s_reset_and_on_one_naming_none_only_w
     limit_name: None,
   };
   let rest = |windows| async move {
-    rest_until(
+    rest_until_of(
       Judging {
         ground,
         db,

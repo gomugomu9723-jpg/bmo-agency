@@ -734,9 +734,34 @@ pub use store::settings::leading_integer;
 /// whether or not a run has met the refusal, and whatever became of the rest written for it; a reading
 /// nothing renewed closes nothing, so the next run renews the login's token or meets the refusal that rests
 /// it.
-pub async fn rest_until(judging: Judging<'_>, account: &Account) -> Result<Option<i64>, Refused> {
+pub async fn rest_until_of(judging: Judging<'_>, account: &Account) -> Result<Option<i64>, Refused> {
+  rest_of_slot(judging, account.slot()).await
+}
+
+/// The same for the account of an id, read under its own provider; an id no account holds is read as
+/// Claude Code's, its rest and the windows kept under it.
+pub async fn rest_until(judging: Judging<'_>, account: &str) -> Result<Option<i64>, Refused> {
+  let held = accounts(judging.db).await?.into_iter().find(|one| one.id == account);
+
+  match held {
+    Some(held) => rest_until_of(judging, &held).await,
+    None => {
+      rest_of_slot(
+        judging,
+        Slot {
+          mode: CLAUDE_CODE_MODE,
+          account,
+        },
+      )
+      .await
+    }
+  }
+}
+
+// The rest written under a slot's account and the windows kept under the slot, the later of the two.
+async fn rest_of_slot(judging: Judging<'_>, slot: Slot<'_>) -> Result<Option<i64>, Refused> {
   let db = judging.db;
-  let id = &account.id;
+  let id = slot.account;
   let own = match moment(db, &format!("rest_until:{id}")).await? {
     Some(own) => Some(own),
     None if id == SEED_ACCOUNT && setting(db, "rest_kind").await?.as_deref() != Some("outage") => {
@@ -745,7 +770,7 @@ pub async fn rest_until(judging: Judging<'_>, account: &Account) -> Result<Optio
     None => None,
   };
 
-  Ok(own.max(full_window_until(judging.windows, account, now_ms().div_euclid(1000)).await))
+  Ok(own.max(slot_window_until(judging.windows, slot, now_ms().div_euclid(1000)).await))
 }
 
 /// The moment the latest of an account's windows read full resets, where one is and has not reset
@@ -758,10 +783,16 @@ pub async fn rest_until(judging: Judging<'_>, account: &Account) -> Result<Optio
 /// it. A keeping that cannot be read is said with its cause and closes nothing: the next run meets the
 /// refusal that rests the login.
 pub async fn full_window_until(windows: &Keeping, account: &Account, now: i64) -> Option<i64> {
-  let reading = match windows.read(account.slot()).await {
+  slot_window_until(windows, account.slot(), now).await
+}
+
+// The same over the windows kept under one slot.
+async fn slot_window_until(windows: &Keeping, slot: Slot<'_>, now: i64) -> Option<i64> {
+  let account = slot.account;
+  let reading = match windows.read(slot).await {
     Ok(reading) => reading,
     Err(fault) => {
-      eprintln!("account {}: its windows could not be read: {fault}", account.id);
+      eprintln!("account {account}: its windows could not be read: {fault}");
       return None;
     }
   };
@@ -814,7 +845,7 @@ pub async fn next_reset(windows: &Keeping, account: &Account, now: i64) -> Optio
 
 /// Whether an account answers nothing until its own window resets.
 pub async fn resting(judging: Judging<'_>, account: &Account, now: i64) -> Result<bool, Refused> {
-  Ok(rest_until(judging, account).await?.is_some_and(|until| until > now.div_euclid(1000)))
+  Ok(rest_until_of(judging, account).await?.is_some_and(|until| until > now.div_euclid(1000)))
 }
 
 /// The moment a credential states: the earliest expiry in its file, or for a token that states none,
@@ -1013,7 +1044,8 @@ pub async fn closed_why(
     return Ok(Some(LoginClosed::Person));
   }
 
-  if let Some(until) = rest_until(judging, account).await?.filter(|until| *until > now.div_euclid(1000)) {
+  if let Some(until) = rest_until_of(judging, account).await?.filter(|until| *until > now.div_euclid(1000))
+  {
     return Ok(Some(LoginClosed::Resting(until)));
   }
 
@@ -1050,7 +1082,12 @@ async fn open_now(
 /// The logins the road offers a run pinned to none, in order: the account the owner chose where one was
 /// chosen and it can answer, then the login in use while it can, then the open ones in the owner's order.
 /// A login that cannot answer is never offered, so where none is open none is.
-pub async fn open_accounts(judging: Judging<'_>, provider: &str) -> Result<Vec<Account>, Refused> {
+pub async fn open_accounts(judging: Judging<'_>) -> Result<Vec<Account>, Refused> {
+  open_accounts_of(judging, CLAUDE_CODE_MODE).await
+}
+
+/// The same among one provider's logins.
+pub async fn open_accounts_of(judging: Judging<'_>, provider: &str) -> Result<Vec<Account>, Refused> {
   let now = now_ms();
   let mut open = Vec::new();
 
@@ -1166,9 +1203,18 @@ pub async fn usable_named(
   )
 }
 
-/// The logins a run on `model` is offered for whom it carries: of the logins it may go out on, those that
-/// answer that model now, or any model where none is named.
+/// The Claude Code logins a run on `model` is offered for whom it carries, as `walk_for_provider` reads them.
 pub async fn walk_for_user(
+  judging: Judging<'_>,
+  user: impl Into<Carrying>,
+  model: Option<&str>,
+) -> Result<Vec<Account>, Refused> {
+  walk_for_provider(judging, CLAUDE_CODE_MODE, user, model).await
+}
+
+/// The logins of `provider` a run on `model` is offered for whom it carries: of the logins it may go out on,
+/// those that answer that model now, or any model where none is named.
+pub async fn walk_for_provider(
   judging: Judging<'_>,
   provider: &str,
   user: impl Into<Carrying>,
@@ -1291,7 +1337,7 @@ pub async fn reopens_at(
   let mut first = None;
 
   for account in closed {
-    let own = rest_until(judging, account).await?.filter(|until| *until > now);
+    let own = rest_until_of(judging, account).await?.filter(|until| *until > now);
     let until = match (own, model) {
       (Some(until), _) => until,
       (None, Some(model)) => match crate::rest::model_rest_until(judging, &account.id, model, now).await? {
@@ -1377,7 +1423,7 @@ pub async fn views_of(
   let mut views = Vec::new();
 
   for account in accounts(judging.db).await?.into_iter().filter(|one| shown(one)) {
-    let rest = rest_until(judging, &account).await?.filter(|until| until * 1000 > now);
+    let rest = rest_until_of(judging, &account).await?.filter(|until| until * 1000 > now);
     let (endpoint, _, models) = account.credential.endpoint_parts();
     let (session, week) = super::fallback::account_headlines(judging.windows, &account).await?;
     let balance = super::fallback::account_balance(judging.windows, &account).await?;
@@ -1432,7 +1478,7 @@ pub async fn views_of(
 /// first, or of the first login that is on where none answers now, or the machine's where no account is
 /// registered (docs/model-tiers.md, 「The Claude catalogue」).
 pub async fn catalogue_dir(judging: Judging<'_>, machine: &Machine) -> Result<PathBuf, Refused> {
-  let open = open_accounts(judging, CLAUDE_CODE_MODE).await?;
+  let open = open_accounts(judging).await?;
   let first = match open.into_iter().next() {
     Some(account) => Some(account),
     None => road_order(judging.db).await?.into_iter().find(|one| one.provider == CLAUDE_CODE_MODE),

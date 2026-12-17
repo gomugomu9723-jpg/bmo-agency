@@ -6,7 +6,7 @@
 
 use agency_server::control::claude_account_changes::{BasePromptGiven, CredentialGiven, Owning, add_owned};
 use agency_server::control::claude_accounts::{
-  Credential, CredentialKind, Judging, accounts, any_registered, walk_for_user,
+  Credential, CredentialKind, Judging, accounts, any_registered, walk_for_provider,
 };
 use agency_server::now_ms;
 use cache_siren::{Slot, Window};
@@ -81,7 +81,7 @@ async fn codex_accounts_are_registered_without_limit_and_walked_apart_from_the_c
 
   assert!(any_registered(scratch.db(), CODEX).await.unwrap());
 
-  let walked: Vec<String> = walk_for_user(judging, CODEX, Some(SEED_OWNER), Some(MODEL))
+  let walked: Vec<String> = walk_for_provider(judging, CODEX, Some(SEED_OWNER), Some(MODEL))
     .await
     .unwrap()
     .into_iter()
@@ -91,7 +91,7 @@ async fn codex_accounts_are_registered_without_limit_and_walked_apart_from_the_c
   assert_eq!(walked, ids, "every Codex account the owner registered, in the order they were added");
 
   // The Claude walk is its own: the seeded Claude login, and no Codex account among them.
-  let claude: Vec<String> = walk_for_user(judging, CLAUDE, Some(SEED_OWNER), None)
+  let claude: Vec<String> = walk_for_provider(judging, CLAUDE, Some(SEED_OWNER), None)
     .await
     .unwrap()
     .into_iter()
@@ -162,7 +162,7 @@ async fn a_codex_account_whose_window_is_full_is_passed_over_for_the_next_with_r
   read(second.clone(), 0.5).await;
 
   async fn walked(judging: Judging<'_>) -> Vec<String> {
-    walk_for_user(judging, CODEX, Some(SEED_OWNER), Some(MODEL))
+    walk_for_provider(judging, CODEX, Some(SEED_OWNER), Some(MODEL))
       .await
       .unwrap()
       .into_iter()
@@ -378,7 +378,7 @@ async fn a_codex_login_that_met_a_limit_rests_as_its_road_is_left_and_the_next_a
     account: Some(account.to_owned()),
   };
   let walked = |judging| async move {
-    walk_for_user(judging, CODEX, Some(SEED_OWNER), Some(MODEL))
+    walk_for_provider(judging, CODEX, Some(SEED_OWNER), Some(MODEL))
       .await
       .unwrap()
       .into_iter()

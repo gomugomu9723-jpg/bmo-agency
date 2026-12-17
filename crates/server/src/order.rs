@@ -529,7 +529,7 @@ async fn logins_quota(
     return machine_quota(ground, provider, now).await;
   }
 
-  let Ok(open) = claude_accounts::walk_for_user(judging, provider.name(), user, model).await else {
+  let Ok(open) = claude_accounts::walk_for_provider(judging, provider.name(), user, model).await else {
     return Quota::default();
   };
   let mut best: Option<Quota> = None;

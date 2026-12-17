@@ -12,7 +12,7 @@ use agency_server::control::claude_account_changes::{
   BasePromptGiven, CredentialGiven, Owning, add_owned, update,
 };
 use agency_server::control::claude_accounts::{
-  Account, Credential, CredentialKind, EndpointModels, Judging, accounts, open_accounts, walk_for_user,
+  Account, Credential, CredentialKind, EndpointModels, Judging, accounts, open_accounts, walk_for_provider,
 };
 use agency_server::job_run::claude::failure::{AccountFailure, Failure, of_errored};
 use agency_server::job_run::claude::renewal::Renewing;
@@ -93,12 +93,7 @@ impl Logins {
       data_root: std::path::Path::new("/nonexistent"),
     };
 
-    open_accounts(judging, "claude-code")
-      .await
-      .unwrap()
-      .into_iter()
-      .map(|account| account.id)
-      .collect()
+    open_accounts(judging).await.unwrap().into_iter().map(|account| account.id).collect()
   }
 
   async fn deep(&self) -> Account {
@@ -329,7 +324,7 @@ async fn an_endpoints_refusal_marks_or_rests_its_account_and_the_walk_moves_on()
     };
     let rest = count("rest_until:deep".to_owned()).await;
     let model_rest = count(format!("model_rest:deep:{MODEL}")).await;
-    let walk = walk_for_user(
+    let walk = walk_for_provider(
       Judging::of(&ground),
       "claude-code",
       Some(crate::support::grounds::SEED_OWNER),

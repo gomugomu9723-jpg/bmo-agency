@@ -210,7 +210,7 @@ pub(crate) async fn walked_login_for(
           { claude_accounts::walk_named(judging, provider, std::slice::from_ref(account), None).await }
             .map(|named| named.into_iter().filter(|login| usable.contains(&login.id)).collect())
         }
-        None => claude_accounts::walk_for_user(judging, provider, carrying, None).await,
+        None => claude_accounts::walk_for_provider(judging, provider, carrying, None).await,
       }
       .map_err(|refused| fault(refused.error))?;
 
@@ -223,7 +223,7 @@ pub(crate) async fn walked_login_for(
   }
 
   let login =
-    claude_accounts::walk_for_user(claude_accounts::Judging::of(ground), provider, carrying, None)
+    claude_accounts::walk_for_provider(claude_accounts::Judging::of(ground), provider, carrying, None)
       .await
       .map_err(|refused| fault(refused.error))?
       .into_iter()

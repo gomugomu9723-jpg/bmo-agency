@@ -144,14 +144,16 @@ pub async fn road_turn(
 
   run.note_persona(ground, log).await;
 
-  let mut step = road_step(ground, &machine, key, &taken, &run.reasoning, None).await.map_err(failed)?;
-  step.account.clone_from(&taken.account);
+  let step = road_step(ground, &machine, key, &taken, &run.reasoning, None).await.map_err(failed)?;
   let outcome = match taken.provider.as_str() {
     name if inbox_declared(name) => {
       crate::on_heap(|| inbox_road(ground, &machine, run, &step, log, answers, began, shown)).await?
     }
     name if rollout_declared(name) => {
-      crate::on_heap(|| codex_road(ground, &machine, run, &step, log, answers, began, shown)).await?
+      crate::on_heap(|| {
+        codex_road(ground, &machine, run, &step, taken.account.clone(), log, answers, began, shown)
+      })
+      .await?
     }
     name if member_declared(name) => {
       crate::on_heap(|| member_road(ground, &machine, run, &step, name, log, answers, began, shown)).await?
@@ -200,10 +202,6 @@ pub async fn road_step(
     step.model.clone_from(&taken.model);
   }
 
-  // The login the walk chose, so the run goes out on that account's own home and its windows are kept
-  // under it (docs/cache-fallback.md, 「A provider that holds logins」).
-  step.account.clone_from(&taken.account);
-
   Ok(step)
 }
 
@@ -237,7 +235,7 @@ pub async fn job_turn_on(
       inbox_road(ground, &machine, run, &step, log, &[], began, shown).await?
     }
     name if rollout_declared(name) => {
-      codex_road(ground, &machine, run, &step, log, &[], began, shown).await?
+      codex_road(ground, &machine, run, &step, taken.account.clone(), log, &[], began, shown).await?
     }
     name if member_declared(name) => {
       member_road(ground, &machine, run, &step, name, log, &[], began, shown).await?
@@ -320,7 +318,6 @@ pub async fn gate_turn_on(
     thinking: run.thinking,
     thinking_budget: run.thinking_budget,
     answer_tokens: gate.answer_tokens,
-    account: None,
   };
 
   carried_on(ground, log, run, &step, answers, began, shown).await
@@ -363,7 +360,7 @@ async fn carried_on(
       Ok(reply)
     }
     name if rollout_declared(name) => {
-      let outcome = codex_road(ground, &machine, run, step, log, answers, began, shown).await?;
+      let outcome = codex_road(ground, &machine, run, step, None, log, answers, began, shown).await?;
 
       outcome.map_err(NoAnswer::Failed)
     }
@@ -401,7 +398,6 @@ async fn step_on(
       thinking,
       thinking_budget: None,
       answer_tokens: None,
-      account: None,
     });
   }
 
@@ -429,7 +425,7 @@ async fn deliver(
     Err(why) => return Ok(Err(why.detail)),
   };
   let resumed = match door {
-    Door::Codex { thread } => thread.clone(),
+    Door::Codex { thread, .. } => thread.clone(),
     _ => None,
   };
 
@@ -496,13 +492,17 @@ async fn codex_road(
   machine: &Machine,
   run: &ChatRun,
   step: &Step,
+  login: Option<String>,
   log: &mut RunLog,
   answers: &[i64],
   began: i64,
   shown: Option<OutputWatch<'_>>,
 ) -> Result<Result<Reply, String>, NoAnswer> {
   let kept = kept_thread(ground, &run.agent, step).await.map_err(refusal)?;
-  let on = |thread: Option<String>| Door::Codex { thread };
+  let on = |thread: Option<String>| Door::Codex {
+    thread,
+    login: login.clone(),
+  };
   let mut outcome =
     deliver(ground, machine, run, step, &on(kept.clone()), log, answers, began, shown).await?;
 
@@ -517,7 +517,7 @@ async fn codex_road(
 
   // The windows the turn read are the login it went out on (docs/usage-windows.md, 「Where readings come
   // from」), which the walk chose before the turn.
-  reply.account.clone_from(&step.account);
+  reply.account = login;
 
   let stored = run.stand_in(&step.model, &step.effort, "input", true).stored();
 

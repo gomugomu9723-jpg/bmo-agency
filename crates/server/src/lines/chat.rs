@@ -1431,8 +1431,13 @@ pub fn prefix(run: &ChatRun, mode: &str) -> String {
 /// The road a step's turn on a provider other than Claude Code goes out on (docs/cache-fallback.md, 「A
 /// supervisor's turn on a road other than Claude Code」), with what it holds of the turn beside the step.
 pub enum Door {
-  /// Codex, on the agent's kept thread for the step's model and effort where it keeps one.
-  Codex { thread: Option<String> },
+  /// Codex, on the agent's kept thread for the step's model and effort where it keeps one, under the login the
+  /// road's walk chose, none where it goes out on the machine's own (docs/cache-fallback.md, 「A provider that
+  /// holds logins」).
+  Codex {
+    thread: Option<String>,
+    login: Option<String>,
+  },
   /// A provider whose turns go through the pane program's inbox, on the dsh session it keeps.
   Inbox { provider: String },
   /// Claude Code on the gateway, under the model whose home, window and wait the run is sized to.
@@ -1511,7 +1516,7 @@ pub async fn compose_stand_in(
   }
 
   match door {
-    Door::Codex { thread } => {
+    Door::Codex { thread, login } => {
       let shape = Shape::of_line(
         run.line,
         &step.model,
@@ -1526,7 +1531,7 @@ pub async fn compose_stand_in(
       // The run goes out on the login its road's walk chose, named by that login's own file, so one
       // account's sign-in never answers for another's road (docs/cache-fallback.md, 「A provider that holds
       // logins」).
-      let home = codex_home(ground, step.account.as_deref()).await;
+      let home = codex_home(ground, login.as_deref()).await;
       let command = resident_command_of(&shape, thread.as_deref(), &env, home.as_deref())?;
 
       Ok(ComposedTurn {

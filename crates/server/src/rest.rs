@@ -164,7 +164,7 @@ async fn account_rest_until(
   judging: Judging<'_>,
   account: &claude_accounts::Account,
 ) -> Result<Option<i64>, Refusal> {
-  crate::control::claude_accounts::rest_until(judging, account)
+  crate::control::claude_accounts::rest_until_of(judging, account)
     .await
     .map_err(|refused| Refusal::new(refused.status, "account-rest-unread", refused.error))
 }

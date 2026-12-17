@@ -16,7 +16,7 @@ use super::claude_account_changes::{
   self as changes, BasePromptGiven, CredentialGiven, Owning, SecretRefused,
 };
 use super::claude_accounts::{
-  self, Account, CredentialKind, EndpointModels, Judging, SEED_ACCOUNT, accounts, walk_for_user,
+  self, Account, CredentialKind, EndpointModels, Judging, SEED_ACCOUNT, accounts, walk_for_provider,
 };
 use super::harness::{missing, named};
 use super::{Call, Refused, Route, answer, bad};
@@ -152,7 +152,7 @@ pub(super) async fn active_agent_usage(judging: Judging<'_>) -> Result<Value, Re
   let provider = named(&name)?;
   // The login the supervisor's next turn walks to is its owner's.
   let account = if provider.holds_logins() {
-    walk_for_user(judging, &name, owner, None).await?.into_iter().next()
+    walk_for_provider(judging, &name, owner, None).await?.into_iter().next()
   } else {
     None
   };

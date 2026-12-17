@@ -26,10 +26,6 @@ pub struct Step {
   /// The most its thinking may spend where its road names a budget, on a program that reads a cap.
   pub thinking_budget: Option<i64>,
   pub answer_tokens: Option<i64>,
-  /// The login the road's walk chose for this step, on a provider that holds logins: what the run is handed
-  /// its home in, and what its windows are kept under (docs/cache-fallback.md, 「A provider that holds
-  /// logins」). None where the provider holds none, or where the step was made for no road of its own.
-  pub account: Option<String>,
 }
 
 /// A step's model and effort, as the key is mapped on the provider with its agent's own thinking and
@@ -80,7 +76,6 @@ pub async fn step_of(
       thinking_budget: mapping.thinking_budget,
       effort,
       answer_tokens: mapping.answer_tokens,
-      account: None,
     });
   }
 
@@ -177,7 +172,6 @@ async fn registered_step(
     thinking: settings.thinking,
     thinking_budget,
     answer_tokens: Some(settings.answer_tokens.max(floor)),
-    account: None,
   })
 }
 

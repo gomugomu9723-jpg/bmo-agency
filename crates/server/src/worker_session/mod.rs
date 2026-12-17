@@ -126,7 +126,7 @@ pub async fn account_named(ground: &Ground, id: &str) -> Result<Option<Account>,
 // Whether a turn for `user` has no login to go out on: none of theirs answers now, or they hold none at all, which a
 // turn is never put out on the machine's own login in place of.
 async fn no_login_answers(ground: &Ground, user: Carrying) -> Result<bool, Refusal> {
-  let open = claude_accounts::walk_for_user(
+  let open = claude_accounts::walk_for_provider(
     claude_accounts::Judging::of(ground),
     crate::supply::CLAUDE_CODE,
     user,
@@ -141,7 +141,7 @@ async fn no_login_answers(ground: &Ground, user: Carrying) -> Result<bool, Refus
 /// The login a job's walk offers now on the worker line for `user`, whom the turn is for.
 pub async fn walked_account(ground: &Ground, user: Carrying) -> Result<Option<Account>, Refusal> {
   Ok(
-    claude_accounts::walk_for_user(
+    claude_accounts::walk_for_provider(
       claude_accounts::Judging::of(ground),
       crate::supply::CLAUDE_CODE,
       user,

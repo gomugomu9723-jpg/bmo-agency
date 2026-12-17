@@ -1095,7 +1095,6 @@ async fn launched_supervisor(scratch: &Scratch, home: &Path) -> Launched {
     placement: None,
   };
   let step = agency_server::stand_in::Step {
-    account: None,
     provider: "deepseek".into(),
     model: "deepseek-flash".into(),
     effort: "high".into(),
@@ -1108,11 +1107,21 @@ async fn launched_supervisor(scratch: &Scratch, home: &Path) -> Launched {
     .unwrap()
     .command
     .args;
-  let on_own_harness =
-    compose_stand_in(&ground, &machine, &run, &step, &Door::Codex { thread: None }, &[], 1)
-      .await
-      .err()
-      .map(|refused| refused.detail);
+  let on_own_harness = compose_stand_in(
+    &ground,
+    &machine,
+    &run,
+    &step,
+    &Door::Codex {
+      thread: None,
+      login: None,
+    },
+    &[],
+    1,
+  )
+  .await
+  .err()
+  .map(|refused| refused.detail);
   let generation = indexmap::IndexMap::new();
   let pieces = agency_server::lines::pieces::compose(
     &ground,
@@ -1182,7 +1191,6 @@ async fn a_registered_run_carries_its_road_s_thinking_budget_to_the_gateway() {
     thinking: true,
     thinking_budget: budget,
     answer_tokens: None,
-    account: None,
   };
   let budgeted_step = step(Some(32_000));
   let plain_step = step(None);

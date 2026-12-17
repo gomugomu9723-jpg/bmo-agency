@@ -111,7 +111,6 @@ fn chat_run(home: &std::path::Path) -> ChatRun {
 
 fn step(provider: &str, model: &str) -> Step {
   Step {
-    account: None,
     provider: provider.into(),
     model: model.into(),
     effort: "medium".into(),
@@ -128,6 +127,7 @@ async fn a_codex_step_goes_out_on_the_kept_thread_with_the_turns_variables_besid
   let run = chat_run(home.path());
   let thread = Door::Codex {
     thread: Some("thread-1".into()),
+    login: None,
   };
   let composed =
     compose_stand_in(&ground, &ground.machine(), &run, &step("codex", "gpt-x"), &thread, &[7, 8], 1_000)
@@ -172,7 +172,10 @@ async fn a_codex_step_with_no_kept_thread_opens_one() {
     &ground.machine(),
     &chat_run(home.path()),
     &step("codex", "gpt-x"),
-    &Door::Codex { thread: None },
+    &Door::Codex {
+      thread: None,
+      login: None,
+    },
     &[],
     1,
   )
