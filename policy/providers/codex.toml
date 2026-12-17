@@ -121,7 +121,7 @@ models = [
 [usage]
 # The subscription's windows, read on a clock where Codex is installed (docs/usage-windows.md, 「The Codex
 # reader」): how often, and for how many passes a reading stands. The newest rollout's reading is taken
-# where a turn wrote it within rollout_fresh_seconds, the newest rollout_days day folders searched for it
+# where a send wrote it within rollout_fresh_seconds, the newest rollout_days day folders searched for it
 # (a thread resumed today still writes into the day it began on); otherwise the app-server is started with
 # app_server_args and asked, and its answer or its closed output waited for. The
 # app-server starts its sandbox host as it boots, which this machine's sandbox setup cannot make a user
@@ -141,16 +141,16 @@ app_server_args = [
 ]
 
 [resident]
-# The keys typed into the pane of its standing program, Codex's own screen, that cut a working turn
+# The keys typed into the pane of its standing program, Codex's own screen, that cut a working send
 # short (docs/agent-control.md, 「Stopping」).
 interrupt = ["escape"]
-# Its surface carries its own turns, read out of the thread's rollout (docs/agent-control.md, 「What a
-# resident turn reads」).
-turns = "rollout"
-# Words put in while a turn works are held on its screen and taken inside the same task (measured).
-words_mid_turn = true
+# Its surface carries its own sends, read out of the thread's rollout (docs/agent-control.md, 「What a
+# resident send reads」).
+sends = "rollout"
+# Words put in while a send works are held on its screen and taken inside the same task (measured).
+words_mid_send = true
 # The folder-trust question its screen shows before its input box, which herdr reads as idle: only the
-# screen says it stands, and a turn finding it leaves it for a person.
+# screen says it stands, and a send finding it leaves it for a person.
 trust_question = "Do you trust the contents of this directory?"
 
 [[reads]]
