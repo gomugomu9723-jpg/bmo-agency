@@ -633,6 +633,11 @@ When a demotion first catches — when a healthy session first drops — two thi
   work, agency publishes the silence once as `rest.changed` (`docs/api.md`, 「accounts, rest and usage」), and
   the consumer holding the owner's chat says it; a refusal's rest is told as the login notice tells it
   (below), never as a limit.
+- **A job leaves one login of a provider whose run carries one turn on one login,** as Codex's does: the
+  resolution walks only the login the road went out on, whether the road named it or its walk chose it, so a
+  turn that stops on that login leaves it alone. The job's next turn goes out on the next open login of the same
+  provider, a road naming none skipping every login the job already left, and the provider closes to the job,
+  for the reason the last login was left, only once none is left.
 - **What rests for a limit is what the answer and the windows say reached it,** read in this order:
   - **One model's own limit.** An answer that names the run's own model as the limit reached — Claude
     Code's "You've reached your Fable limit" on a run of a Fable model and its kin, the name being a word
@@ -722,6 +727,13 @@ When a demotion first catches — when a healthy session first drops — two thi
   session records preserved.
 - **A co-work order's stages** each go out on the road of the agent they are let in on like any role's run,
   and the next stage's reservation holds slots of its own role (`docs/role-slots.md`, 「Reserving slots」).
+
+### A job keeps its login
+
+- **A job's Claude Code turn walks the login its session was opened on first,** read off the session the job's
+  row keeps (`review_session`), so a later stage of the same job goes on the account its session and cache stand
+  under. The login goes first only where the walk offers it, open and the run's to take; otherwise the walk keeps
+  its own order and the turn goes out on the next login.
 
 ### How a supervisor's turn and a role's run cross over
 

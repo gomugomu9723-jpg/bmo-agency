@@ -255,3 +255,29 @@ pub async fn stopped_by_hand(db: &DatabaseConnection, job: i64, at: i64) -> Resu
   )
   .await
 }
+
+/// The login the job's session was opened on, as its row keeps the session its last turn answered on
+/// (`job_listener::Resumed`), where that session stands on `provider` and names one; none where the row keeps no
+/// session, keeps one of another provider, or keeps it in a shape that no longer reads.
+pub async fn session_account(
+  db: &DatabaseConnection,
+  job: i64,
+  provider: &str,
+) -> Result<Option<String>, String> {
+  let row = one(db, r#"SELECT "review_session" FROM "jobs" WHERE "id" = $1"#, vec![job.into()])
+    .await
+    .map_err(|why| format!("job {job}: the session it keeps could not be read: {}", why.detail))?;
+  let kept = match row {
+    Some(row) => row
+      .try_get::<Option<String>>("", "review_session")
+      .map_err(|why| format!("job {job}: the session it keeps could not be read: {why}"))?,
+    None => None,
+  };
+
+  Ok(
+    kept
+      .and_then(|text| serde_json::from_str::<crate::job_listener::Resumed>(&text).ok())
+      .filter(|resumed| resumed.provider == provider)
+      .and_then(|resumed| resumed.account),
+  )
+}

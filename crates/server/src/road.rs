@@ -256,12 +256,23 @@ impl Resolution {
   /// The accounts a run that goes out now walks, in order (docs/provider-order.md, 「A row's roads, in their
   /// order」): the account of the road it goes out on, then that of each road after it that is one run's to walk with
   /// it and can answer, up to the first that is not; none where the road names no account, whose run takes the
-  /// accounts its supply orders.
+  /// accounts its supply orders. A provider whose run carries one turn on one login walks that login alone, the
+  /// one the road went out on whether it named it or its walk chose it: a limit it meets leaves that login, and
+  /// the next run takes the next one (docs/cache-fallback.md, 「A run goes out on one road's account」).
   pub fn walked_accounts(&self) -> Vec<String> {
     let Some(at) = self.steps.iter().position(|step| matches!(step.answer, Answer::Can(_))) else {
       return Vec::new();
     };
     let first = &self.steps[at];
+
+    if harness_providers::provider(&first.provider)
+      .is_some_and(|held| held.holds_logins() && !held.walks_accounts_in_turn())
+    {
+      return match &first.answer {
+        Answer::Can(road) => road.account.iter().cloned().collect(),
+        Answer::Cannot(_) => Vec::new(),
+      };
+    }
 
     // A key a gateway road names is its supply's to send under, never a login to walk (docs/supply.md, 「A road
     // naming a credential」).
@@ -1304,9 +1315,34 @@ async fn logins(
 ) -> Result<Result<Option<String>, Closed>, String> {
   let judging = Judging::of(ground);
   let refused = |refused: crate::control::Refused| refused.error;
-  let open = claude_accounts::walk_for_provider(judging, name, ask.user, Some(model))
+  let mut open = claude_accounts::walk_for_provider(judging, name, ask.user, Some(model))
     .await
     .map_err(refused)?;
+  // A login this job already left on this provider is passed over, as the road naming it would be, and the next
+  // open login carries the job on; with none left the road cannot answer, for the reason the last was left
+  // (docs/cache-fallback.md, 「A run goes out on one road's account」).
+  let left_here =
+    |id: &str| ask.left.iter().any(|left| left.provider == name && left.account.as_deref() == Some(id));
+  let last_left = ask
+    .left
+    .iter()
+    .rev()
+    .find(|left| {
+      left.provider == name
+        && left.account.as_deref().is_some_and(|id| open.iter().any(|account| account.id == id))
+    })
+    .cloned();
+
+  open.retain(|account| !left_here(&account.id));
+
+  if open.is_empty()
+    && let Some(left) = last_left
+  {
+    return Ok(Err(Closed {
+      account: None,
+      ..left
+    }));
+  }
 
   if !open.is_empty() {
     if !quota.has {
@@ -1316,7 +1352,13 @@ async fn logins(
       }));
     }
 
-    return Ok(Ok(quota.account.clone().or_else(|| open.first().map(|first| first.id.clone()))));
+    let chosen = quota
+      .account
+      .clone()
+      .filter(|id| open.iter().any(|account| account.id == *id))
+      .or_else(|| open.first().map(|first| first.id.clone()));
+
+    return Ok(Ok(chosen));
   }
 
   let carried = claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), name, ask.user)

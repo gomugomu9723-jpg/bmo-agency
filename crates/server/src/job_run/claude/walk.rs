@@ -73,6 +73,14 @@ pub trait Attempt<T>: Renewing {
     true
   }
 
+  /// The login walked first where the walk offers it, open and the turn's to take: for a job's turn, the one its
+  /// session was opened on, so a later stage goes on the account its session and cache stand under
+  /// (docs/cache-fallback.md, 「A job keeps its login」). It adds no login the walk does not offer. None, unless
+  /// the turn says otherwise.
+  fn first(&self) -> Option<&str> {
+    None
+  }
+
   /// What the turn makes of a login passed over for its own failure, before the next login carries it:
   /// nothing, unless the turn says otherwise.
   fn passed_over(&mut self, _passed: &PassedOver<'_>) -> impl Future<Output = ()> {
@@ -117,6 +125,14 @@ pub async fn on_accounts<T, A: Attempt<T>>(
   }
 
   walk.retain(|account| attempt.takes(account));
+
+  if let Some(first) = attempt.first()
+    && let Some(at) = walk.iter().position(|account| account.id == first)
+  {
+    let kept = walk.remove(at);
+
+    walk.insert(0, kept);
+  }
 
   if walk.is_empty() {
     let carried = if named {

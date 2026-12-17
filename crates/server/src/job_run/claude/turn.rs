@@ -553,12 +553,24 @@ pub async fn carry(asked: &WorkAsked<'_>, shown: &dyn Shows) -> Result<TurnEnd, 
     chat_id: Some(work.chat),
     job_id: asked.job.map(|job| job.job),
   });
+  // A job's turn goes on the login its session was opened on while that login is open, so a later stage keeps
+  // the account and the cache its session stands under (docs/cache-fallback.md, 「A job keeps its login」).
+  let first = match asked.job {
+    Some(job) => crate::job_facts::session_account(&asked.ground.db, job.job, PROVIDER)
+      .await
+      .unwrap_or_else(|why| {
+        eprintln!("{why}");
+        None
+      }),
+    None => None,
+  };
   let mut attempting = Attempting {
     asked,
     log: &mut log,
     shown,
     beside: Beside::default(),
     continued: None,
+    first,
   };
   let walked = on_accounts(
     &Walking {
@@ -596,6 +608,8 @@ struct Attempting<'r, 'a> {
   shown: &'r dyn Shows,
   beside: Beside,
   continued: Option<String>,
+  // The login the job's session was opened on, walked first while it is open.
+  first: Option<String>,
 }
 
 /// A job's log as what the renewal step before its program says its wait into: each line a note of the
@@ -724,6 +738,10 @@ impl Attempt<Settled> for Attempting<'_, '_> {
   // machine (docs/work-nodes.md).
   fn takes(&self, account: &Account) -> bool {
     account.credential.runs_on_nodes() || !self.on_node()
+  }
+
+  fn first(&self) -> Option<&str> {
+    self.first.as_deref()
   }
 
   async fn passed_over(&mut self, passed: &PassedOver<'_>) {
