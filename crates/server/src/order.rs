@@ -532,13 +532,26 @@ async fn logins_quota(
   let Ok(open) = claude_accounts::walk_for_provider(judging, provider.name(), user, model).await else {
     return Quota::default();
   };
+
+  quota_over(ground, provider.name(), &open, now).await
+}
+
+/// What these logins of a provider have left, in their order: the first with quota left, else the one that reopens
+/// soonest, else no quota. The road judgement reads it over the logins a run may still go out on, those a job
+/// already left passed over (docs/cache-fallback.md, 「A run goes out on one road's account」).
+pub async fn quota_over(
+  ground: &Ground,
+  provider: &str,
+  open: &[claude_accounts::Account],
+  now: i64,
+) -> Quota {
   let mut best: Option<Quota> = None;
 
   for account in open {
     let reading = ground
       .windows
       .read(Slot {
-        mode: provider.name(),
+        mode: provider,
         account: &account.id,
       })
       .await

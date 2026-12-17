@@ -637,7 +637,8 @@ When a demotion first catches — when a healthy session first drops — two thi
   resolution walks only the login the road went out on, whether the road named it or its walk chose it, so a
   turn that stops on that login leaves it alone. The job's next turn goes out on the next open login of the same
   provider, a road naming none skipping every login the job already left, and the provider closes to the job,
-  for the reason the last login was left, only once none is left.
+  for the reason the last login was left, only once none is left. What the provider has left is read over the
+  logins the job has not left, so a login it left lends no quota to a full one.
 - **What rests for a limit is what the answer and the windows say reached it,** read in this order:
   - **One model's own limit.** An answer that names the run's own model as the limit reached — Claude
     Code's "You've reached your Fable limit" on a run of a Fable model and its kin, the name being a word

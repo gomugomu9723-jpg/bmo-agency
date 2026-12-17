@@ -1333,6 +1333,8 @@ async fn logins(
     })
     .cloned();
 
+  let before = open.len();
+
   open.retain(|account| !left_here(&account.id));
 
   if open.is_empty()
@@ -1345,6 +1347,16 @@ async fn logins(
   }
 
   if !open.is_empty() {
+    // What is left is read over the logins the run may still go out on, so a login the job left counts for nothing
+    // and the one chosen is the first of the rest with quota left.
+    let left_over;
+    let quota = if open.len() < before {
+      left_over = order::quota_over(ground, name, &open, now_ms().div_euclid(1000)).await;
+      &left_over
+    } else {
+      quota
+    };
+
     if !quota.has {
       return Ok(Err(Closed {
         reopens_at: quota.resets_at,
@@ -1352,13 +1364,7 @@ async fn logins(
       }));
     }
 
-    let chosen = quota
-      .account
-      .clone()
-      .filter(|id| open.iter().any(|account| account.id == *id))
-      .or_else(|| open.first().map(|first| first.id.clone()));
-
-    return Ok(Ok(chosen));
+    return Ok(Ok(quota.account.clone().or_else(|| open.first().map(|first| first.id.clone()))));
   }
 
   let carried = claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), name, ask.user)

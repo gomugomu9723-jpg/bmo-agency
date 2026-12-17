@@ -179,6 +179,71 @@ async fn a_job_that_left_one_codex_login_goes_on_on_the_next_and_closes_codex_on
   );
 }
 
+// A Codex login's five-hour window read now at `used`, resetting in an hour.
+async fn codex_used(ground: &agency_server::places::Ground, account: &str, used: f64) -> i64 {
+  let now = agency_server::now_ms() / 1000;
+
+  ground
+    .windows
+    .replace(
+      cache_siren::Slot {
+        mode: "codex",
+        account,
+      },
+      &[cache_siren::Window {
+        name: "codex:primary".into(),
+        utilization: used,
+        resets_at: Some(now + 3_600),
+        duration_minutes: Some(300),
+        limit_name: None,
+      }],
+      now,
+    )
+    .await
+    .unwrap();
+
+  now
+}
+
+// What a provider has left is read over the logins it is handed alone, in their order: the road judgement hands it
+// the logins a job has not left, so a login the job left lends no room to the rest and is never the one chosen.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_codex_has_left_is_read_over_the_logins_it_is_handed_alone() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (ground, ids) = codex_ground(&scratch, home.path()).await;
+  let logins: Vec<Account> = agency_server::control::claude_accounts::accounts(scratch.db())
+    .await
+    .unwrap()
+    .into_iter()
+    .filter(|account| account.provider == "codex")
+    .collect();
+  let (first, second) = (
+    logins.iter().find(|one| one.id == ids[0]).unwrap().clone(),
+    logins.iter().find(|one| one.id == ids[1]).unwrap().clone(),
+  );
+
+  codex_used(&ground, &ids[0], 1.0).await;
+  let now = codex_used(&ground, &ids[1], 0.4).await;
+
+  // Both handed: the full first is passed over for the second, which has room.
+  let both =
+    agency_server::order::quota_over(&ground, "codex", &[first.clone(), second.clone()], now).await;
+
+  assert!(both.has, "{both:?}");
+  assert_eq!(both.account.as_deref(), Some(ids[1].as_str()));
+
+  // The second left, the first alone is handed: nothing is left, until the first's window resets.
+  let alone = agency_server::order::quota_over(&ground, "codex", std::slice::from_ref(&first), now).await;
+
+  assert!(!alone.has, "{alone:?}");
+  assert_eq!(alone.window.as_deref(), Some("codex:primary"));
+  assert_eq!(alone.resets_at, Some(now + 3_600));
+
+  // None handed has nothing left.
+  assert!(!agency_server::order::quota_over(&ground, "codex", &[], now).await.has);
+}
+
 // A turn that records the logins it went out on and answers on the first, walking `first` first where it names one.
 struct Recording {
   first: Option<&'static str>,
