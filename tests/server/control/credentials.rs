@@ -9,9 +9,9 @@ use agency_server::control::{Front, router};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-use crate::server::supply::Consumer;
 use crate::support::grounds::ground_on;
 use crate::support::scratch::Scratch;
+use crate::support::supply::Consumer;
 
 const TOKEN: &str = "secret";
 
@@ -73,7 +73,7 @@ async fn each_holder_reads_the_credentials_it_may_name_and_a_person_whether_thei
   let units = key(&scratch, None, Some(4), true).await;
 
   consumer.register(&ground);
-  // The person's organisation keeps them off their own keys: their order names a platform source alone.
+  // The person's organisation keeps them off their own keys: their order names no source of theirs.
   consumer.answers("order", json!({ "sources": ["plan"] }));
 
   let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -104,7 +104,7 @@ async fn each_holder_reads_the_credentials_it_may_name_and_a_person_whether_thei
   let (status, platforms) = read(port, "/credentials", None).await;
 
   assert_eq!(status, 200, "{platforms}");
-  assert_eq!(references(&platforms), [(platform, "platform".to_owned(), "open".to_owned())]);
+  assert_eq!(references(&platforms), [(platform, "none".to_owned(), "open".to_owned())]);
   assert_eq!(
     platforms["items"][0]["closed"],
     Value::Null,
@@ -123,6 +123,10 @@ async fn each_holder_reads_the_credentials_it_may_name_and_a_person_whether_thei
 
   assert_eq!(status, 200, "{theirs}");
   assert_eq!((&theirs["holder"], references(&theirs)), (&json!("person"), references(&persons)));
+  let (status, platform_read) = read(port, "/credentials", None).await;
+
+  assert_eq!(status, 200, "{platform_read}");
+  assert_eq!(platform_read["holder"], json!("none"));
   assert_eq!(read(port, "/credentials?account=7", Some("8")).await.0, 403);
   assert_eq!(read(port, "/credentials?account=7&unit=4", None).await.0, 422);
 
@@ -137,6 +141,7 @@ fn road(provider: &str, account: &str) -> agency_server::order::Entry {
     model: "a-model".to_owned(),
     effort: None,
     thinking: None,
+    thinking_budget: None,
     answer_tokens: None,
     advisor: None,
   }

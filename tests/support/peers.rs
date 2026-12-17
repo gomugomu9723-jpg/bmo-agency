@@ -19,10 +19,7 @@ use tokio::net::TcpListener;
 pub struct Heard {
   pub method: Method,
   pub path: String,
-  pub query: String,
   pub body: Value,
-  /// The bearer token the call carried, where it carried one.
-  pub bearer: Option<String>,
 }
 
 /// What the stand-in holds; a test sets it and reads the calls back.
@@ -64,6 +61,12 @@ pub struct Held {
   /// Each account's private room as the receiver keeps it; an account with none here is answered 404
   /// `private-room-missing`.
   pub private_rooms: BTreeMap<i64, i64>,
+  /// The deployment's owner as the receiver's `GET /owner` names him by his sender numbers, the first of
+  /// them his own; none here is answered 404 `owner-missing`.
+  pub owner: Option<Vec<i64>>,
+  /// The next move of an item's closes into `open` stands once it is written until the test lets it answer: the
+  /// first notified as the entry stands, the second waited on before the answer goes.
+  pub pausing: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 pub type Peers = Arc<Mutex<Held>>;
@@ -395,6 +398,8 @@ fn query_of(uri: &Uri) -> BTreeMap<String, String> {
     .collect()
 }
 
+// The answer is made with no await in it, so the stand-in's lock is never held across one; a pause a test asked
+// for is waited out after it.
 async fn answer(
   State(peers): State<Peers>,
   method: Method,
@@ -402,20 +407,38 @@ async fn answer(
   headers: HeaderMap,
   body: Bytes,
 ) -> axum::response::Response {
-  let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+  let answered = respond(&peers, &method, &uri, &headers, &body);
+  let opens = uri.path().ends_with("/closes")
+    && serde_json::from_slice::<Value>(&body).is_ok_and(|asked| {
+      asked["closes"]
+        .as_array()
+        .is_some_and(|moves| moves.iter().any(|moved| moved["phase"] == "open"))
+    });
+  let pause = if opens { peers.lock().unwrap().pausing.take() } else { None };
+
+  if let Some((reached, release)) = pause {
+    reached.notify_one();
+    release.notified().await;
+  }
+
+  answered
+}
+
+fn respond(
+  peers: &Peers,
+  method: &Method,
+  uri: &Uri,
+  headers: &HeaderMap,
+  body: &Bytes,
+) -> axum::response::Response {
+  let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
   let mut held = peers.lock().unwrap();
-  let query = query_of(&uri);
+  let query = query_of(uri);
 
   held.calls.push(Heard {
     method: method.clone(),
     path: uri.path().to_owned(),
-    query: uri.query().unwrap_or_default().to_owned(),
     body: body.clone(),
-    bearer: headers
-      .get("authorization")
-      .and_then(|value| value.to_str().ok())
-      .and_then(|value| value.strip_prefix("Bearer "))
-      .map(str::to_owned),
   });
 
   let path = uri.path().to_owned();
@@ -430,6 +453,14 @@ async fn answer(
       (StatusCode::CREATED, axum::Json(json!({ "id": held.instructions }))).into_response()
     }
     ("DELETE", path) if path.starts_with("/instructions/") => StatusCode::NO_CONTENT.into_response(),
+    ("GET", "/owner") => match &held.owner {
+      Some(senders) => axum::Json(json!({ "sender": senders.first(), "senders": senders })).into_response(),
+      None => (
+        StatusCode::NOT_FOUND,
+        axum::Json(json!({ "code": "owner-missing", "error": "the deployment names no owner" })),
+      )
+        .into_response(),
+    },
     ("GET", path) if path.starts_with("/accounts/") && path.ends_with("/private-room") => {
       let account: i64 =
         path["/accounts/".len()..path.len() - "/private-room".len()].parse().unwrap_or_default();
@@ -513,6 +544,40 @@ async fn answer(
         .collect();
 
       axum::Json(json!({ "items": items, "more": false })).into_response()
+    }
+    ("PATCH", "/items") => {
+      // Several items' labels merged at once (the job service's docs/api.md, `PATCH /items`): each item the
+      // stand-in holds takes the merge whole, a key given null taken off it, and every one answers as it now
+      // stands with nothing refused.
+      let mut changed = Vec::new();
+
+      for id in body["ids"].as_array().cloned().unwrap_or_default() {
+        let Some(item) = held.items.get_mut(&id.as_i64().unwrap_or_default()) else {
+          continue;
+        };
+
+        if item.get("labels").is_none() {
+          item["labels"] = json!({});
+        }
+
+        if let Some(labels) = item["labels"].as_object_mut() {
+          for (key, value) in body["labels"].as_object().into_iter().flatten() {
+            // A merge's value is a string set to it, or null taken off; nothing else reaches this route.
+            match value.as_str() {
+              Some(said) => {
+                labels.insert(key.clone(), json!(said));
+              }
+              None => {
+                labels.remove(key);
+              }
+            }
+          }
+        }
+
+        changed.push(item.clone());
+      }
+
+      axum::Json(json!({ "changed": changed, "refused": [] })).into_response()
     }
     ("POST", path) if path.starts_with("/items/") && path.ends_with("/notes") => {
       let item: i64 = path

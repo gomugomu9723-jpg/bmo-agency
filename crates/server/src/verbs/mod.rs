@@ -28,6 +28,7 @@ pub mod repository;
 pub mod run_list;
 pub mod run_say;
 pub mod run_stop;
+pub mod step_recall;
 pub mod supervisor_follow;
 pub mod supervisor_reset;
 pub mod tool_brief;
@@ -41,10 +42,11 @@ pub mod work_node_teardown;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use credential::Credential;
 use sea_orm::DatabaseConnection;
 
 use crate::Service;
-use crate::config::Config;
+use crate::config::{Config, Trees};
 use crate::places::Ground;
 
 /// What a verb answers: the lines it prints, and the code it ends with where that is not success — a
@@ -59,6 +61,12 @@ impl From<Vec<String>> for Answer {
   fn from(lines: Vec<String>) -> Self {
     Self { lines, code: 0 }
   }
+}
+
+// Kilobytes in megabytes to one decimal, a tie rounded up; a figure the machine did not give as a dash.
+fn mb(kilobytes: Option<i64>) -> String {
+  kilobytes
+    .map_or_else(|| "-".to_owned(), |kb| format!("{:.1}", (kb as f64 * 10.0 / 1024.0).round() / 10.0))
 }
 
 /// Why a verb did not do what it was asked, in the line it prints before it ends with a failure.
@@ -146,16 +154,38 @@ pub fn fixed(value: f64, places: usize) -> String {
   if places == 0 { format!("{sign}{whole}") } else { format!("{sign}{whole}.{fraction}") }
 }
 
-/// The home the verbs' own places stand under.
-pub fn home() -> PathBuf {
-  std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+/// The home this process's environment names, or the sentence naming the variable it is missing.
+pub fn named_home() -> Result<PathBuf, String> {
+  std::env::var_os(harness_providers::HOME)
+    .filter(|home| !home.is_empty())
+    .map(PathBuf::from)
+    .ok_or_else(|| harness_providers::NO_HOME.to_owned())
 }
 
-/// The data root a verb stands on: the one `BMO_DATA_DIR` names, or this machine's.
-pub fn data_root() -> PathBuf {
-  match std::env::var_os("BMO_DATA_DIR") {
-    Some(named) if !named.is_empty() => PathBuf::from(named),
-    _ => home().join(".local/share/bmo/data"),
+/// The home the verbs' own places stand under, for a place that cannot stand without it: where the environment
+/// names none, the process ends here with the sentence naming `HOME` (`named_home`). The server stops at its
+/// start without one; a verb's process asks only where it reads a place under the home.
+pub fn home() -> PathBuf {
+  named_home().unwrap_or_else(|why| panic!("{why}"))
+}
+
+/// The variable naming the data root.
+pub const DATA_ROOT: &str = "BMO_DATA_DIR";
+
+/// The data root a verb stands on: the one `BMO_DATA_DIR` names, else the installation's default under the home
+/// (`INSTALL.md`, `--data-root`); the sentence naming both variables where neither is set.
+pub fn data_root() -> Result<PathBuf, String> {
+  data_root_in(|name| std::env::var_os(name))
+}
+
+/// 「data_root」 as the environment `var` reads names it.
+pub fn data_root_in(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<PathBuf, String> {
+  match var(DATA_ROOT) {
+    Some(named) if !named.is_empty() => Ok(PathBuf::from(named)),
+    _ => var(harness_providers::HOME)
+      .filter(|home| !home.is_empty())
+      .map(|home| PathBuf::from(home).join(".local/share/bmo/data"))
+      .ok_or_else(|| format!("no data root: neither {DATA_ROOT} nor {} is set", harness_providers::HOME)),
   }
 }
 
@@ -164,20 +194,18 @@ pub fn data_root() -> PathBuf {
 pub fn deploy_root() -> PathBuf {
   match std::env::var_os(crate::places::DEPLOY_VARIABLE) {
     Some(named) if !named.is_empty() => PathBuf::from(named),
-    _ => Config::read(|name| std::env::var(name).ok())
-      .ok()
-      .and_then(|config| config.trees.code.clone())
-      .unwrap_or_else(deploy_link),
+    _ => Trees::of_process().code.unwrap_or_else(deploy_link),
   }
 }
 
 /// The deploy tree's link, the stable path every unit names: the configured one, else agency's own.
 pub fn deploy_link() -> PathBuf {
-  Config::read(|name| std::env::var(name).ok())
-    .ok()
-    .map(|config| config.trees)
-    .unwrap_or_default()
-    .deploy_link(&home())
+  let trees = Trees::of_process();
+
+  match trees.deploy {
+    Some(named) => named,
+    None => trees.deploy_link(&home()),
+  }
 }
 
 /// The tree a verb stands in: the one its binary was placed in, where it holds agency's prompts, and the
@@ -227,7 +255,9 @@ static PUBLISHED: std::sync::Mutex<Vec<crate::events::WireSubscription>> =
 /// ([`relay_events`]).
 pub async fn service(data_root: &Path) -> Result<Service, VerbError> {
   let db = store(data_root).await?;
-  let config = Config::read(|name| std::env::var(name).ok()).map_err(VerbError::Refused)?;
+  let config = Config::read(|name| std::env::var(name).ok())
+    .map_err(VerbError::Refused)?
+    .under_key(tool_call::account_service::identity_key(data_root).as_deref());
   let service = Service::new(db, config);
 
   PUBLISHED
@@ -252,7 +282,14 @@ pub fn node_service(
   }
 
   match crate::peers::PeerAddress::read(address, |name| deployment_setting(data_root, name)) {
-    Ok(named) => crate::peers::node::client(named),
+    Ok(named) => {
+      let key = tool_call::account_service::identity_key(data_root);
+
+      crate::peers::node::client(named.map(|named| match &key {
+        Some(key) => named.under_key(key),
+        None => named,
+      }))
+    }
     Err(why) => {
       eprintln!("agency: the node service's address in env/agency.env did not read: {why}");
       service.peers.node.clone()
@@ -290,7 +327,7 @@ pub async fn relay_events() {
     let missed = match control_call(&token, reqwest::Method::POST, "/events", Some(&body)).await {
       Ok((status, _)) if (200..300).contains(&status) => None,
       Ok((status, _)) => Some(format!("the server answered {status}")),
-      Err(why) => Some(format!("no server answered on port {} ({why})", control_port())),
+      Err(why) => Some(why.to_string()),
     };
 
     if let Some(missed) = missed {
@@ -313,30 +350,41 @@ pub async fn ground(data_root: &Path) -> Result<Ground, VerbError> {
 pub const CONTROL_PORT: &str = "AGENCY_CONTROL_PORT";
 pub const CONTROL_TOKEN: &str = "AGENCY_CONTROL_TOKEN";
 
-/// The port agency's server listens on where the environment names none.
+/// The port agency's server listens on where nothing names one (docs/api.md, 「The control port」).
 pub const DEFAULT_CONTROL_PORT: u16 = 3220;
 
 /// The port agency's server listens on: the one the environment names, else the one the deployment's
 /// `env/agency.env` under the data root names — a job's own program is handed neither, and finds the server
-/// there (docs/api.md, 「The control port」) — or else its own.
-pub fn control_port() -> u16 {
-  control_port_in(&data_root())
+/// there (docs/api.md, 「The control port」) — or else its own; the sentence naming what is wrong where no data
+/// root is named or the port named is no port.
+pub fn control_port() -> Result<u16, String> {
+  control_port_in(&data_root()?)
 }
 
-/// The port agency's server listens on, the deployment's settings read under `data_root`.
-pub fn control_port_in(data_root: &Path) -> u16 {
-  std::env::var(CONTROL_PORT)
+/// The port agency's server listens on, the deployment's settings read under `data_root`, else
+/// [`DEFAULT_CONTROL_PORT`]: a fault naming the variable where the one named is no port.
+pub fn control_port_in(data_root: &Path) -> Result<u16, String> {
+  let named = std::env::var(CONTROL_PORT)
     .ok()
     .filter(|port| !port.trim().is_empty())
-    .or_else(|| deployment_setting(data_root, CONTROL_PORT))
-    .and_then(|port| port.trim().parse::<u16>().ok())
-    .unwrap_or(DEFAULT_CONTROL_PORT)
+    .or_else(|| deployment_setting(data_root, CONTROL_PORT));
+
+  match named {
+    Some(named) => named
+      .trim()
+      .parse::<u16>()
+      .map_err(|_| format!("{CONTROL_PORT} names {named}, which is no port")),
+    None => Ok(DEFAULT_CONTROL_PORT),
+  }
 }
+
+/// The deployment's settings file under the data root.
+pub const DEPLOYMENT_SETTINGS: &str = "env/agency.env";
 
 /// A value the deployment's `env/agency.env` under `data_root` names, none where the file or the value is
 /// missing.
 pub fn deployment_setting(data_root: &Path, name: &str) -> Option<String> {
-  dotenvy::from_path_iter(data_root.join("env").join("agency.env"))
+  dotenvy::from_path_iter(data_root.join(DEPLOYMENT_SETTINGS))
     .ok()?
     .filter_map(Result::ok)
     .find(|(key, _)| key == name)
@@ -364,25 +412,68 @@ pub fn control_or_run_token() -> Option<String> {
   })
 }
 
-/// One call to agency's server under its token: the status and the JSON it answered with, none where the
-/// answer did not read as JSON; the transport's own fault where the connection was refused or broken. The
-/// call waits for the server's answer however long it takes.
+/// Why a call to agency's server got no answer: no port is named for it, or nothing answered on the one named.
+#[derive(Debug)]
+pub enum ControlFault {
+  /// The sentence naming what is missing for the port.
+  Unported(String),
+  /// The transport's own fault on the port named.
+  Unanswered { port: u16, error: reqwest::Error },
+}
+
+impl fmt::Display for ControlFault {
+  fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Unported(why) => write!(out, "{why}"),
+      Self::Unanswered { port, error } => write!(out, "no server answered on port {port} ({error})"),
+    }
+  }
+}
+
+/// What a call to agency's server is sent under, `token` being what this process holds for it. The control token
+/// stands behind agency's key: the call goes out under the key of `data_root` and once more under the token where
+/// the server refuses the key 401 or 403. A run's session token names its run and is sent as it is, as is a token
+/// where the data root holds no key.
+pub fn server_credential(token: &str, data_root: &Path) -> Credential {
+  server_credential_beside(
+    token,
+    std::env::var(crate::lines::token::TOKEN_VARIABLE).ok().as_deref(),
+    data_root,
+  )
+}
+
+/// 「server_credential」 for a process whose run's session token is `run`, where it names one.
+pub fn server_credential_beside(token: &str, run: Option<&str>, data_root: &Path) -> Credential {
+  const SERVER: &str = "agency server";
+
+  let of_a_run = run.is_some_and(|run| run.trim() == token);
+
+  match tool_call::account_service::identity_key(data_root) {
+    Some(key) if !of_a_run => Credential::new(SERVER, key).or_old(Some(token.to_owned())),
+    _ => Credential::new(SERVER, token),
+  }
+}
+
+/// One call to agency's server under `token` (「server_credential」): the status and the JSON it answered with, none where the
+/// answer did not read as JSON; the fault where no port is named for it or the connection was refused or
+/// broken. The call waits for the server's answer however long it takes.
 pub async fn control_call(
   token: &str,
   method: reqwest::Method,
   path: &str,
   body: Option<&serde_json::Value>,
-) -> Result<(u16, Option<serde_json::Value>), reqwest::Error> {
-  let own = format!("http://127.0.0.1:{}", control_port());
-  let mut call = crate::transport_road::client(&own)
-    .request(method, format!("{own}{path}"))
-    .bearer_auth(token);
+) -> Result<(u16, Option<serde_json::Value>), ControlFault> {
+  let port = control_port().map_err(ControlFault::Unported)?;
+  let data_root = data_root().map_err(ControlFault::Unported)?;
+  let own = format!("http://127.0.0.1:{port}");
+  let mut call = crate::transport_road::client(&own).request(method, format!("{own}{path}"));
 
   if let Some(body) = body {
     call = call.json(body);
   }
 
-  let answer = call.send().await?;
+  let unanswered = |error| ControlFault::Unanswered { port, error };
+  let answer = server_credential(token, &data_root).send(call).await.map_err(unanswered)?;
   let status = answer.status().as_u16();
 
   Ok((status, answer.json().await.ok()))
@@ -397,7 +488,7 @@ pub async fn tell_server(path: &str, body: serde_json::Value) {
     Some(token) => match control_call(&token, reqwest::Method::POST, path, Some(&body)).await {
       Ok((status, _)) if (200..300).contains(&status) => None,
       Ok((status, _)) => Some(format!("the server answered {status}")),
-      Err(why) => Some(format!("no server answered on port {} ({why})", control_port())),
+      Err(why) => Some(why.to_string()),
     },
   };
 

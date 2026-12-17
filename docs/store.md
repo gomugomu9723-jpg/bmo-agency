@@ -78,8 +78,7 @@ seeds. The other crates and the server reach the store only through it.
     account its `key_file`, the secret's path under the data root's `env/`, and its `workspace`, a workspace's id or
     none; its `owner_account`, the person it belongs
     to, or its `owner_unit`, the organisation unit it belongs to, or neither for the platform's; its `node`, the
-    node a person's login was signed in on and stands on, or none; whether it is `lendable` to another person's
-    run; and its
+    node a person's login was signed in on and stands on, or none; and its
     `base_prompt`, the name of a kept base prompt or none, which a kept prompt cannot be removed
     from under (`docs/cache-fallback.md`, 「A provider that holds logins」,
     `docs/base-prompts.md`, `docs/supply.md`). A name stands apart within one owner's accounts of one
@@ -93,8 +92,7 @@ seeds. The other crates and the server reach the store only through it.
     it was found refused; `gateway_call_keys`, one row an account's call key — the account, the key's SHA-256
     digest, when it was issued and when it was revoked; `gateway_requests`, one row a request the gateway
     carried — when, the account or none, the model, the run name and the program's session or none, its input
-    and output tokens and its cost in millionths of a US dollar; `supply_reservations`, one row a reservation of a run on a platform source
-    or on organisation supply — the run, the step it was opened at, the account, the source, the unit whose
+    and output tokens and its cost in millionths of a US dollar; `supply_reservations`, one row a reservation of a run on organisation supply — the run, the step it was opened at, the account, the source, the unit whose
     supply it is for organisation supply, the consumer's reservation, its amount and the amount it was opened at, what it has covered,
     when it expires, the step last used on it and its state, `open`, `captured` or `released`; and
     `supply_settlements`, the supply outbox, one row an ask owed to the supply hook keyed by its idempotency
@@ -111,7 +109,8 @@ seeds. The other crates and the server reach the store only through it.
     is or none, its roads in order (`roads`, a JSON list, each a provider, the account where the provider holds
     logins, a model, and the effort, thinking, answer ceiling and advisor there; empty where it holds none),
     whether it is switched on, the one queue it takes work of its own from (`place`, null for a seat of no place,
-    which takes only the runs that name it) and whether it rests (`rest`, docs/role-agents.md, 「A seat at rest」), whether it is a
+    which takes only the runs that name it) and whether it rests (`rest`, docs/role-agents.md, 「A seat at rest」),
+    whether it is used in projects (`project_use`, docs/role-agents.md, 「A seat copied into a place」), whether it is a
     declaration rather than a seat (`declared`), filed then under the unit declaring it or none for the platform's,
     whether the people given an agent of it may change that agent (`editable`), the declaration a seat was given of
     or none (`declared_from`),
@@ -134,8 +133,8 @@ seeds. The other crates and the server reach the store only through it.
     (`docs/person-nodes.md`, 「An organisation's nodes」);
   - the role slots: `role_slot_requests`, one row a slot request with its lease — the account it belongs to or
     none, which says the seats it may take and the cap it counts, the one agent it asks to be
-    let in on, `agent_wanted`, where its asker named one, the place whose seats it takes where it names none,
-    `seat_place`, its title and the supervisor that asked it where its
+    let in on, `agent_wanted`, where its asker named one, the queue its run is for, whose seats or the global
+    ones it takes where it names none, `seat_place`, its title and the supervisor that asked it where its
     asker named them, the agent it was let in on, its `seat`, what it is
     bound to, the role session among it, whether the line has seen its bound run standing, and who gave it
     back —;
@@ -170,8 +169,9 @@ seeds. The other crates and the server reach the store only through it.
     item and the holder that launched the job, the agent its item named where it named one, the other repositories its item named to be lent, the checkout, the session and run it opened, the model its turn went out on, every road its turns went out on and why each was left, the
     reason it waits where no road can answer, its state, outcome and report, where its review stands — its
     stages, the stage, round and check under way, its rejections, the owner's question its work waits on and
-    whether it gave its checkout up meanwhile, and the words its due check is told with and when it came due
-    (`docs/job-review.md`) —, when the wait it has not yet told its orderer of began, when its present wait began,
+    whether it gave its checkout up meanwhile, the words its due check is told with and when it came due, and when
+    its present review wait began, was last told and was raised to the owner (`docs/job-review.md`) —, when the
+    wait it has not yet told its orderer of began, when its present wait began,
     was last told and was raised to the owner (`wait_since`, `wait_told_at`, `wait_raised_at`,
     `docs/agent-control.md`, 「A long wait is told again and raised」), whether the notice of its
     end is owed yet, whether its ended job's
@@ -181,7 +181,8 @@ seeds. The other crates and the server reach the store only through it.
     newest of its item's notes that prompt carried, and the words of the turn it carries until that turn ends, which a server that starts launches a job whose turn had not gone out again from (`docs/sessions.md`, 「A restart hands the session over」);
     `job_sessions`, one row a session a turn of a job started, with the job and when; `job_words`, one row a word
     for a job that runs — said to it or a note added to its item — with who said it, the note it came from, when
-    it was kept and when a turn of the job took it (`docs/agent-control.md`, 「Words for a running job」); and what a session carries: `session_work`, its item and results, and `session_loads`,
+    it was kept, when a turn of the job took it and which outcome — taken, waiting or kept — the job's log last
+    said of it (`docs/agent-control.md`, 「Words for a running job」); and what a session carries: `session_work`, its item and results, and `session_loads`,
     the documents loaded into it (`docs/api.md`, 「Assignments and jobs」);
   - the run ledger: `runs`, one row a run — its supervisor or its role and path, its title, its room, its `work_unit`, the
     account or unit its agent was seated on when it opened (`owner_account` and `owner_unit`, below), how deep
@@ -225,13 +226,12 @@ seeds. The other crates and the server reach the store only through it.
     many tries it took and the last one's failure, and, for a notice told once, whether it waits for the receiver to
     say a turn carried it, when the receiver first took it and how often it was told again — written as a notice is
     owed and sent until the receiver takes it (`docs/agent-control.md`, 「An item's change is told to its orderer」);
-  - the queue's reasons and its asks (`docs/agent-control.md`, 「The queue's standing, and which notices carry
-    it」 and 「A free seat asks for the top item of its place」): `queue_reasons`, one row a waiting item
+  - the queue's reasons and its asks (`docs/agent-control.md`, 「The queue's standing, and why each item waits」 and 「A free seat asks for the top item of its place」): `queue_reasons`, one row a waiting item
     (`item:<number>`) or a free agent (`agent:<name>`, its kind `idle` where it is idle) — its reason as the standing
     says it, the one word a screen has fixed words of its own for, whose
     it is (`system` or `orderer`), since when the same reason holds and when the minute pass last read it —, written
     whole by each pass; and `queue_asks`, one row an ask a seat put to its supervisor over one item — the seat, the
-    place it belongs to, the job service's question it was answered on, its state (`open` while the supervisor holds
+    item's place, the job service's question it was answered on, its state (`open` while the supervisor holds
     it, `pending` while a `start` answer waits for the machine's room or a free checkout to pass, then `launched`,
     `waiting`, `refused` or `withdrawn`), the answer it got, the sentence of why, when it was last told, and for a
     kept answer the moment the item last changed, from which its lapse is read;
@@ -245,6 +245,9 @@ seeds. The other crates and the server reach the store only through it.
   - the owner relations agency wrote to the account service: `relation_writes`, one row a tuple — its object,
     its subject and when it was written — so a removal takes back only what agency wrote
     (`docs/account-isolation.md`, 「Relations」);
+  - the pipelines a job may run: `pipelines`, one row a name — its latest version and when it was removed, if it
+    was —, and `pipeline_versions`, one row a version written — the definition of nodes and edges, who wrote it
+    (`install` or a caller) and when — never changed once written (`docs/job-review.md`, 「Stages」);
   - the settings, below.
 - **The run records are the receiver's,** not this store's: what a turn wrote down beside its run is
   kept by the receiver, beside the run it was written under (`docs/api.md`, 「Tables a consumer
@@ -303,15 +306,15 @@ seeds. The other crates and the server reach the store only through it.
     account service is named, the row keeps the value (`docs/store.md`, 「Its tables」 says which keys:
     `research_supervisor`, `deploy_flush_minutes`, `deepseek_card_secret`, `deepseek_login_secret`);
   - the queue notices' spans and sizes of `docs/api.md`, 「settings」, each under its own key, the setting's name
-    in snake case (`standing_most_items`, `standing_fresh_seconds`, `notice_retell_seconds`,
+    in snake case (`notice_retell_seconds`,
     `notice_owe_grace_seconds`, `wait_retell_seconds`, `wait_raise_seconds`, `starting_seconds`,
-    `deploy_stale_minutes`, `deploy_journal_lines`), a positive whole number, absent where the default stands;
+    `deploy_stale_minutes`), a positive whole number, absent where the default stands;
   - a hook registration that outlives a restart, `hook_kept:*` by its point, as JSON: its address and the name of
     the token file under the data root's `env/`, never the token (`docs/api.md`, 「hooks」);
   - a person's supply notice told once, `supply_told:*` by the key or login and the moment it was found refused
     (`docs/supply.md`, 「Running out mid-turn」);
   - a supervisor's reset point, `reset_point:*` (`docs/supervisors.md`, 「What the reset cuts off」);
-  - the machine watch's notes: `doctor_standing_failure`, `herdr_leftovers_told`;
+  - the machine watch's notes: `herdr_leftovers_told`;
   - the logins watch's notes: `claude_node_token_gone:*` and its notice keys;
   - a job's road and its stop: `job_route_block:*`, `job_stop:*`;
   - the queue's notices (`docs/agent-control.md`, 「A free seat asks for the top item of its place」,

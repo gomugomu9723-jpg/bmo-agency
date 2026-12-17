@@ -158,6 +158,8 @@ never the model's name.
   one.
 - **Whether it keeps its research:** on or off, kept for the caller that sends a search or a browse out and
   reads it; agency acts on neither.
+- **Whether it is a reranker:** `reranker`, on or off, off unless named. A registration marked as one is served
+  on the gateway's rerank route (「A reranker」 below).
 - **Its most runs at once:** `mostRuns`, a whole number from 1, or none, which means no number of its own. It is
   how many turns its engine serves at once, and it holds work back in three places, none of which ends a run.
   Each counts turns going out on the model, never jobs that merely stand: a job under review, resting on its
@@ -198,7 +200,7 @@ never the model's name.
   supply」; `docs/api.md`, 「Who a caller acts for」). Such a service stands on its own, apart from the
   deployment, and is registered at its own address with the key it issued to the deployment. An
   owned registration is served to its owner's call key alone; a registration filed
-  under a unit is no one's personal supply and no platform source — it is the unit's organisation supply, which
+  under a unit is no one's personal supply — it is the unit's organisation supply, which
   the walk that takes a unit's things takes with its keys, Claude accounts and members, for the people of the
   unit's path alone (`docs/supply.md`, 「Organisation supply」); none is owned until the owner names one.
 - **Nothing else of a run's prompt:** what a run on it is told is its line's, and an agent's base prompt is
@@ -463,6 +465,24 @@ never the model's name.
   demand, or the engine failing the request — and then as a registered model that does not answer (「When a
   registered model does not answer」 below), never because nothing stood when it asked.
 
+### A reranker
+
+A reranker is an engine that scores documents against a query, such as a cross-encoder vLLM serves on its
+`/v1/rerank` route. It is registered as any other model, and marked:
+
+- **Registered:** `POST /models` with `"reranker": true`, or a change with `"reranker": true` on an existing
+  registration (`PATCH /models/{modelKey}`, or the registry's `save`). Its address is the engine's
+  OpenAI-compatible base with `/chat/completions` after it, as every address is held to, such as
+  `http://<host>:<port>/v1/chat/completions`; its model is the name the engine serves the reranker under.
+- **Served:** the gateway's table puts it up as `hosted_vllm/<model>` at the address without its
+  `/chat/completions`, with no chat template settings, since LiteLLM serves no rerank on an `openai/` entry.
+  LiteLLM asks a `hosted_vllm/` entry at `<base>/rerank`, so the engine is asked at `<host>:<port>/v1/rerank`.
+- **Asked:** `POST /v1/rerank` or `/rerank` on the gateway, naming the registration as its model with a
+  `query` and its `documents`; the answer is the engine's results, each document's `index` and
+  `relevance_score`, best first.
+- **Read before the mark is migrated:** a store not yet holding the mark reads every registration as no
+  reranker, so the gateway keeps serving the registry while a deployment migrates.
+
 ## What leaves the machine
 
 - **A registration sends its runs to its addresses,** wherever the owner points them: an address off
@@ -585,8 +605,7 @@ never the model's name.
   (「Personal members」). **What stands filed under a unit answers the unit's people's runs:** a request naming
   it, or `<name>@<node>` of it, goes on under the call key of an account holding an open reservation naming that
   unit, as the unit's key variants do (「Personal members」 below), and under no other key, the gateway's own
-  among them — a unit's model is its organisation supply, never a platform source (`docs/supply.md`, 「Owned
-  supply」). Every route that lists or describes models — `/v1/models`, `/models` and LiteLLM's
+  among them — a unit's model is its organisation supply (`docs/supply.md`, 「Owned supply」). Every route that lists or describes models — `/v1/models`, `/models` and LiteLLM's
   model information routes — leaves it out under a call key it does not answer: a name filed under a unit stands
   in the lists of the keys holding an open reservation naming that unit alone, and a person's key variant in its
   own key's list alone. The gateway's own key lists the
@@ -679,6 +698,9 @@ never the model's name.
   - A request with no tools, on the chat completions path and the model list.
   - A request for vectors, on the embeddings route: a caller that searches by meaning embeds its texts on a
     registration whose engine is an embedding model.
+  - A request to rerank, on the rerank route, `/v1/rerank` or `/rerank`: the front takes it as it takes one for
+    vectors, and a registration marked as a reranker answers it (「A reranker」 above). LiteLLM serves no rerank
+    on an `openai/` entry, so no registration left unmarked answers one.
   - A caller off the machine, through a public door: a reverse proxy may stand in front of the gateway's
     loopback port — the deployment's nginx serves it under `/llm/` — and hands every request through as
     it stands. The proxy checks nothing; the gateway's own key, checked at the front, is the only door.
@@ -699,20 +721,33 @@ never the model's name.
   is started again on another free port, a few times at most. Where no listener's holder can be read, the
   answer is taken as the child's. The table names each key by a variable
   the launcher sets from the key's file in that child's environment alone, and never a key; the child's
-  environment holds nothing else but its `PATH`, its `HOME` and the front's own address, `LLM_GATEWAY_FRONT`, which
-  the costs hook hands each request's cost to.
+  environment holds nothing else but its `PATH`, its `HOME`, the front's own address, `LLM_GATEWAY_FRONT`, which
+  the costs hook hands each request's cost to, and LiteLLM's three upstream connection bounds below.
+  - The unit opens the gateway's open-file soft limit far above its working set (`LimitNOFILE=65536:1048576`
+    in `deploy/bmo-llm-gateway.service`), and the launcher raises its own soft limit to its hard limit before it
+    starts any child, so a launcher started outside the unit hands its children the same ceiling.
+  - LiteLLM's upstream HTTP connection pools are bounded through its environment variables
+    `AIOHTTP_CONNECTOR_LIMIT`, `AIOHTTP_CONNECTOR_LIMIT_PER_HOST` and `AIOHTTP_KEEPALIVE_TIMEOUT`, set from
+    `policy/gateway.toml` (`upstream_connections`, `upstream_connections_per_host`,
+    `upstream_keepalive_seconds`): without them LiteLLM leaves up to 1000 connections open across hosts and 500
+    to one host for 120 seconds, so a burst of requests opens hundreds of descriptors in the child and threads
+    in the engine it asks. The bound caps both pools, and idle connections close soon after the burst.
+  - An address a custom provider laid is asked with the provider's headers beside its key, every request to it
+    alike (`docs/providers.md`, 「The form」); a model's own address carries none.
   - A registry not settled yet reads as nothing to serve for now, and is read again at the next beat.
     A launcher with no store address named at all does not start.
   - A child is ready once its readiness check answers, however long it takes to come up; one that ends
     first is given up, and the child serving goes on serving.
-  - A child is stopped by asking it to end and waiting until it has.
+  - A child is stopped by asking it to end and waiting for the stop span (`policy/gateway.toml`,
+    `stop_seconds`); one still standing then is killed and waited for, so a child that hangs its own stop holds
+    neither the launcher's stop nor the place of the child that took over its table.
   - Tables left by a launcher that ended without stopping its children are removed as it starts.
 - **The launcher is the front:** it listens on the gateway's loopback port itself and streams every
   request through to the child it serves from, and every answer back, as they stand, but for the model a
   request naming a registration alone is sent under, `<name>@<node>` of the address the front chose for it.
-  Of a request on the chat completions path, the embeddings route or the Messages route it reads the model the
-  body names, and nothing else; of an answer it reads only whether it is streamed, by its content type
-  `text/event-stream`. It counts the requests in hand through each child.
+  Of a request on the chat completions path, the embeddings route, the rerank route or the Messages route it
+  reads the model the body names, and nothing else; of an answer it reads only whether it is streamed, by its
+  content type `text/event-stream`. It counts the requests in hand through each child.
   - The hop-by-hop headers are not handed on either way, a request asks for its answer unencoded, and an
     answer's content-encoding is not handed back.
   - A request that comes before any table stands — a gateway just started, whose first child is still
@@ -724,9 +759,9 @@ never the model's name.
   - A caller that leaves closes the front's connection to the child and its place among the requests in
     hand; LiteLLM still holds the node until the node has answered.
 - **A request on an engine standing nowhere asks for its card,** as a translation's request does (「An
-  engine the arbiter stands」 above). A request on the chat completions path, the embeddings route or the
-  Messages route that names a registration naming a card service, or `<name>@<node>` of one, under a name
-  the table it would be served from holds no entry for, is not handed to LiteLLM, which would answer it
+  engine the arbiter stands」 above). A request on the chat completions path, the embeddings route, the rerank
+  route or the Messages route that names a registration naming a card service, or `<name>@<node>` of one, under
+  a name the table it would be served from holds no entry for, is not handed to LiteLLM, which would answer it
   with an unknown model:
   - The front asks the master for one card of the registration's card service, with the gateway's door as
     the demand's shown reference and nothing more; for a pinned `<name>@<node>` the master still chooses
@@ -856,6 +891,12 @@ never the model's name.
     request's template words in place of its entry's whole; which settings are sent and their bounds are
     the caller's (`docs/supervisors.md`, 「Its generation settings」), and the hook keeps no list. A request with no such header is
     asked with the program's own values.
+  - **A run's thinking budget is carried from its header into the request.** A run whose road names a
+    thinking budget sends it in `x-bmo-thinking-budget` on every request, and the thinking hook writes it
+    into the chat request as `reasoning_budget_tokens`, the field an engine reads, where the request thinks;
+    an Anthropic-compatible address has it written into its `thinking` choice as `enabled` with
+    `budget_tokens` instead. A request naming no budget carries neither field, so a road naming none runs as
+    it did.
   - **Past thinking goes where the template is told it goes.** A request whose template words name
     `preserve_thinking` off has the thinking of every answer before its last question taken out before
     routing, so the program's history carries no more of it than the template renders; a request naming
@@ -900,16 +941,12 @@ never the model's name.
   reads — is refused 403 to a call key before it reaches the child, and stays the gateway's own key's.
 - **The front names the payer to the child:** it sets `x-bmo-payer` to the account a call key is, or
   `platform` for the gateway's own key, in place of any the caller sent.
-- **A person's call key reaches platform supply only on a reservation.** A request on a call key naming a
-  model that is neither one of that person's personal members nor a member or registration they own is
-  answered `402` with the code `no-supply` and the type `insufficient_quota` unless the account holds an open
-  platform reservation in the store, read as the call keys are: on the beat, and once more on a miss. With no
-  supply hook registered no reservation is ever opened (`docs/supply.md`, 「Choosing a source as a run
-  starts」), so a call key reaches nothing of the platform's.
-- **Each reservation opens what it names and nothing else.** A reservation naming a unit opens its account's
-  runs of that unit's names and no others: it is no platform reservation, so a run of that account's on a
-  platform name is still refused for want of supply, and a platform reservation is no unit's, so it opens no
-  run of a unit's name (「An owned member or registration answers its owner alone」 above).
+- **No call key reaches what no one owns.** A request on a call key naming a model no person and no unit owns,
+  the platform's own, is answered `402` with the code `no-supply` and the type `insufficient_quota`, and no listing
+  under a call key names one: the deployment's own runs alone reach the platform's functions, on the gateway's
+  own key (`docs/supply.md`, 「The sources」).
+- **A reservation opens what it names and nothing else.** A reservation naming a unit opens its account's runs of
+  that unit's names and no others (「An owned member or registration answers its owner alone」 above).
 - **What a request costs is recorded.** A hook of the gateway's own, `costs`, reads the cost of each request
   that ends, answered or failed — the provider's own word where its answer's usage names one, as OpenRouter's
   does, else LiteLLM's price of it — with its model, its tokens, its payer, the run name its `x-bmo-run`
@@ -1247,7 +1284,8 @@ never the model's name.
   - **Thinking is an effort word:** a run with thinking on is sent `medium`, which Claude Code sends as
     `thinking` of type `adaptive`; one with it off is sent `low` with its thinking tokens at zero, so it
     names no thinking at all. The gateway carries either to the backend. Whether a run thinks is its
-    order's entry's thinking where that names one, and the registration's thinking default otherwise.
+    order's entry's thinking where that names one, and the registration's thinking default otherwise. A
+    road's `thinkingBudget` rides beside the word, in the `x-bmo-thinking-budget` header above.
   - **Sampling is the run's own:** a run that names sampling settings — a supervisor's pieces-shaped turn, from
     its generation settings, and a job on a repository's pinned registration, from the repository's
     sampling — sends them in the Anthropic custom

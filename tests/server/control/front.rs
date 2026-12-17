@@ -8,18 +8,17 @@ fn every_route_is_answered_once() {
 }
 
 #[test]
-fn the_boundary_s_routes_are_linked_in() {
-  let mut linked: Vec<String> =
-    moved_routes().map(|route| route_name(&route.method(), route.path())).collect();
-  let mut stated: Vec<String> = agency_server::openapi::OPERATIONS
+fn every_route_of_the_service_is_one_the_document_states() {
+  let stated: Vec<String> = agency_server::openapi::OPERATIONS
     .iter()
     .map(|operation| format!("{} {}", operation.method, operation.path))
     .collect();
+  let unstated: Vec<String> = moved_routes()
+    .map(|route| route_name(&route.method(), route.path()))
+    .filter(|route| !stated.contains(route))
+    .collect();
 
-  linked.sort();
-  stated.sort();
-
-  assert_eq!(linked, stated);
+  assert_eq!(unstated, Vec::<String>::new());
 }
 
 #[test]
@@ -32,10 +31,8 @@ fn the_committed_document_is_what_the_code_generates() {
 
 #[test]
 fn the_harness_plugin_lists_exactly_the_document_s_tools() {
-  let listed: Vec<&str> = agency_server::mcp::tools(Some("chat-agent"), None)
-    .iter()
-    .map(|tool| tool.name)
-    .collect();
+  let listed: Vec<&str> =
+    agency_server::mcp::tools(Some("chat-agent")).iter().map(|tool| tool.name).collect();
   let document = agency_server::openapi::openapi();
   let stated: Vec<&str> = document["x-tools"]
     .as_array()
@@ -50,6 +47,7 @@ fn the_harness_plugin_lists_exactly_the_document_s_tools() {
       "file_item",
       "rewrite_item",
       "stop_job",
+      "move_job",
       "review_job",
       "agent_road_add",
       "agent_road_set",

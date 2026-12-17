@@ -8,19 +8,21 @@ pub mod json;
 pub mod lines;
 pub mod pane_calls;
 pub mod prune;
+pub mod reads;
 pub mod secrets;
 pub mod spans;
 
 use std::path::Path;
 
+use axum::http::StatusCode;
 use policy::deployment::DEPLOYMENT;
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use sha2::Digest;
 use store::{one, run};
 
-use self::codex::{CodexChanges, Waiting, codex_lines, rollout_lines, stream_paths};
+use self::codex::rollout_lines;
 use self::json::Json;
-use self::lines::{Line, record_lines, stream_lines};
+use self::lines::{Line, record_lines};
 use self::pane_calls::PaneCalls;
 use self::secrets::{MASKED_VALUE, mask_secrets, reads_secret_file};
 use self::spans::{JobSpan, SpanTally};
@@ -110,9 +112,9 @@ async fn filed<C: sea_orm::ConnectionTrait>(db: &C, values: Vec<sea_orm::Value>)
          ("agent", "run", "chat_id", "at", "kind", "name", "parent", "ref", "truncated", "text",
           "job_id", "sequence", "source", "source_event", "source_block", "source_id", "state",
           "upstream_truncated", "detail_complete", "detail_length", "metadata_length", "detail", "metadata",
-          "agent_kind")
+          "agent_kind", "stage")
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-         $24)
+         $24, $25)
        RETURNING "id""#,
     values,
   )
@@ -129,13 +131,14 @@ pub struct RunLog {
   appended: u64,
   source_event: i64,
   // The record a job's Codex run writes its changes into, once its stream has named its thread.
-  codex: Option<CodexChanges>,
   // Whether the log keeps what each run was launched with whole, its prompts uncut.
   keeps_launch: bool,
   // The calls a pane program's record says began and has not yet said settled.
   pane_calls: PaneCalls,
-  // Whether a job's lines were put under the agent its item names, read once before its first line.
-  agent_named: bool,
+  // Whether what a job's row says of its lines, the agent its item names and the stage it works, was read, once
+  // before its first line.
+  job_read: bool,
+  stage: Option<i64>,
 }
 
 /// What a line keeps of its text: the first `limit` characters, counted as the store counts them, and
@@ -155,10 +158,10 @@ impl RunLog {
       opened_secrets: std::collections::HashSet::new(),
       appended: 0,
       source_event: 0,
-      codex: None,
       keeps_launch: false,
       pane_calls: PaneCalls::default(),
-      agent_named: false,
+      job_read: false,
+      stage: None,
     }
   }
 
@@ -206,19 +209,21 @@ impl RunLog {
 
     // A job's lines stand under the agent its item names, the one doing the work, not the checkout it runs in
     // (docs/run-records.md, 「Agent log」); a job that names none keeps the name it was opened under.
-    if let (Some(job), false) = (job_id, self.agent_named) {
-      let named = one(db, r#"SELECT "item_agent" FROM "jobs" WHERE "id" = $1"#, vec![job.into()])
-        .await?
-        .and_then(|row| row.try_get::<Option<String>>("", "item_agent").ok().flatten())
-        .filter(|agent| !agent.trim().is_empty());
+    // Each also carries the stage of the item's plan this writer's turn works, by the run ledger's rule.
+    if let (Some(job), false) = (job_id, self.job_read) {
+      let named = crate::job_facts::agent_of(db, job).await?.filter(|agent| !agent.trim().is_empty());
 
       if let Some(agent) = named {
         self.target.agent = agent;
         self.target.kind = AgentKind::Role;
       }
 
-      self.agent_named = true;
+      self.stage = crate::job_facts::stage_worked(db, job)
+        .await
+        .map_err(|why| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "store-failed", why))?;
+      self.job_read = true;
     }
+
     let own = match line.kind {
       "tool" | "tool-result" => Some(MAX_TOOL_CHARS),
       "prompt" if !self.keeps_launch => Some(MAX_PROMPT_CHARS),
@@ -267,6 +272,7 @@ impl RunLog {
         detail.clone().into(),
         metadata.clone().into(),
         self.target.kind.column().into(),
+        self.stage.into(),
       ]
     };
 
@@ -483,169 +489,10 @@ impl RunLog {
     }
   }
 
-  /// What a run printed on its stream as it printed it, each line read as the event it is and filed under the
-  /// road it went out on, every event counted; the lines written, for whoever watches the run go.
-  pub async fn feed_stream(
-    &mut self,
-    db: &DatabaseConnection,
-    printed: &[String],
-    source: &str,
-  ) -> Vec<Line> {
-    let mut written = vec![];
-
-    for printed in printed {
-      let trimmed = printed.trim();
-
-      if !trimmed.starts_with('{') {
-        continue;
-      }
-
-      // A line that is not JSON is no event, and neither is the broken tail of a run that was killed.
-      let Some(event) = Json::parse(trimmed) else { continue };
-
-      self.source_event += 1;
-      self.tally.see(&event);
-
-      for line in stream_lines(&event) {
-        let line = Line {
-          source: Some(source.to_owned()),
-          source_event: Some(self.source_event),
-          ..line
-        };
-
-        self.write(db, line.clone()).await;
-        written.push(line);
-      }
-    }
-
-    written
-  }
-
-  /// What a run of `codex exec` printed, each line read as the event it is and filed under the road it went
-  /// out on; where the log is a job's, each change's diffs are read off the thread's record under `sessions`,
-  /// at once where it holds them and filled in once it does.
-  pub async fn feed_codex(
-    &mut self,
-    db: &DatabaseConnection,
-    records: &[String],
-    source: &str,
-    sessions: &Path,
-  ) {
-    for record in records {
-      let trimmed = record.trim();
-
-      if !trimmed.starts_with('{') {
-        continue;
-      }
-
-      let Some(event) = Json::parse(trimmed) else { continue };
-
-      self.source_event += 1;
-      self.codex_started(&event, sessions);
-
-      for line in codex_lines(&event) {
-        let line = Line {
-          source: Some(source.to_owned()),
-          source_event: Some(self.source_event),
-          ..line
-        };
-
-        self.write_codex(db, line).await;
-      }
-
-      self.settle_codex(db).await;
-    }
-  }
-
-  /// The diffs of the changes written before the record held them, filled in where it holds them by now.
-  pub async fn settle_codex(&mut self, db: &DatabaseConnection) {
-    let Some(changes) = self.codex.as_mut() else { return };
-
-    for (held, diffs) in changes.settle() {
-      let metadata = with_diffs(held.metadata, diffs).stringify();
-      let filled = run(
-        db,
-        r#"UPDATE "agent_log" SET "metadata" = $1, "metadata_length" = $2 WHERE "id" = $3"#,
-        vec![metadata.clone().into(), (metadata.chars().count() as i64).into(), held.id.into()],
-      )
-      .await;
-
-      if let Err(why) = filled {
-        eprintln!("{}: a line's metadata: {why}", self.target.agent);
-      }
-    }
-  }
-
-  // The thread a job's Codex run is on, whose record its changes are read off.
-  fn codex_started(&mut self, event: &Json, sessions: &Path) {
-    if self.target.job_id.is_none() || event.get("type").and_then(Json::as_str) != Some("thread.started") {
-      return;
-    }
-
-    let Some(thread) = event.get("thread_id").and_then(Json::as_str) else { return };
-
-    self.codex.get_or_insert_with(|| CodexChanges::new(sessions.to_owned())).started(thread);
-  }
-
-  // A line of a Codex run, a change's result carrying the diffs the record holds of it.
-  async fn write_codex(&mut self, db: &DatabaseConnection, line: Line) {
-    let item = line.metadata.as_ref().and_then(|metadata| metadata.get("item"));
-    let paths = item
-      .filter(|item| {
-        line.kind == "tool-result" && item.get("type").and_then(Json::as_str) == Some("file_change")
-      })
-      .and_then(stream_paths);
-    let (Some(paths), Some(changes)) = (paths, self.codex.as_mut()) else {
-      self.write(db, line).await;
-      return;
-    };
-    let metadata = line.metadata.clone().unwrap_or(Json::Object(vec![]));
-
-    match changes.take(&paths) {
-      Some(diffs) => {
-        self
-          .write(
-            db,
-            Line {
-              metadata: Some(with_diffs(metadata, diffs)),
-              ..line
-            },
-          )
-          .await;
-      }
-      None => {
-        if let Some(id) = self.write(db, line).await
-          && let Some(changes) = self.codex.as_mut()
-        {
-          changes.wait(Waiting {
-            paths,
-            id,
-            metadata,
-          });
-        }
-      }
-    }
-  }
-
   /// Where the run's time went, as far as its lines have got.
   pub fn spans(&self) -> Vec<JobSpan> {
     self.tally.spans()
   }
-}
-
-// A change's metadata with the diffs of the files it changed beside it.
-fn with_diffs(metadata: Json, diffs: Vec<Json>) -> Json {
-  let mut fields = match metadata {
-    Json::Object(fields) => fields,
-    _ => vec![],
-  };
-
-  match fields.iter_mut().find(|(name, _)| name == "fileDiffs") {
-    Some((_, held)) => *held = Json::Array(diffs),
-    None => fields.push(("fileDiffs".to_owned(), Json::Array(diffs))),
-  }
-
-  Json::Object(fields)
 }
 
 // What a line that is no job's keeps of its writer's metadata: the request its message answers, which a reader of

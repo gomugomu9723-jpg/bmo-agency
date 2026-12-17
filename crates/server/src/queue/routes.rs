@@ -123,8 +123,12 @@ pub async fn worker_selections(
   let mut selections = vec![];
 
   for entry in &role.order.entries {
-    if provider_enabled(db, &entry.provider).await.map_err(|refused| Unrouted(refused.error))? {
-      selections.push(format!("{}::{}", entry.provider, entry.model));
+    let selection = format!("{}::{}", entry.provider, entry.model);
+
+    if !selections.contains(&selection)
+      && provider_enabled(db, &entry.provider).await.map_err(|refused| Unrouted(refused.error))?
+    {
+      selections.push(selection);
     }
   }
 
@@ -398,30 +402,4 @@ pub async fn standing_block(
     reason,
     kind,
   }))
-}
-
-/// Whether an item has a route to run on now: some selection its job may go out on that is not
-/// blocked. A walk that could not be read is no route.
-pub async fn item_route_open(
-  judging: Judging<'_>,
-  machine: &Machine,
-  model: Option<&str>,
-  worker: Option<&str>,
-  now_ms: i64,
-) -> bool {
-  let Ok(candidates) =
-    job_route_candidates(judging.db, machine, Some(model.unwrap_or("auto")), worker).await
-  else {
-    return false;
-  };
-
-  for selection in candidates {
-    match route_blocked(judging, &selection, now_ms).await {
-      Ok(false) => return true,
-      Ok(true) => {}
-      Err(_) => return false,
-    }
-  }
-
-  false
 }

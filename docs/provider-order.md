@@ -15,7 +15,7 @@ person's run goes out inside its road is `docs/supply.md`.
 ## A supply source is an axis inside a road
 
 - **A run of a person takes a supply source as it starts,** a platform administrator's as any other's: the person's own
-  credential, a platform source the supply hook reserves, or none (`docs/supply.md`). The source never moves a
+  credential, their organisation's that the supply hook reserves, or none (`docs/supply.md`). The source never moves a
   run to another provider or model: a source holding no credential for the road's provider is passed over, and
   one that runs out hands the run to the next source on the same road.
 - **A source with nothing left is a road that cannot take the run:** a supervisor's turn fails with the
@@ -25,7 +25,7 @@ person's run goes out inside its road is `docs/supply.md`.
 
 - **A road names one provider and what the row runs on there:**
   - the credential it goes out on, or none: on a provider that holds logins one account of the provider's
-    registered accounts by its id (`docs/cache-fallback.md`, 「The accounts are registered, never walked」); on a
+    registered accounts by its id (`docs/cache-fallback.md`, 「The accounts are registered; a road's logins carry a turn」); on a
     gateway road one key of that road, a row of personal supply, by `key:<row>` (`docs/supply.md`, 「A road naming
     a credential」); none on the registry's provider;
   - the model, one the provider holds (「Models a provider holds」 below);
@@ -50,21 +50,26 @@ person's run goes out inside its road is `docs/supply.md`.
   hold the same provider and model on several accounts, and roads of different providers between them, as
   a subscription login, then an API key, then another login, then another key.
 - **A run goes out on the first road of its list that can take it now** (「Whether a road can answer」 below),
-  judged from the top as the run starts. A road that cannot take it for a clear reason — read before anything
+  judged from the top as the run starts. A supervisor's list is walked from its road in use and then from the top
+  (`docs/supervisors.md`, 「What a supervisor row holds」). A road that cannot take it for a clear reason — read
+  before anything
   goes out, or a turn its provider refused for the credential or a limit (「A road that fails」) — is passed
   over for the next; a road that cannot take it for anything else is waited for, never left
   (`docs/role-agents.md`, 「An agent's roads」).
-- **The list is the whole of what moves a run.** Nothing walks from one account to another by itself: a run on
-  an account that stops answering goes on on the next road of its list that can, and where none can, it fails
-  or waits as its row's line says.
+- **The list is the whole of what moves a run.** A run walks only the logins its roads offer: a run on a login
+  that stops answering is carried by the next login its road offers — on a road naming no account, the next of
+  its person's own logins in their supply's order (`docs/cache-fallback.md`, 「The accounts are registered; a
+  road's logins carry a turn」) — then by the next road of its list that can, and where none can, it fails or
+  waits as its row's line says.
 - **Roads that follow each other on one provider and model are one run's to walk.** A run goes out on a road and,
   where its account fails under it for a clear reason, goes out again at once on the next road of its list where
   that road names the same provider, model, effort, thinking and advisor on another account, as a list of logins
   and keys of one provider is meant to be walked. A road of another provider or model is taken by a job's next
   turn (「A road that fails」), never inside the same run. A supervisor's turn walks none: its next turn stands on
-  the first road of its list that answers (`docs/supervisors.md`).
-- **The list is judged from the top every time,** so a row returns to its first road as soon as that road can
-  answer again, and a supervisor's session moves back through its handoff as it moved away.
+  the first road of its walk that answers (`docs/supervisors.md`).
+- **The list is judged from the top every time,** so a row returns to the head of its walk — its first road, or a
+  supervisor's road in use — as soon as that road can answer again, and a supervisor's session moves back through
+  its handoff as it moved away.
 - **A supervisor always holds one road at least.** An agent may hold none and follow the supervisor that asks it
   (「Runs on another's road」 below).
 - **The first road stands for the row where one is read alone:** a listing, a screen or a caller that reads a row's
@@ -119,7 +124,7 @@ person's run goes out inside its road is `docs/supply.md`.
   default of the gateway member or the registration the model is, which is read beside the model
   (「Models a provider holds」); a model of the Claude CLI's or the Codex CLI's catalogue states none, and its
   thinking is the line's own.
-- **A supervisor's turn goes out on the first road of its list that can take it,** and where none can it fails at
+- **A supervisor's turn goes out on the first road of its walk that can take it,** and where none can it fails at
   once and says why. The turn ends failed with one sentence for each road of its list: the road, its reason, the moment it reopens where a window names one, and what a person does
   where only a person can reopen it — an account waiting for a person with the sign-in command and that
   account's own configuration directory, a spent balance where its provider's member says it is topped up.
@@ -155,9 +160,9 @@ person's run goes out inside its road is `docs/supply.md`.
   `invalid_request` and `max_output_tokens`. The run ends failed with that error. A 400 whose words say the key
   itself cannot be used as it is — the Anthropic API's key that is not scoped to a workspace — is no request's
   shape but the credential's, and reads as a refused credential.
-- **No account is walked:** a run that fails on its road's account rests that account as the failure says
-  (`docs/cache-fallback.md`, 「The account judgement」) and goes on on the next road of its list, never on another
-  account the road does not name.
+- **No account outside the road is walked:** a run that fails on its road's account rests that account as the
+  failure says (`docs/cache-fallback.md`, 「The account judgement」) and is carried by the next login the road
+  offers, then by the next road of its list, never by an account the road does not offer.
 - **A road a turn left for its provider's failure is blocked for a while,** with the failure's kind and words:
   a job's turn leaves the road it moved off as it goes on to the next, and a role session's turn leaves the one
   it went out on. A minute for an outage — a server error, a refused connection, or a failure no kind is read off —,
@@ -276,7 +281,7 @@ person's run goes out inside its road is `docs/supply.md`.
 
   | Provider | Levels | Thinking off | Thinking on |
   |---|---|---|---|
-  | Claude Code | those the model's catalogue entry names, every level where it names none | `MAX_THINKING_TOKENS=0` | the line's own |
+  | Claude Code | those the model's catalogue entry names, every level where it names none | `MAX_THINKING_TOKENS=0` | the line's own, or the road's `thinkingBudget` |
   | Codex | `none` to `ultra`, as the CLI's own reasoning effort | effort `low` | the line's own |
   | OpenRouter | `low` to `xhigh`, as the backend's effort through Claude Code's effort word | reasoning off | the line's own |
   | DeepSeek | `low` to `max`, as the backend's effort through Claude Code's effort word | effort `none`, reasoning off | the model's own |
@@ -286,6 +291,16 @@ person's run goes out inside its road is `docs/supply.md`.
   pieces-shaped turn and a role's run alike, so the row above is the word the run goes out with: a DeepSeek road
   that turns thinking off goes out at `none`, a Codex one at `low`, a registered one at `no-thinking` and one that
   turns it on at `thinking`; on Claude Code the switch is the program's environment, whatever the word.
+- **A road may cap the tokens its thinking spends** with `thinkingBudget`, a whole number above zero; none
+  leaves the program's own. Each provider answers for itself whether its program reads such a cap
+  (`takes_thinking_budget`). On Claude Code its cap is `MAX_THINKING_TOKENS`: a road naming none leaves the
+  process environment's value standing, and a road that turns thinking off sends `0` however its budget
+  reads. A run on a registered model sends its budget to the gateway in the `x-bmo-thinking-budget` header,
+  and the gateway's thinking hook writes it into the model request as `reasoning_budget_tokens`, or into an
+  Anthropic-compatible address's thinking choice (`docs/own-llm.md`, 「The gateway」). A budget on any other
+  provider is refused as the road is written: its own transport names no cap, and the gateway writes one only
+  for the registry's provider. A budget names a run's thinking on where its road names no switch, as an effort
+  does.
 - **A level the road's model does not take is refused as the road is written,** and a road written before
   the model's catalogue named its levels runs at the provider's default for that run.
 - **What a run went out with is what its record, its session's key and its prefix digest carry,** so a

@@ -53,6 +53,8 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
   <base checkout>` adds one — `--label` names what the console and the agent list show it by, and `--umbrella`
   marks it an umbrella — and `bmo repository remove <name>` takes one away; each asks the same route and prints
   what it wrote or the route's refusal, and the checkout and the deploy tree on disk stand as they were.
+  `bmo repository list`, `show <name>` and `set <name> --set field=value` read and change them. A supervisor's
+  session runs these with its session token, holding no control token.
 - **A repository keeps no log of its own.** It is a place, so what ran in it is its jobs' runs, each with its
   own log; its jobs are listed by repository, newest first, and a screen shows the log of its job going, else
   of its latest.
@@ -66,6 +68,17 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
   they ask is refused 403 `repositories-withheld`, whatever their console section grants. Where the account
   service does not answer, the change is refused 503 `access-unchecked`. The owner's and the deployment's own
   calls are bound by none of it. A removal is no member's, whatever the chain says (「Removing a repository」).
+- **A supervisor's session adds a repository for its account.** A run's session token adds one only where it is
+  the token of a supervisor of an account; any other, a job's or a seat's among them, is refused 403
+  `addition-withheld`. The add acts for that account, needs `repositories.manage` as its own add does, and files
+  the row under it, so work is filed on the repository at once. It names the repository's name, path, label and
+  umbrella alone. Its path, links followed, stands on the account's own ground (`docs/account-isolation.md`,
+  「Every other account reaches its own ground」), else 403 `path-outside-ground`; a platform administrator's
+  account names any path.
+- **A supervisor's session changes its account's repositories.** The same token changes one as that account's
+  change in the console is judged, naming `path`, `label`, `umbrella`, `preamble` and `rules` alone, a path
+  judged as the add's. Every other field is the console's, `devCommand` and `prefixDocuments` among them, since
+  agency runs the one and reads the other as its own user, outside the account's isolation.
 
 ## Removing a repository
 
@@ -107,8 +120,8 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
   (`docs/api.md`, 「Who a caller acts for」), so a head sets every field of the unit's repository from the
   console's organisation screen as the owner does from the repository tab.
 - **Only the people of its path work on it:** a holder's work stands on it only where the holder is a person
-  whose chain runs through the unit, read off the chain afresh, so no other account's agents and none of the
-  platform's work there; anything else is refused 403 `foreign-repository` as every crossing of sides is
+  whose chain runs through the unit, read off the chain afresh, so no other account's agents and no work of no
+  account there; anything else is refused 403 `foreign-repository` as every crossing of sides is
   (`docs/api.md`, 「A repository takes the work of its own side alone」).
 - **An account or a unit removed for good takes the repositories filed under it** as a removal takes one, its node
   and support checkouts' rows with it, and is refused while a job holds a checkout of one (`docs/api.md`, 「owners
@@ -131,11 +144,10 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
 
 ## A job
 
-- **A job is one run of an item in a repository.** The item names the repository its work belongs to and
-  may name the role it runs as; where it names none, the role is `worker` (`policy/roles.toml`). Any role the
-  store holds may be named, free choice, and the run holds that role's prompt, bundles, order and cap. An
-  item whose work changes a repository's code names `coder`; one that names no role stays `worker`
-  (`docs/agent-roles.md`, 「The coder role」).
+- **A job is one run of an item in a repository.** The item names the repository its work belongs to. The plan's
+  stages run as the scout, the coder and the verifier (`policy/job-review.toml`); an item may name another agent
+  or model for a stage, and its `role` label is checked but no longer chooses a stage's role. A job whose plan
+  names no stage runs as `worker` (`docs/agent-roles.md`, 「The coder role」).
 - **A job goes out when an agent of its role is free** (`docs/role-slots.md`) and the machine has room; it
   is handed a checkout of its own whatever else runs in its repository (`docs/worker-slots.md`, 「A checkout
   for every launch」). Jobs on three repositories, or three jobs on one, whose role has two agents switched on
@@ -158,22 +170,37 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
 
 ## An agent an item names
 
-- **Every item names the agent its job runs on, or the model and the role it runs on.** The label
-  `agent=<name>` names an agent of any role as the agency registers it (`docs/role-agents.md`); the labels
-  `model=<model>` and `role=<role>` name a model and the role whose agents run it. The supervisor that files the
-  item names them, and may change them before it launches it, choosing from what it has learned of the work and
-  of its agents, unless the owner named them himself. The agent it names is one the launch may take, as a
-  candidate for a model is, and an agent on another account's seat is refused 422 `seat-refused`
-  (`docs/role-agents.md`, 「Which agent a run takes」). The job runs as its agent's role, goes out on that
-  agent's road — its provider, model and effort — and is let in on that agent alone, waiting for it however
-  long none of its roads can answer, never on another agent of the role and never on a road the agent does not
-  hold: the first of its roads that can take it, a later one only where those above cannot answer for a clear
-  reason (`docs/role-agents.md`,
-  「An agent's roads」). Its slot ask
-  belongs to that agent's account (`docs/role-slots.md`, 「Accounts」) and its run stands on that agent's home
-  node (`docs/role-agents.md`, 「What an agent is」). Where the named agent leaves the register, moves to
-  another role or to an account the ask cannot belong to, the job is ended failed at once with that reason in
-  its report, and never left waiting in `starting` on a seat that can never open.
+- **Every job's first stage runs as the scout unless the item names its own agent or model.** The plan's stages
+  run as the scout, the coder and the verifier (`policy/job-review.toml`). The label `agent=<name>` names an agent
+  of any role as the agency registers it (`docs/role-agents.md`); `model=<model>` names a model. The item's own
+  `agent` and `model` name the investigation stage alone; the `role` label is still checked but no longer chooses
+  the run's role, which is the stage's. The supervisor that files the item names them, and may change them before
+  it launches it, choosing from what it has learned of the work and of its agents, unless the owner named them
+  himself. The agent it names is one the launch may take, as a candidate for a model is, and an agent on another
+  account's seat is refused 422 `seat-refused` (`docs/role-agents.md`, 「Which agent a run takes」). The job runs
+  as its agent's role, goes out on that agent's road — its provider, model and effort — and is let in on that
+  agent alone, waiting for it however long none of its roads can answer, never on another agent of the role and
+  never on a road the agent does not hold: the first of its roads that can take it, a later one only where those
+  above cannot answer for a clear reason (`docs/role-agents.md`, 「An agent's roads」). Its slot ask belongs to
+  that agent's account (`docs/role-slots.md`, 「Accounts」) and its run stands on that agent's home node
+  (`docs/role-agents.md`, 「What an agent is」). Where the named agent leaves the register, moves to another role
+  or to an account the ask cannot belong to, the job is ended failed at once with that reason in its report, and
+  never left waiting in `starting` on a seat that can never open.
+- **Each stage runs as its role, and may name its own agent and model.** The labels `agent-<stage>` and
+  `model-<stage>`, the stage's `key` in `policy/job-review.toml`, name that stage's seat (only a node that holds
+  a seat has them: not a `review`, `tool` or `join` node): an agent over a model,
+  and a stage naming neither running on a free agent of its role. Where the investigation divided the work into
+  parts, `agent-implementation` and `model-implementation` name the seat of every part's implementation, and
+  `agent-verification` and `model-verification` the one verification after them (`docs/job-review.md`, 「Parts」). A stage naming an agent of another role runs as
+  that agent's role; a stage naming a model alone takes an agent of that stage's role on it, the first free by
+  name. The first stage's seat is taken at the launch, the seat of the stage a resumed job goes on from where the launch resumes a stopped job (`docs/job-review.md`, 「A stopped job resumed」); each later stage's as its turn goes out, the stage before
+  giving its seat back when the role or road differs, and the turn opening a fresh session on the handoff. A
+  stage naming neither agent nor model writes no agent on the job: its turn asks the line for a free seat of the
+  stage's role at its start, and the seat it is let in on, with the provider and model it goes out on, is written
+  on the job as its agent for that stage (`docs/role-agents.md`, 「Which agent a run takes」). A stage's agent
+  must stand where the job's checkout does, since the run works in that checkout (`docs/role-agents.md`,
+  「What an agent is」). An agent that names no road follows the road of the supervisor that ordered the job,
+  which asks it (`docs/role-agents.md`, 「An agent that follows its asker」).
 - **A name agency does not hold is refused as it is set.** The job service refuses an item filed, or an
   `agent`, `role` or `model` label changed, naming an agent, a role or a model agency does not hold, from the
   values agency publishes to it (`docs/agent-control.md`, 「A label agency does not hold is refused as it is
@@ -181,22 +208,37 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
 - **An `agent` label stands over a `model` label.** Where an item carries both, the agent it names is the job's
   and the `model` label is not read.
 - **A model an item names is taken at the launch.** The `model` label names the model as an agent's road names
-  it, `claude-opus-5`, or with its provider before it, `claude-code/claude-opus-5`; the role is the item's
-  `role` label's, else the role a job runs as. The launch takes the first agent by name of that role,
-  switched on, of the account the item is for — its `account` label's, else its ordering supervisor's owner's —
-  whose road runs that model, and free; the choice and the
+  it, `claude-opus-5`, or with its provider before it, `claude-code/claude-opus-5`; the role is the first stage's
+  role. The launch takes the first agent by name of that role, switched on, of the account the item is for — its
+  `account` label's, else its ordering supervisor's owner's — whose road runs that model, and free; the choice and the
   job's writing are one step, so two launches at once take two different agents (`docs/role-agents.md`,
   「Which agent a run takes」). The agent taken is the job's as if the item had named it: nothing about its agent,
-  role or road changes after the launch.
+  role or road changes after the launch, except where the owner moves a stage of the running job with a
+  supervisor's `move_job` (`docs/api.md`, 「assignments and jobs」).
 - **A running job holds fixed what its launch read of its item.** Agency has the job service hold fixed, on the
-  item's lease (bmo-job's `docs/api.md`, "While leased"), the labels `agent`, `role`, `model` and
-  `repositories`, the item's
-  `assigneeName`, the repository its job runs in, and its `scope`, the room the job answers to, with a reason
-  naming the job and the agent it runs on (`docs/api.md`, 「assignments and jobs」). A change of any of them while
-  the job is `starting`, `running` or `reviewing` is refused by the job service with that reason, and the
-  supervisor makes it once the job is stopped, for the item's next launch. The item's words, its title and
-  brief, are the work rather than the conditions it runs under and are not held. Every screen and answer that
-  names a running job's agent names the job's own `agentName`, never the item's label.
+  item's lease (bmo-job's `docs/api.md`, "While leased"), the labels `agent`, `role`, `model`, `repositories`
+  and every stage's `agent-<stage>` and `model-<stage>`, the item's `assigneeName`, the repository its job runs
+  in, and its `scope`, the room the job answers to, with a reason naming the job and the agent its first stage
+  runs on (`docs/api.md`, 「assignments and jobs」). A change of any of them while the job is `starting`,
+  `running` or `reviewing` is refused by the job service with that reason, and the supervisor makes it once the
+  job is stopped, for the item's next launch. The one change a running job admits is the owner's move of one
+  stage's seat, `POST /job-moves` (`docs/api.md`, 「assignments and jobs」): agency judges the seat as a launch
+  judges it, rewrites the seats the job kept from its launch for that stage and the item's `agent-<stage>` and
+  `model-<stage>` labels, letting those two keys go from its own lease for the write and holding them fixed
+  again after it, so the stage goes on at the new seat, at once where it is under way (`docs/job-review.md`, 「A stage moved to another seat」). The item's words, its title and brief, are the work rather than
+  the conditions it runs under and are not held. Every screen and answer that names a running job's agent names
+  the job's own `agentName`, the agent of the stage under way, never the item's label.
+- **A model no seat runs is let go.** A model a running job's stage names, or one the job keeps from a seat it
+  was let in on or a road of its agent it moved onto, whose agents in the stage's role are all switched off, at
+  rest or of another account than the launch was for — none following its asker — is never taken up by the line.
+  The stage then runs as its role, a free agent of it on that agent's own road, rather than waiting for that model
+  for good; the journal says so for the job. A model no agent of the role stands on at all is walked as it is
+  named.
+- **A row or a role that cannot be read is an error, never a default.** The job's kept stage seats and taken seats,
+  its launch account, its item's model, its orderer and the role's seats are read before a turn goes out; one that
+  cannot be read ends the turn or the launch naming the job and the column, and a job is never launched on the
+  deployment's own account, taken to run a model, or judged to follow no road in its place. A row that names
+  nothing names none, as before.
 - **A launch whose agent is busy is refused** 409 `agent-busy` at once, its sentence naming the rule, one run
   at work for each agent, and the agent with what it carries at work, or, for a model, every candidate and what
   each carries; nothing queues it to start later. The launch reads the agent free or busy as the queue's standing
@@ -214,18 +256,19 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
   and none is one the launch may take, each of them with why it is not taken, switched off or filed under an
   account or a unit the launch may not take, so a refusal never says no agent runs a model that a listed agent
   stands on.
-- **A launch whose item names neither an agent nor a model is refused** 422 `agent-unnamed`, an `agent` or a
-  `model` label that is `auto` or empty alike, with the agents of the role it would run as and the item's
-  orderer told once (`docs/agent-control.md`, 「An item's change is told to its orderer」). An agent that names
-  no road of its own cannot carry a job, since no supervisor asked it; the launch is refused 422
-  `agent-names-no-road` with the agent's name. An agent the agency does not register refuses the launch 422
-  `unknown-agent` with the label's text.
+- **A launch whose item names neither an agent nor a model takes a free agent of the first stage's role.** The
+  first stage runs as the scout, so an item naming nothing starts on a free scout agent; where no free agent of
+  that role stands that the launch may take, it is refused 422 `agent-unnamed`, an `agent` or a `model` label
+  that is `auto` or empty alike, with the agents of the role and the item's orderer told once
+  (`docs/agent-control.md`, 「An item's change is told to its orderer」). An agent that names no road of its own
+  follows the road of the supervisor that ordered the job; where that supervisor names no road, the launch is
+  refused 422 `agent-names-no-road` with the agent's name. An agent the agency does not register refuses the
+  launch 422 `unknown-agent` with the label's text.
 - **A role an item names** with its label `role=<name>` must be a role the store holds, and one it does not
-  hold refuses the launch 422 `unknown-role` with the label's text. Beside an `agent` label the agent's own
-  role is the job's role, so the label decides nothing more; beside a `model` label it is the role the
-  candidates are of.
-- **What chose a job's provider and model is its agent,** named by its item or taken for its item's model,
-  which the job says (`chosenBy` `item`, `docs/api.md`, 「assignments and jobs」).
+  hold refuses the launch 422 `unknown-role` with the label's text. The label no longer chooses a stage's role,
+  which the plan's stages give; it is checked alone.
+- **What chose a job's provider and model is its agent,** named by its item, taken for its item's model, or taken
+  by the stage's role, which the job says (`chosenBy`, `docs/api.md`, 「assignments and jobs」).
 
 ## A pinned model
 
@@ -247,8 +290,8 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
 ## The words said to a repository
 
 - **A supervisor's worker ask** runs a `worker` run in the folder it names, the asking supervisor's scratch
-  folder where it names none; a repository's checkout may be named only in the owner's turn, and the run is
-  then handed that repository's own (`docs/tools.md`, 「The worker ask」). It takes a slot of the worker role,
+  folder where it names none; a run in a repository's checkout is handed that repository's own
+  (`docs/tools.md`, 「The worker ask」). It takes a slot of the worker role,
   and a repository's checkout like a job, and waits for both however long it takes.
 - **A person typing into a run's pane** speaks to that run while it stands.
 - **A word said to the worker** goes by the repository, `POST /repositories/{repositoryName}/words`: into the

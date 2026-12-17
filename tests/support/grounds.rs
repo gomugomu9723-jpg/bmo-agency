@@ -1,20 +1,27 @@
 //! A ground of a test's own on a scratch store, the store seeded as the deployment seeds it, and DeepSeek's
-//! road standing on it so a run may go out on a provider of the machine's own: its key and its gateway member.
+//! road standing on it so a run may go out on a provider of the machine's own: its key and its gateway member. A
+//! test standing a deployment that names no account service keeps its data root a standalone one's.
 
 use std::collections::{BTreeMap, HashMap};
 use std::os::unix::fs::PermissionsExt;
-use std::sync::Arc;
 
 use agency_server::Service;
 use agency_server::config::Config;
-use agency_server::control::Front;
 use agency_server::control::claude_accounts::{CREDENTIAL_FILE, machine_config_dir};
-use agency_server::order_run::dispatch;
 use agency_server::places::Ground;
 use agency_server::seeds::deployment;
 use cache_siren::{Balance, Slot};
 use harness_providers::Machine;
 use sea_orm::DatabaseConnection;
+
+/// Keeps the data root a standalone deployment's (docs/account-isolation.md, 「The platform mode」): one that names no
+/// account service and judges no permission, as a ground or a server standing on it reads as it stands.
+pub fn standalone(data: &std::path::Path) {
+  let file = data.join(tool_call::account_service::MODE_FILE);
+
+  std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+  std::fs::write(file, "standalone\n").unwrap();
+}
 
 /// A ground on a store, under a home of the test's own with no program on its path, marked a test's by that
 /// home (docs/live-claude-guard.md, 「Second layer: the guard in agency's code」).
@@ -174,27 +181,10 @@ pub async fn own_seeded(db: &DatabaseConnection) {
   .unwrap();
 }
 
-/// The control token a test's own server answers its callers with, the one a ground of the test's own stands on
-/// when its configuration names none.
-pub const FRONT_TOKEN: &str = "secret";
-
-/// The server's own front over a ground of the test's own: the road a pass takes when it carries an answer across
-/// the boundary it answers its callers on (docs/agent-control.md, 「The answer `start` is carried out by the
-/// agency」). The home is the test's, and stands for as long as the pass does.
-pub fn front_on(db: &DatabaseConnection, home: &std::path::Path) -> Arc<Front> {
-  Arc::new(Front::new(FRONT_TOKEN.to_owned(), Arc::new(ground_on(db.clone(), home))).unwrap())
-}
-
 /// A ground seeded as the deployment seeds its store, the machine's own Claude login signed in and DeepSeek's
 /// road standing on it.
 pub async fn seeded(db: &DatabaseConnection, home: &std::path::Path) -> Ground {
   seeded_with(db, home, &BTreeMap::new()).await
-}
-
-/// The server's own front over a seeded ground: the road a launch taken by the queue itself goes out on, judged
-/// and written as one handed over by a person is.
-pub async fn front_seeded(db: &DatabaseConnection, home: &std::path::Path) -> Arc<Front> {
-  Arc::new(Front::new(FRONT_TOKEN.to_owned(), Arc::new(seeded(db, home).await)).unwrap())
 }
 
 /// A ground seeded as `seeded` seeds it, with these variables beside its own.
@@ -216,19 +206,6 @@ pub async fn seeded_with(
   deepseek_road(home);
 
   ground
-}
-
-/// A seat asked of the role's line, waited on with a bound: the line lets a job's turn in whenever its agent
-/// comes free, however long that takes, so a test that asks for one would otherwise stand there for good when a
-/// seat never opens (`CLAUDE.md`, 「A test takes down every process it starts」).
-pub async fn let_in_seat(
-  asked: impl std::future::Future<Output = Result<Option<dispatch::Request>, String>>,
-) -> dispatch::Request {
-  tokio::time::timeout(std::time::Duration::from_secs(30), asked)
-    .await
-    .expect("the seat never opened within its bound")
-    .expect("the seat ask was refused")
-    .expect("the seat was not given")
 }
 
 /// DeepSeek's balance as its reader last kept it.
@@ -309,38 +286,4 @@ pub async fn set_provider_order(db: &DatabaseConnection, order: &[OrderEntry]) -
   }
 
   Ok(())
-}
-
-/// A slot of the worker role asked for a job's run, as its launch asks it: under the job's owner, its request
-/// key and its checkout's path. Let in and bound to the job's run where `let_in`, and left waiting otherwise.
-pub async fn job_slot(ground: &Ground, job: i64, let_in: bool) -> dispatch::Request {
-  let asked = dispatch::Asked {
-    request_key: format!("job-{job}-1"),
-    owner: format!("{}{job}", dispatch::JOB_OWNER),
-    wanted: dispatch::Wanted {
-      role: "worker",
-      path: Some("/checkouts/worker"),
-      fixed: None,
-      agent: None,
-    },
-    ..dispatch::Asked::default()
-  };
-  let held = dispatch::enqueue(ground, &asked, dispatch::JOB, async |_, _| Ok(())).await.unwrap();
-
-  if !let_in {
-    assert!(dispatch::acquire(ground, &held).await.unwrap().is_none(), "the job's slot waits");
-
-    return dispatch::request(&ground.db, &held.token).await.unwrap().unwrap();
-  }
-
-  let admitted = dispatch::acquire(ground, &held).await.unwrap().expect("the job's slot is let in");
-
-  dispatch::bind(&ground.db, &ground.events, &admitted, &format!("job-{job}"), None)
-    .await
-    .unwrap()
-}
-
-/// A slot request as the line holds it now: its state, who gave it back and why.
-pub async fn slot_now(ground: &Ground, token: &str) -> dispatch::Request {
-  dispatch::request(&ground.db, token).await.unwrap().unwrap()
 }

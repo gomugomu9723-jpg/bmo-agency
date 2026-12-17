@@ -25,7 +25,8 @@ use serde_json::Value;
 use store::{all, one};
 
 use crate::Refusal;
-use crate::control::claude_accounts::{Account, accounts};
+use crate::control::claude_accounts::accounts;
+use crate::deployed::read_json;
 use crate::peers::node::{HubReach, NodeService};
 
 /// The place files that go to the node: what the launcher writes and the program on the node reads.
@@ -37,11 +38,12 @@ const PULLED_PLACE_FILES: [&str; 2] = [node_link::serve::PLACE_RECORD, "start-fa
 /// The variables a program on a node is started with, of those this machine's launch gave it: among them the
 /// deploy tree and the code root, each read as the node's copy of it, the console's public address and the account
 /// a supervisor acts for with the mark of a deployment's own run beside it, which its key and its documents are
-/// chosen by, and a gateway road's own, its address, model names, headers, waits and tool search, so the program reaches the
-/// gateway the link carries (docs/work-nodes.md, 「The model gateway on a node」). An auth token is never among them,
+/// chosen by, the thinking switch a Claude Code run's road sets, and a gateway road's own, its address, model
+/// names, headers, waits and tool search, so the program reaches the gateway the link carries
+/// (docs/work-nodes.md, 「The model gateway on a node」). An auth token is never among them,
 /// and an API key only as a person's own `api-key` account hands it to a run of that person, whose node alone it
 /// goes to (docs/supply.md, 「What a person brings」).
-const NODE_ENV_KEEP: [&str; 27] = [
+const NODE_ENV_KEEP: [&str; 28] = [
   "BMO_AGENT_PLACE",
   "BMO_CONSOLE_ADDRESS",
   "BMO_DEPLOY_DIR",
@@ -61,6 +63,7 @@ const NODE_ENV_KEEP: [&str; 27] = [
   "ANTHROPIC_MODEL",
   "ANTHROPIC_DEFAULT_*",
   "ANTHROPIC_CUSTOM_HEADERS",
+  crate::lines::claude::THINKING_TOKENS,
   "API_TIMEOUT_MS",
   "BUN_CONFIG_HTTP_IDLE_TIMEOUT",
   "ENABLE_TOOL_SEARCH",
@@ -203,7 +206,7 @@ impl Roots {
   /// The roots as the machine's environment names them, each at the shared installation's place under
   /// the home where it names none, on the deploy tree's link the configuration names.
   pub fn of_machine(machine: &Machine, deploy: PathBuf) -> Self {
-    let home = PathBuf::from(machine.var("HOME").unwrap_or("/"));
+    let home = machine.home();
     let shared = home.join(".local").join("share").join("bmo");
 
     Self {
@@ -222,7 +225,7 @@ impl Roots {
       config_dir: machine.var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
       path: machine.var("PATH").unwrap_or("/usr/bin:/bin").to_owned(),
       bun: machine.program("bun").unwrap_or_else(|| PathBuf::from("bun")),
-      home,
+      home: home.to_path_buf(),
     }
   }
 
@@ -297,6 +300,28 @@ impl Systemd<'_> {
       self.0.data.join("env").join(SERVER_ENV_FILE).display()
     )
   }
+
+  // A transient unit running one work-node verb of this build, left alone where it runs already.
+  async fn verb_unit(&self, unit: String, verb: &[&str]) -> bool {
+    if self.running(&unit).await {
+      return true;
+    }
+
+    let mut args = vec![
+      "--user".into(),
+      "--quiet".into(),
+      "--collect".into(),
+      format!("--unit={unit}"),
+      self.env_file(),
+      format!("--setenv=PATH={}", self.0.path),
+      format!("--working-directory={}", self.0.deploy.display()),
+      self.0.deploy.join("bin").join(VERBS_BINARY).display().to_string(),
+      "work-node".into(),
+    ];
+
+    args.extend(verb.iter().map(|&word| word.to_owned()));
+    systemd("systemd-run", &args).await
+  }
 }
 
 async fn systemd(program: &str, args: &[String]) -> bool {
@@ -353,76 +378,15 @@ impl LinkUnits for Systemd<'_> {
   }
 
   async fn sync(&self, node: &str) -> bool {
-    if self.running(&sync_unit(node)).await {
-      return true;
-    }
-
-    systemd(
-      "systemd-run",
-      &[
-        "--user".into(),
-        "--quiet".into(),
-        "--collect".into(),
-        format!("--unit={}", sync_unit(node)),
-        self.env_file(),
-        format!("--setenv=PATH={}", self.0.path),
-        format!("--working-directory={}", self.0.deploy.display()),
-        self.0.deploy.join("bin").join(VERBS_BINARY).display().to_string(),
-        "work-node".into(),
-        "sync".into(),
-        node.into(),
-      ],
-    )
-    .await
+    self.verb_unit(sync_unit(node), &["sync", node]).await
   }
 
   async fn set_up(&self, node: &str) -> bool {
-    if self.running(&setup_unit(node)).await {
-      return true;
-    }
-
-    systemd(
-      "systemd-run",
-      &[
-        "--user".into(),
-        "--quiet".into(),
-        "--collect".into(),
-        format!("--unit={}", setup_unit(node)),
-        self.env_file(),
-        format!("--setenv=PATH={}", self.0.path),
-        format!("--working-directory={}", self.0.deploy.display()),
-        self.0.deploy.join("bin").join(VERBS_BINARY).display().to_string(),
-        "work-node".into(),
-        "setup".into(),
-        node.into(),
-        "--install".into(),
-      ],
-    )
-    .await
+    self.verb_unit(setup_unit(node), &["setup", node, "--install"]).await
   }
 
   async fn check(&self, node: &str) -> bool {
-    if self.running(&check_unit(node)).await {
-      return true;
-    }
-
-    systemd(
-      "systemd-run",
-      &[
-        "--user".into(),
-        "--quiet".into(),
-        "--collect".into(),
-        format!("--unit={}", check_unit(node)),
-        self.env_file(),
-        format!("--setenv=PATH={}", self.0.path),
-        format!("--working-directory={}", self.0.deploy.display()),
-        self.0.deploy.join("bin").join(VERBS_BINARY).display().to_string(),
-        "work-node".into(),
-        "check".into(),
-        node.into(),
-      ],
-    )
-    .await
+    self.verb_unit(check_unit(node), &["check", node]).await
   }
 }
 
@@ -442,9 +406,6 @@ pub struct Settled {
   /// one, so the next pass comes soon and stands each link as its workplace turns ready (docs/account-isolation.md,
   /// 「Standing it up」).
   pub preparing: Vec<String>,
-  /// The agents whose program stood on a login lent to their account where it may stand no longer — a node several
-  /// accounts share, or a login whose mark was taken away — let go (docs/supply.md, 「The lendable accounts」).
-  pub withdrawn: Vec<String>,
   pub skipped: Vec<Skipped>,
 }
 
@@ -574,90 +535,6 @@ async fn placed_agents(
   Ok(placed)
 }
 
-/// The account a program on `config_dir` goes out on where that login is lent to `owner`'s account: neither the
-/// owner's own nor an organisation's, so the platform's or another person's that the walk lent (docs/supply.md,
-/// 「The lendable accounts」); none where the directory is no account's or the login is the owner's own.
-pub fn lent_login(held: &[Account], config_dir: &Path, owner: i64) -> Option<String> {
-  held
-    .iter()
-    .filter(|account| account.credential.own_home() == Some(config_dir))
-    .find(|account| account.owner_account != Some(owner) && account.owner_unit.is_none())
-    .map(|account| account.id.clone())
-}
-
-/// Every agent's program standing on a login lent to the agent's account where it may stand no longer — on a node
-/// several accounts share, or on any node once the login's lendable mark is taken away — let go between its turns:
-/// the place's program file removed here, which the link then says gone on the node, and the program standing there
-/// ended through the link, so the lent token stays on neither, and the agent's next turn stands on a login its supply
-/// carries then (docs/supply.md, 「The lendable accounts」). A program with a turn going, or whose last turn's end has
-/// not yet reached its caller, is left to that turn and let go at a later pass. The agents let go.
-pub async fn withdraw_lent(db: &DatabaseConnection, roots: &Roots) -> Result<Vec<String>, Refusal> {
-  let mut withdrawn = Vec::new();
-  let mut held: Option<Vec<Account>> = None;
-  let marked = std::fs::read_dir(roots.data.join(PLACES_DIR)).into_iter().flatten().flatten();
-
-  for entry in marked {
-    let agent = entry.file_name().to_string_lossy().into_owned();
-    let place = crate::lines::place::Place::of(&roots.data, &agent);
-    let Some(node) = place.node() else { continue };
-    let Some(program) = place.program() else { continue };
-    let Some(config) = program.command.env.get("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) else {
-      continue;
-    };
-
-    // A turn going, or one whose end has not yet reached its caller — a turn the pickup at start still reads
-    // through the place's program — keeps the program until a later pass.
-    let run = crate::door::place_run::read_run(&place.path);
-
-    if run.as_ref().is_some_and(|run| run.ended_at.is_none()) {
-      continue;
-    }
-
-    if let Some(name) = run.as_ref().and_then(|run| run.name.as_deref())
-      && crate::turn_pickup::kept(db, name).await
-    {
-      continue;
-    }
-
-    let caller = crate::person_nodes::Caller {
-      agent: &agent,
-      role: None,
-      checkout: None,
-    };
-    let acting = crate::person_nodes::acting_for(db, &roots.data, caller, None).await?;
-    let Some(owner) = acting.account.as_deref().and_then(|account| account.parse::<i64>().ok()) else {
-      continue;
-    };
-
-    let shared =
-      crate::person_nodes::co_owned_node(db, &owner.to_string()).await?.as_deref() == Some(node.as_str());
-
-    if held.is_none() {
-      held = Some(accounts(db).await.map_err(|refused| crate::lines::fault(refused.error))?);
-    }
-
-    let every = held.as_deref().unwrap_or_default();
-    let Some(login) = lent_login(every, Path::new(config), owner) else {
-      continue;
-    };
-    let account = every.iter().find(|one| one.id == login);
-    let unmarked = account.is_some_and(|one| !one.lendable);
-
-    if !(shared || unmarked) {
-      continue;
-    }
-
-    place.release().await;
-    println!(
-      "{agent}: its program on {node} went out on {login}, a login lent to account {owner}, and is let go, since {}",
-      if shared { "other accounts share the node" } else { "the login is no longer lent" }
-    );
-    withdrawn.push(agent);
-  }
-
-  Ok(withdrawn)
-}
-
 /// The directories every account keeps its records under, as this machine reads them, each once.
 async fn record_dirs(db: &DatabaseConnection, roots: &Roots) -> Result<Vec<String>, Refusal> {
   let mut dirs: Vec<String> = Vec::new();
@@ -691,10 +568,6 @@ pub fn program_records(place: &Path) -> Option<String> {
     .get("CLAUDE_CONFIG_DIR")?
     .as_str()
     .map(str::to_owned)
-}
-
-fn read_json(path: &Path) -> Option<Value> {
-  serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 fn text_of(value: &Value, key: &str) -> Option<String> {
@@ -735,6 +608,13 @@ pub async fn spec(
   // An account's isolation node is this machine's under a user of its own, reached with neither SSH nor a hub
   // (docs/account-isolation.md, 「The link」).
   let isolation = crate::account_isolation::Isolation::of_node(node);
+
+  if isolation.is_none()
+    && let Err(refused) = crate::verbs::work_node::judge_reach(&roots.data, node).await
+  {
+    return Ok(Err(refused.to_string()));
+  }
+
   let ssh = match &isolation {
     Some(_) => None,
     None => nodes.ssh_login(node).await?,
@@ -795,6 +675,18 @@ pub async fn spec(
   let to_node = |path: &str| {
     node_link::spec::rewrite(path, rewrite.iter().map(|(from, to)| (from.as_str(), to.as_str())))
   };
+  // One working directory's records under one configuration directory, pulled from the node to the folder this
+  // machine reads them in.
+  let landing = |remote_cwd: &str, local_cwd: &str, records: &str| Landing {
+    pull: Pull {
+      remote: project_dir(remote_cwd, &join(&to_node(records), "projects")),
+      files: vec![],
+      tree: true,
+      append: true,
+      alive: false,
+    },
+    local: project_dir(local_cwd, &join(records, "projects")).into(),
+  };
   let mut pull = Vec::new();
 
   for placed in &agents {
@@ -814,18 +706,19 @@ pub async fn spec(
     });
 
     let own = program_records(&roots.place(&placed.agent)).filter(|own| !records.contains(own));
+    // A supervisor that stands on the node sleeps in a folder beneath its own, apart from its sessions, so
+    // that folder's records are pulled beside the ones its work goes out in: the sleep's turn reads its end
+    // off them (docs/sleep.md, 「The run」).
+    let sleep = sleeping
+      .contains(&placed.agent)
+      .then(|| shown(&crate::sleep::folder(&roots.data, &placed.agent)));
 
     for records in records.iter().chain(own.iter()) {
-      pull.push(Landing {
-        pull: Pull {
-          remote: project_dir(&cwd, &join(&to_node(records), "projects")),
-          files: vec![],
-          tree: true,
-          append: true,
-          alive: false,
-        },
-        local: project_dir(&placed.cwd, &join(records, "projects")).into(),
-      });
+      pull.push(landing(&cwd, &placed.cwd, records));
+
+      if let Some(sleep) = &sleep {
+        pull.push(landing(&to_node(sleep), sleep, records));
+      }
     }
   }
 
@@ -1151,9 +1044,6 @@ pub async fn settle(
       mark_place_on(&place, node.as_deref(), &folder.display().to_string())?;
     }
   }
-
-  // A login lent to an account is never left standing on a node other accounts share.
-  settled.withdrawn = withdraw_lent(db, roots).await.map_err(refused)?;
 
   // An account placed on its isolation node whose workplace is not ready is stood up apart from the server: at once
   // where it has none, and again once a while has passed since its last setup said what it missed

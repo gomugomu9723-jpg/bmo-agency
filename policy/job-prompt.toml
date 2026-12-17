@@ -1,7 +1,7 @@
 # The line under a job's title naming the item it works on (docs/api.md, 「assignments and jobs」), with `{item}` its
 # number: every verb of the job that names its item, the close's `--item` and `bmo job stop-here` among them, takes this
 # one.
-item = "This job works on item #{item}: name it as `{item}` wherever a verb asks for the item, `bmo job close --item {item}` and `bmo job stop-here {item}` among them."
+item = "This job works on Job#{item}: name it as `{item}` wherever a verb asks for the item, `bmo job close --item {item}` and `bmo job stop-here {item}` among them."
 
 # The names under a worker's workbench agency keeps (docs/worker-bench.md, 「An item's scratch」): the
 # folder that holds each item's scratch, one folder per item number, and what an item's own database on
@@ -13,9 +13,16 @@ scratch = "items"
 item_database = "bmo_item_"
 
 # The heading each of an item's own words stands under in a job's prompt (docs/api.md, 「assignments and jobs」):
-# what its work is to reach, written only where the item has the words to fill it.
+# what its work is to reach, what stands around it and the words it was asked in, each written only where the item
+# has the words to fill it. Only the investigation stage is given the background and the conversation.
 [texts]
 goal = "## Goal"
+background = "## Background"
+# What the supervisor found of the work before filing it, as far as it looked: the investigation starts from it
+# rather than finding it again.
+found = "## Found before filing: start from it"
+conversation = "## Conversation"
+conversation_line = "- {speaker}: {text}"
 
 # What opens a job's prompt under its title where checkouts of other repositories are lent to it
 # (docs/worker-slots.md, 「A checkout lent to a job」): the heading, the line before the list, and one line a

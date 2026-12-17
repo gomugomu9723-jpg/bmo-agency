@@ -19,10 +19,13 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use bmo_app_transport::Ground;
+use credential::Credential;
 use serde_json::Value;
-use tool_call::account_service::AccountService;
+use tool_call::account_service::{AccountService, Mode};
 use tool_call::relations::Relations;
 use tool_call::{Session, Turn};
+
+use crate::unit_credential;
 
 /// The variables a call reads where its record names none: this process's environment as the tool runs, and
 /// whatever a caller hands in its place, so a test's answer does not turn on the shell it runs in.
@@ -71,7 +74,7 @@ impl Reach {
       return Ok(Self::Machine);
     }
 
-    if platform_administrator(session, environment).await {
+    if platform_administrator(session, environment).await? {
       return Ok(Self::Machine);
     }
 
@@ -81,13 +84,13 @@ impl Reach {
          cannot be read"
       )
     })?;
-    let (address, token) = receiver(session, environment).ok_or_else(|| {
+    let (address, credential) = receiver(session, environment)?.ok_or_else(|| {
       format!(
         "{UNKNOWN}: the receiver is named nowhere this call reads, so whose folders are the caller's own cannot \
          be read; it stands in {RECEIVER_FILE} under the data root, or in {RECEIVER_ADDRESS} and {RECEIVER_TOKEN}"
       )
     })?;
-    let answered = acting_account(&address, &token, &agent).await?;
+    let answered = acting_account(&address, &credential, &agent).await?;
     let folders = folders_of(&answered);
 
     if folders.is_empty() {
@@ -245,17 +248,19 @@ fn turn_agent(session: &Session, environment: &Environment) -> Option<String> {
 
 /// Whether the account the call acts for stands `admin` on the platform, as the account service's relations
 /// answer, the service read where the record's variables, the environment or the web unit's env file under the
-/// data root name it. A service named nowhere or not answering answers no: the call is then judged on the
-/// account's own folders.
-async fn platform_administrator(session: &Session, environment: &Environment) -> bool {
+/// data root name it, in the platform mode the data root keeps. In console mode a service named nowhere or not
+/// answering answers no: the call is then judged on the account's own folders; in standalone mode it answers yes.
+async fn platform_administrator(session: &Session, environment: &Environment) -> Result<bool, String> {
   let Some(user) = session.owner_account.as_deref().and_then(|account| account.trim().parse::<i64>().ok())
   else {
-    return false;
+    return Ok(false);
   };
-  let service = AccountService::read(&session.data_root(), |name| variable(session, environment, name));
+  let data_root = session.data_root()?;
+  let service =
+    AccountService::read(&data_root, Mode::read(&data_root), |name| variable(session, environment, name));
   let relations = Relations::new(service);
 
-  relations.named() && relations.is_admin(user).await.unwrap_or(false)
+  Ok(relations.is_admin(user).await.unwrap_or(false))
 }
 
 /// Whether a marker of the call's own stands.
@@ -265,19 +270,20 @@ fn stands(session: &Session, environment: &Environment, name: &str) -> bool {
 
 /// The receiver's boundary, as a placed tool finds it: the record's variables, then the environment, then
 /// this file under the call's data root. Each line's value is taken after its first `=` as it stands, since a
-/// token holds `#` and `$`.
-fn receiver(session: &Session, environment: &Environment) -> Option<(String, String)> {
-  let kept = env_file(&session.data_root().join(RECEIVER_FILE));
+/// token holds `#` and `$`. It is asked under agency's key first, the receiver's token behind it.
+fn receiver(session: &Session, environment: &Environment) -> Result<Option<(String, Credential)>, String> {
+  let kept = env_file(&session.data_root()?.join(RECEIVER_FILE));
   let named = |name: &str| {
     variable(session, environment, name)
       .or_else(|| kept.get(name).cloned())
       .filter(|value| !value.trim().is_empty())
   };
 
-  match (named(RECEIVER_ADDRESS), named(RECEIVER_TOKEN)) {
-    (Some(address), Some(token)) => Some((address, token)),
-    _ => None,
-  }
+  Ok(named(RECEIVER_ADDRESS).and_then(|address| {
+    let credential = unit_credential(session, "receiver", named(RECEIVER_TOKEN))?;
+
+    Some((address, credential))
+  }))
 }
 
 /// The `KEY=VALUE` lines of one file, empty where the file does not stand.
@@ -297,14 +303,12 @@ fn env_file(path: &Path) -> BTreeMap<String, String> {
 
 /// The receiver's answer for one supervisor: whose account it acts as and which folders are that account's
 /// own. A receiver that will not answer is a ground that cannot be read, and is answered so.
-async fn acting_account(address: &str, token: &str, agent: &str) -> Result<Value, String> {
+async fn acting_account(address: &str, credential: &Credential, agent: &str) -> Result<Value, String> {
   let asked = format!("{}/acting-account", address.trim_end_matches('/'));
 
-  let answered = reqwest::Client::new()
-    .get(asked)
-    .query(&[("supervisor", agent)])
-    .bearer_auth(token)
-    .send()
+  let request = reqwest::Client::new().get(asked).query(&[("supervisor", agent)]);
+  let answered = credential
+    .send(request)
     .await
     .map_err(|why| format!("{UNKNOWN}: the receiver did not answer: {why}"))?;
   let status = answered.status();

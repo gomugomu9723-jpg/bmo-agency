@@ -181,6 +181,7 @@ async fn account_service(declared: bool) -> (AccountService, Shared) {
     AccountService {
       address,
       token: "chain-token".to_owned(),
+      ..AccountService::default()
     },
     chain,
   )
@@ -226,6 +227,7 @@ fn pieces_of(layers: &Layers, name: &str) -> String {
   };
   let settings = Composition {
     persona: Some(PERSONA.to_owned()),
+    ..Composition::default()
   };
 
   supervisor_prompt::system(&roots, supervisor, &settings, None, true, layers).unwrap()
@@ -448,6 +450,7 @@ async fn a_chain_that_does_not_answer_keeps_the_last_read_and_refuses_an_account
   let gone = AccountService {
     address: "http://127.0.0.1:1".to_owned(),
     token: "chain-token".to_owned(),
+    ..AccountService::default()
   };
 
   assert_eq!(prompt_layers::of(scratch.db(), &gone, Some(LOCKED_PERSON), false).await.unwrap(), read);
@@ -481,7 +484,14 @@ fn an_organisation_s_agent_s_prompt_names_nothing_of_the_platform_s_own() {
   };
   let composed =
     supervisor_prompt::system(&roots, supervisor, &Composition::default(), None, true, &layers).unwrap();
-  let lowered = composed.to_lowercase();
+  // The chat's one page, which every supervisor shares, quotes the system's own lines word for word, so it is
+  // read out before the rest is held to name none of the platform's units.
+  let page = std::fs::read_to_string(checkout().join("prompts/agents/chat/system.md")).unwrap();
+  let own = composed.replace(page.trim(), "");
+
+  assert!(own.len() < composed.len(), "the page stands in the pieces role's prompt");
+
+  let lowered = own.to_lowercase();
   let platform_s_own = regex::Regex::new(r"\bbmo-[a-z<]").unwrap();
 
   for named in [

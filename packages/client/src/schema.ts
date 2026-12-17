@@ -253,7 +253,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A session's state: provider, model, place, holder, why the prefix changed, its agent's tier and the fold ratio for its provider at that tier. A room's answers from its start, before its first turn, at generation 0. */
+        /** A session's state: provider, model, place, holder, why the prefix changed, its agent's tier and the fold ratio for its provider at that tier, and the turn it carries now. A room's answers from its start, before its first turn, at generation 0. */
         get: operations["getSession"];
         put?: never;
         post?: never;
@@ -479,7 +479,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Log lines across runs: by run, job or agent, kinds, before or after. */
+        /** Log lines across runs: by run, job or agent, kinds, stage, before or after. */
         get: operations["listLogLines"];
         put?: never;
         /** Add a note in the bot's own words to a run's log, beside the run's own lines. */
@@ -541,6 +541,108 @@ export interface paths {
         head?: never;
         /** Cancel an execution or take the cancel back. */
         patch: operations["changeExecution"];
+        trace?: never;
+    };
+    "/jobs/{jobId}/carried": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the job pipeline carries a turn of the job now. */
+        get: operations["getJobCarried"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/job-hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the job pipeline at one of its hook points. */
+        post: operations["createJobHooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/turn-waits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What each run's turn waits on. */
+        get: operations["listTurnWaits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tool-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Call one tool under a worker session of a job's run. */
+        post: operations["createToolCalls"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/asides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer words to a run's working turn. */
+        post: operations["createAsides"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supply-choices/{agentName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Keep the supply a run was chosen. */
+        put: operations["putSupplyChoice"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/background-work": {
@@ -956,7 +1058,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** File an item in the job service for the turn an agent is carrying now: its room as the item's scope, the repository it names as its assigneeName, ordered-by its own name, and asked-by=owner where every message of that turn is the owner's. */
+        /** File an item in the job service as a supervisor asks: the room the request names as the item's scope, the repository it names as its assigneeName, ordered-by its own name, its supervisor's account as its account, and raised as that person's own word, so it opens at once. */
         post: operations["createItemFilings"];
         delete?: never;
         options?: never;
@@ -973,7 +1075,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Put a further instruction on an item filed already: its background and goal rewritten and this turn's messages added to its conversation, in one save. */
+        /** Put a further instruction on an item filed already: its background and goal rewritten and the messages the request names added to its conversation, in one save. */
         post: operations["createItemRewrites"];
         delete?: never;
         options?: never;
@@ -1007,8 +1109,79 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop a job, by its id or by its item, for the turn an agent is carrying now, only where every message of that turn is the owner's: its turn asked to end first, and the job answered once that turn has ended, however long that takes. */
+        /** Stop a job, by its id or by its item, as a supervisor asks: its turn asked to end first, and the job answered once that turn has ended, however long that takes. */
         post: operations["createJobStops"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pipelines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The job pipelines that stand, each with its latest version, and the name of the one a job runs where its item names none. */
+        get: operations["listPipelines"];
+        put?: never;
+        /** Define a job pipeline as a graph of nodes and edges: checked before it is written, and refused with the node or edge and the reason where it cannot be run. */
+        post: operations["createPipelines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pipelines/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One pipeline's definition, its latest version or the one asked for, with every version it was written as. */
+        get: operations["readPipelinesByName"];
+        /** Write a pipeline's next version, checked as a new one is. A job already running keeps the version it began on. */
+        put: operations["changePipelinesByName"];
+        post?: never;
+        /** Remove a pipeline: its versions stay, and a job already running on one runs on it to its end. Refused for the default pipeline and for one an unfinished job runs on. */
+        delete: operations["deletePipelinesByName"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pipeline-default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Name the pipeline a job runs where its item names none; a pipeline that stands. */
+        put: operations["putPipelineDefault"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/job-moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the seat one stage of a starting, running or reviewing job runs on, by the job's id or by its item, as a supervisor asks: the agent or the model the stage names is judged as a launch judges it, and the job's own record of its stages' seats and the item's labels naming them are rewritten, so the stage's next turn goes out on it. */
+        post: operations["createJobMoves"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1024,7 +1197,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Examine a job's report under review, for the turn an agent is carrying now: ask the worker, send the work back, pass the check due, or put the work to the owner once it was sent back as often as the review's ceiling. */
+        /** Examine a job's report under review, as a supervisor asks: ask the worker, send the work back, pass the check due, or put the work to the owner once it was sent back as often as the review's ceiling. */
         post: operations["createJobReviews"];
         delete?: never;
         options?: never;
@@ -1668,7 +1841,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say, from a running job, that the step its turn works is done, naming the checks owed once the change is live: kept with where each checkout the job holds stands, for the turn's end to take, and refused while a checkout holds files no commit took. Asked with the control token, or with the job's own session token. */
+        /** Say, from a running job, that the step its turn works is done, naming the checks owed once the change is live: kept with where each checkout the job holds stands, for the turn's end to take, and refused while a checkout holds files no commit took. Asked with the control token or a unit's key, or with the job's own session token. */
         post: operations["createWorkDone"];
         delete?: never;
         options?: never;
@@ -1685,7 +1858,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Lend a running job a free checkout of another repository on its own machine, held in the job's name until the job no longer runs. Asked with the control token, or with the job's own session token. */
+        /** Lend a running job a free checkout of another repository on its own machine, held in the job's name until the job no longer runs. Asked with the control token or a unit's key, or with the job's own session token. */
         post: operations["createBorrowings"];
         delete?: never;
         options?: never;
@@ -1911,7 +2084,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every supervisor the caller reaches, each with the account that owns it. */
+        /** Every supervisor the caller reaches, each with the account that owns it. A run's session token takes it. */
         get: operations["listSupervisors"];
         put?: never;
         /** Register a supervisor; it is given its brain. */
@@ -1929,7 +2102,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One supervisor: its road, warming, threshold, gates, voice. */
+        /** One supervisor: its road, warming, threshold, gates, voice. A run's session token takes it. */
         get: operations["getSupervisor"];
         put?: never;
         post?: never;
@@ -2038,6 +2211,23 @@ export interface paths {
         put?: never;
         /** Move one road of a supervisor's list to another position. */
         post: operations["moveSupervisorRoad"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/supervisors/{supervisorName}/roads/{position}/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a supervisor on one road of its list now, the list's order unchanged. */
+        post: operations["useSupervisorRoad"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2192,7 +2382,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every role, every bundle a role may give and every line a role may name. */
+        /** Every role, every bundle a role may give and every line a role may name. A run's session token takes it. */
         get: operations["listRoles"];
         put?: never;
         /** Add a role. */
@@ -2211,7 +2401,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One role, with how many of its runs go and wait. */
+        /** One role, with how many of its runs go and wait. A run's session token takes it. */
         get: operations["getRole"];
         put?: never;
         post?: never;
@@ -2264,7 +2454,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every agent of every role the caller reaches, by role and name, or one role's. */
+        /** Every agent of every role the caller reaches, by role and name, or one role's. A run's session token takes it. */
         get: operations["listRoleAgents"];
         put?: never;
         /** Add an agent to a role. */
@@ -2403,10 +2593,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The declarations of a unit, or of the platform where none is named. */
+        /** The declarations of a unit, of the platform where none is named, or of a service. */
         get: operations["declarations"];
         put?: never;
-        /** Declare an agent for a unit's people or the platform's. */
+        /** Declare an agent for a unit's people or the platform's, or for a service that brings it. */
         post: operations["createDeclaration"];
         delete?: never;
         options?: never;
@@ -2424,12 +2614,29 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a declaration; the agents given of it stand on as their people's own. */
+        /** Remove a declaration; the agents given of it stand on as their people's own, or go with it where a service brought it. */
         delete: operations["deleteDeclaration"];
         options?: never;
         head?: never;
         /** Change any field of a declaration, laid on the agents given of it where it is fixed. */
         patch: operations["changeDeclaration"];
+        trace?: never;
+    };
+    "/declarations/{declarationName}/seats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a service's declaration a seat for an account, answering the seat already there where one stands. */
+        post: operations["createDeclarationSeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/withheld-models": {
@@ -2473,7 +2680,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One agent of a role. A run's session token takes it. */
+        get: operations["getRoleAgent"];
         put?: never;
         post?: never;
         /** Remove an agent that carries no run. */
@@ -2482,6 +2690,23 @@ export interface paths {
         head?: never;
         /** Change any field of an agent. */
         patch: operations["changeRoleAgent"];
+        trace?: never;
+    };
+    "/role-agents/{agentName}/copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy a seat into a place under its owner, answering the copy already there where one stands. */
+        post: operations["copyRoleAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/role-agents/{agentName}/roads": {
@@ -2543,7 +2768,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every repository the caller reaches. */
+        /** Every repository the caller reaches. A run's session token takes it. */
         get: operations["listRepositories"];
         put?: never;
         /** Add a repository. */
@@ -2561,7 +2786,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One repository: checkouts, node, prefix documents, preamble, rules, pin. */
+        /** One repository: checkouts, node, prefix documents, preamble, rules, pin. A run's session token takes it. */
         get: operations["getRepository"];
         put?: never;
         post?: never;
@@ -2569,7 +2794,7 @@ export interface paths {
         delete: operations["deleteRepository"];
         options?: never;
         head?: never;
-        /** Change a repository: fields, checkouts, node placement, pin, sampling. */
+        /** Change a repository: fields, checkouts, node placement, pin, sampling. A run's session token takes it. */
         patch: operations["changeRepository"];
         trace?: never;
     };
@@ -2599,6 +2824,40 @@ export interface paths {
         };
         /** The account's own ground as agency keeps it: its isolation home, and each of its agents' work folder. */
         get: operations["getPersonGround"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/run-ground/{worker}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The ground the job running now on a worker stands on: its acting account's ground, then the worker's own work folder and its workbench folder. */
+        get: operations["getRunGround"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/unit-ground/{unit}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An organisation unit's own ground as agency keeps it: each of its agents' work folder. */
+        get: operations["getUnitGround"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3209,6 +3468,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/slot-judgements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether a slot asked so would wait at its first ask; nothing is written. */
+        post: operations["judgeSlotRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/slot-requests/{token}": {
         parameters: {
             query?: never;
@@ -3510,12 +3786,23 @@ export interface components {
              * @default false
              */
             handoffLost: boolean;
+            /**
+             * @description The turn the session carries as this member is read, none while it carries none. A listing does not say it.
+             * @default null
+             */
+            turnGoing: components["schemas"]["TurnGoing"] | null;
         };
         /**
          * @description One of the values the API accepts.
          * @enum {string}
          */
         SessionScope: "room" | "agent" | "role" | "conversation";
+        /** @description The turn a session carries now: its id and the run it goes out as. */
+        TurnGoing: {
+            /** Format: int64 */
+            turnId: number;
+            run: string;
+        };
         /**
          * @description The body that starts a session: the agent, the scope, the room and the options, with the older
          *     top-level names read where the options name none.
@@ -3553,6 +3840,21 @@ export interface components {
             continues?: string | null;
             /** @description The words a turn goes out with where the session `continues` names cannot be resumed; needs `continues`. */
             continuesElse?: string | null;
+            /** @description The key of the command the session `continues` names last went out under; needs `continues`. */
+            continuesPrefix?: string | null;
+            /** @description Whether a start naming no session opens a new one rather than the one its agent kept. */
+            fresh?: boolean | null;
+            /** @description The parts of its road the caller resolved for the session's turns, in place of the role's order's. */
+            road?: components["schemas"]["RoadParts"] | null;
+            /** @description False where the slot the start names stays unbound, so its lease outlives the session. */
+            bindSlot?: boolean | null;
+            /**
+             * @description True where a role's start is its caller's own composition: no slot and no seat is laid on it, the session
+             *     goes by the agent it names and its road is the body's own; the control token's holder's alone.
+             */
+            composed?: boolean | null;
+            /** @description The effort a composed start's turns go out at. */
+            effort?: string | null;
             /** @description What the session's record carries under each key of its labels, for the placed tools that read them. */
             labels?: {
                 [key: string]: unknown;
@@ -3588,6 +3890,18 @@ export interface components {
              *     holding no slot must name.
              */
             role?: string | null;
+        };
+        /**
+         * @description The parts of a road a role's session's caller resolved: its answer ceiling, whether it thinks, the most its
+         *     thinking may spend, and the accounts its turn walks, in order.
+         */
+        RoadParts: {
+            /** Format: uint64 */
+            answerTokens?: number | null;
+            thinking?: boolean | null;
+            /** Format: int64 */
+            thinkingBudget?: number | null;
+            accounts?: string[] | null;
         };
         /** @description A pool the demands of a work stand in: its key, and the most cards they use of one service at once. */
         CardPool: {
@@ -3675,6 +3989,12 @@ export interface components {
              * @default null
              */
             harnessSession: string | null;
+            /**
+             * @description A send's ended turn whole, as `turn.ended` carries it plus the command's `prefix`; null while the turn runs
+             *     and on a progress read or an interrupt.
+             * @default null
+             */
+            end: unknown;
             text: unknown[];
             /**
              * @description What the running turn waits for before its program is put to work; none while nothing holds it back
@@ -3740,7 +4060,6 @@ export interface components {
             room?: components["schemas"]["RoomBlockAsk"] | null;
             via?: string | null;
             basePersona?: string | null;
-            privileged?: boolean | null;
             answers?: number[] | null;
             /** Format: int64 */
             began?: number | null;
@@ -3764,6 +4083,8 @@ export interface components {
             user?: string | null;
             hearsWords?: boolean | null;
             variables?: unknown;
+            /** @description The supervisor the run works for, whose own variables its program holds; the control token's holder alone. */
+            orderer?: string | null;
         };
         /** @description A room's block as a turn's body names it. */
         RoomBlockAsk: {
@@ -4022,6 +4343,12 @@ export interface components {
             runId: number;
             /** Format: int64 */
             jobId: number | null;
+            /**
+             * Format: int64
+             * @description The stage of the job's plan the line was written under, counted from 1; null for a line of no stage.
+             * @default null
+             */
+            stage: number | null;
             agentName: string;
             kind: string;
             text: string;
@@ -4114,8 +4441,194 @@ export interface components {
                 [key: string]: string;
             };
         };
-        /** @description The body that cancels an execution or takes the cancel back, which reads nothing. */
-        ExecutionChange: Record<string, never>;
+        /**
+         * @description What a change of an execution came to: whether it was cancelled, or else the names whose cancellations
+         *     were taken back.
+         */
+        ExecutionChanged: {
+            id: string;
+            state: string;
+            cancelled: boolean;
+            dropped: string[];
+        };
+        /** @description The body that cancels an execution where `cancelled` is true, and takes the cancel back where it is not. */
+        ExecutionChange: {
+            cancelled?: boolean | null;
+        };
+        /** @description Whether the job pipeline carries a turn of a job now. */
+        JobCarried: {
+            carried: boolean;
+        };
+        /** @description What the pipeline answers an ask of its hook point. */
+        JobHookAnswered: {
+            answer: unknown;
+        };
+        /** @description One ask of a job pipeline's hook point, as agency posts it to the address registered there. */
+        JobHookAsk: {
+            point: string;
+            ask: unknown;
+        };
+        /** @description The runs something waits for, as agency's process reads them now. */
+        TurnWaitList: {
+            items: components["schemas"]["TurnWait"][];
+        };
+        /** @description What one run's turn waits on, as agency's watches read it. */
+        TurnWait: {
+            run: string;
+            /**
+             * @description Which part holds the run: `work` where its program rests on its own background work, `command` where its
+             *     turn waits on shell commands alone, none where neither does.
+             */
+            holding: string | null;
+            parked: boolean;
+            inCommand: boolean;
+            /**
+             * Format: int64
+             * @description When the present rest began.
+             */
+            restingSince: number | null;
+            /** @description The question of its own the turn was last seen waiting on. */
+            answer: components["schemas"]["TurnWaitAnswer"] | null;
+            /** @description What the rest's watch last read of each background command's log, by the command's task. */
+            logs: {
+                [key: string]: components["schemas"]["TurnWaitLog"];
+            };
+            /** @description The shell commands the run rests on, oldest first. */
+            rests: components["schemas"]["TurnWaitRest"][];
+            /** @description The shell commands the run's turn stands in. */
+            commandTurn: components["schemas"]["TurnWaitCommands"] | null;
+        };
+        /** @description The question a turn waits on, and when its call was first seen waiting. */
+        TurnWaitAnswer: {
+            /** Format: int64 */
+            question: number;
+            /** Format: int64 */
+            since: number;
+        };
+        /** @description What a background command's log said: when it last grew, and what its runner counted where it prints counts. */
+        TurnWaitLog: {
+            /** Format: int64 */
+            wroteAt: number;
+            /** Format: int64 */
+            passed: number | null;
+            /** Format: int64 */
+            failed: number | null;
+        };
+        /** @description One shell command a resting round waits on, moved into the background at `at`. */
+        TurnWaitRest: {
+            task: string;
+            command: string;
+            description: string | null;
+            /** Format: int64 */
+            at: number;
+        };
+        /** @description The shell commands a turn holds open, and when the oldest of them was made. */
+        TurnWaitCommands: {
+            /** Format: int64 */
+            since: number;
+            commands: components["schemas"]["TurnWaitCommand"][];
+        };
+        /** @description One shell command a turn holds open. */
+        TurnWaitCommand: {
+            command: string;
+            description: string | null;
+            /** Format: int64 */
+            at: number;
+        };
+        /** @description A tool call made, and the result as the tool answered it. */
+        ToolCalled: {
+            namespace: string;
+            name: string;
+            result: components["schemas"]["ToolCallResult"];
+            /**
+             * Format: uint64
+             * @description How long the call took, in milliseconds.
+             */
+            spentMs: number;
+        };
+        /** @description A tool's result, as the tool host answered it. */
+        ToolCallResult: {
+            content: unknown[];
+            /** @description Whether the tool says it failed. */
+            isError?: boolean | null;
+            structuredContent?: unknown;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description The body that asks one tool called under a worker session of a job's run. */
+        ToolCallAsk: {
+            /** @description The agent the run works for. */
+            agent: string;
+            /** @description The role the run holds, whose bundles the session's record carries. */
+            role: string;
+            /** @description The checkout the run works in. */
+            checkout: string;
+            /** @description The run's name. */
+            run: string;
+            namespace: string;
+            name: string;
+            /** @description The tool's own arguments. */
+            input: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description The answer of words offered to a working turn. */
+        AsideTaken: {
+            said: components["schemas"]["AsideSaid"];
+        };
+        /**
+         * @description What became of words offered to a working turn: it has them, it stands on a person's answer, or they did
+         *     not go in.
+         * @enum {string}
+         */
+        AsideSaid: "delivered" | "waiting" | "refused";
+        /** @description The body that offers words to a run's working turn. */
+        AsideAsk: {
+            run: string;
+            words: string;
+        };
+        /** @description The supply a run was chosen as it started, which its launch goes out on. */
+        SupplyChoice: {
+            /** @description The key the run's asks of its supply are made under. */
+            run: string;
+            /** Format: int64 */
+            account: number | null;
+            provider: string;
+            model: string;
+            source: components["schemas"]["SupplySource"];
+            /** @description The sources of the person's order, which a source that runs out hands on along. */
+            order: string[];
+            /** @description The units whose own supply the run may take, the nearest first. */
+            units: number[];
+            /**
+             * Format: int64
+             * @description The next step a money ask of the run takes.
+             */
+            step: number;
+            /**
+             * Format: int64
+             * @description The key row the run's road names, where it names one.
+             */
+            key: number | null;
+        };
+        /** @description Where a run's supply comes from (docs/supply.md, 「The sources」). */
+        SupplySource: {
+            /** @constant */
+            kind: "deployment";
+        } | {
+            /** @constant */
+            kind: "personal";
+        } | {
+            /** @constant */
+            kind: "owned";
+        } | {
+            /** @constant */
+            kind: "organisation";
+            /** Format: int64 */
+            unit: number;
+            /** Format: int64 */
+            reservation: number;
+        };
         /** @description BackgroundWorkPage: */
         BackgroundWorkPage: {
             items: components["schemas"]["BackgroundWork"][];
@@ -4376,6 +4889,13 @@ export interface components {
              *     are read through `/provider-models`.
              */
             models: components["schemas"]["CustomProviderModel"][] | null;
+            /**
+             * @description The headers every request to a custom provider's addresses carries beside its key, by name; absent on a
+             *     built-in provider (docs/providers.md, 「The form」).
+             */
+            headers?: {
+                [key: string]: string;
+            } | null;
         };
         /** @description ProviderQuota: what a provider has left as an order reads it. */
         ProviderQuota: {
@@ -4467,6 +4987,10 @@ export interface components {
             addresses?: components["schemas"]["ProviderAddress"][] | null;
             /** @description A custom provider's models, the list replaced whole. */
             models?: components["schemas"]["ProviderModelEntry"][] | null;
+            /** @description A custom provider's headers, replaced whole; an empty object takes them all away. */
+            headers?: {
+                [key: string]: string;
+            } | null;
         };
         /**
          * @description One entry of a custom provider's model list as a change names it: a model's key, or the key with settings saved
@@ -4496,6 +5020,13 @@ export interface components {
             addresses: components["schemas"]["ProviderAddress"][];
             /** @default [] */
             models: components["schemas"]["ProviderModelEntry"][];
+            /**
+             * @description The headers every request to its addresses carries beside its key, by name: each name letters, digits and `-`,
+             *     each value one line and no secret; none where absent.
+             */
+            headers?: {
+                [key: string]: string;
+            } | null;
             /** @description On where absent. */
             enabled?: boolean | null;
         };
@@ -4611,8 +5142,13 @@ export interface components {
              */
             mostRuns: number | null;
             /**
+             * @description Whether it is a reranker, which the model gateway serves on its rerank route.
+             * @default false
+             */
+            reranker: boolean;
+            /**
              * Format: int64
-             * @description The user id the registration belongs to; null for the platform's.
+             * @description The user id the registration belongs to; null for the deployment's own.
              * @default null
              */
             account: number | null;
@@ -4689,6 +5225,11 @@ export interface components {
              *     stands where none is named.
              */
             mostRuns?: number | null;
+            /**
+             * @description Whether the registration is a reranker, which the model gateway serves on its rerank route. Left as it
+             *     stands where none is named.
+             */
+            reranker?: boolean | null;
             /**
              * Format: int64
              * @description The user id the registration belongs to, or null to give it back to the platform; the owner's alone to
@@ -4804,7 +5345,7 @@ export interface components {
              */
             active: components["schemas"]["FallbackActive"] | null;
             /**
-             * @description The Claude accounts the caller reads, as they are registered: a person's own alone, and the platform's on
+             * @description The Claude accounts the caller reads, as they are registered: a person's own alone, and the deployment's own on
              *     the administrator's and the deployment's own calls.
              * @default []
              */
@@ -4889,7 +5430,7 @@ export interface components {
             basePrompt: string | null;
             /**
              * Format: int64
-             * @description The person it belongs to, or null for the platform's.
+             * @description The person it belongs to, or null for the deployment's own.
              * @default null
              */
             userId: number | null;
@@ -4904,11 +5445,6 @@ export interface components {
              */
             node: string | null;
             /**
-             * @description Whether the account goes out for another person's run on a platform source.
-             * @default false
-             */
-            lendable: boolean;
-            /**
              * @description The workspace an `api-key` account's requests are spent in, or null.
              * @default null
              */
@@ -4922,10 +5458,31 @@ export interface components {
             /** @description One of `none` (no login held on this machine), `standing`, `ending` or `gone`. */
             login: string;
             /**
+             * @description The command that signs the login in again on this machine, or null where no login is held.
+             * @default null
+             */
+            loginCommand: string | null;
+            /**
              * Format: int64
              * @description epoch seconds
              */
             loginEndsAt: number | null;
+            /**
+             * @description The account's token for the work nodes where it is gone, never made or near its end, else null.
+             * @default null
+             */
+            nodeToken: components["schemas"]["NodeTokenNotice"] | null;
+            /**
+             * @description The command that makes its token for the work nodes, or null for an account that has none.
+             * @default null
+             */
+            nodeTokenCommand: string | null;
+            /**
+             * Format: int64
+             * @description When the token kept apart for the work nodes ends, in epoch seconds, or null where none is held.
+             * @default null
+             */
+            nodeTokenEndsAt: number | null;
             /**
              * @description Whether its runs here go out on its token for the work nodes now, its login here having ended, waiting
              *     for a person or near its end (docs/cache-fallback.md, 「A directory account carries on by its token」).
@@ -4946,6 +5503,19 @@ export interface components {
             opus?: string | null;
             sonnet?: string | null;
             haiku?: string | null;
+        };
+        /**
+         * @description An account's token for the work nodes where there is something to tell of it (docs/work-nodes.md, 「The
+         *     logins on a node」).
+         */
+        NodeTokenNotice: {
+            /** @description One of `gone`, `missing` or `ending`. */
+            stands: string;
+            /**
+             * Format: int64
+             * @description epoch seconds, or null where no end is read.
+             */
+            endsAt: number | null;
         };
         /** @description A person's supply as the platform reads it: the person and the roads their own credentials serve. */
         PersonSupply: {
@@ -4979,8 +5549,6 @@ export interface components {
             models?: components["schemas"]["EndpointModels"] | null;
             /** @description The base prompt the account names, `none` or null to let it go. */
             basePrompt?: string | null;
-            /** @description Whether the account goes out for another person's run on a platform source; the administrator's alone. */
-            lendable?: boolean | null;
             /**
              * Format: int64
              * @description `update-account`: the organisation unit a platform account is given to, null to give it back; the owner's
@@ -5033,8 +5601,8 @@ export interface components {
             /** @description The item's labels, each a string. */
             labels: unknown;
             /**
-             * @description The words the item was asked in, as the filing wrote them: the pieces named, or the turn's own messages read
-             *     off the receiver, in the order they were said. Empty where neither came.
+             * @description The words the item was asked in, as the filing wrote them: the pieces named, or the messages the request
+             *     named, read off the receiver, in the order they were said. Empty where neither came.
              * @default []
              */
             conversation: components["schemas"]["ConversationPiece"][];
@@ -5046,15 +5614,16 @@ export interface components {
              */
             raisedFrom: components["schemas"]["ConversationPiece"] | null;
             /**
-             * @description The sentence saying why the turn's messages could not be read; null where none was to be read or they all
-             *     came. The item is filed either way, with an empty conversation.
+             * @description The sentence saying why the messages the request named could not be read; null where none was to be read or
+             *     they all came. The item is filed either way, with an empty conversation.
              * @default null
              */
             wordsRefused: string | null;
         };
         /**
          * @description One piece of an item's conversation: a word the item was asked in, with who said it and when. An item's own
-         *     words are three — this conversation, its background and its goal — and only the goal is ever handed to the work
+         *     words are three — this conversation, its background and its goal. The goal opens every stage of the work, and
+         *     this conversation and the background are handed to the investigation alone
          *     (bmo-job's `docs/api.md`, Items, 「Its three texts」).
          */
         ConversationPiece: {
@@ -5074,23 +5643,33 @@ export interface components {
             text: string;
         };
         /**
-         * @description ItemFilingAsk: an item a supervisor files for the turn it carries now; the agent is the one its harness
-         *     plugin was started for, and the item's room, whose words asked for it and which messages the turn answers are
-         *     agency's to read.
+         * @description ItemFilingAsk: an item a supervisor files; the agent is the one its harness plugin was started for, and the
+         *     room whose words asked for it and the messages it answers are named by the calling program's own run record.
          */
         ItemFilingAsk: {
             agentName: string;
             /**
-             * @description The key of the place the calling program stands in, which its harness plugin was started for: a room's own
-             *     program names it, so the call answers for that program's turn; left out, the supervisor's main program.
+             * Format: int64
+             * @description The room whose words asked for the item, read off the run standing in the place the calling program
+             *     stands in; none where its run answers no room.
              */
-            place?: string | null;
+            room?: number | null;
+            /**
+             * @description The messages the item was asked in, in the order the receiver numbered them, read off the run standing in
+             *     the place the calling program stands in; empty where its run answers none.
+             */
+            messages?: number[];
             title: string;
             /** @description What the work is to reach, in the language the asker used. */
             goal: string;
             /** @description What stands around the work; left out, the item has no background. */
             background?: string | null;
-            /** @description The words the item was asked in, in the order they were said; left out, the turn's own messages stand. */
+            /**
+             * @description What was found of the work before filing it, as far as the filer looked: a fault's cause, the place, what it
+             *     was checked against. The investigation starts from it; left out, nothing was found.
+             */
+            found?: string | null;
+            /** @description The words the item was asked in, in the order they were said; left out, the `messages` named stand. */
             conversation?: components["schemas"]["ConversationPiece"][];
             queueName: string;
             /** @description The repository the work is in, written as the item's `assigneeName`; none for host work. */
@@ -5116,6 +5695,8 @@ export interface components {
             goal: string;
             /** @description What stands around the work; none where the item says nothing. */
             background: string | null;
+            /** @description What was found of the work before it was filed, as the save left it; none where nothing was. */
+            found?: string | null;
             /**
              * @description The words the item was asked in, whole as it now holds them: what stood, and this instruction's pieces behind
              *     them. The words a rewrite took out of the item stand in its history and are answered nowhere a job is launched
@@ -5127,7 +5708,7 @@ export interface components {
              *     was stopped by nothing.
              */
             runningWork?: string | null;
-            /** @description Where the turn's messages could not be read, why; null where they came or none was to be read. */
+            /** @description Where the messages the request named could not be read, why; null where they came or none was to be read. */
             wordsRefused?: string | null;
             /** @description The judgements the save leaves to the orderer, said with the goal as it now stands. */
             owes: string;
@@ -5140,17 +5721,25 @@ export interface components {
         ItemRewriteAsk: {
             agentName: string;
             /**
-             * @description The key of the place the calling program stands in, which its harness plugin was started for: a room's own
-             *     program names it, so the call answers for that program's turn; left out, the supervisor's main program.
+             * Format: int64
+             * @description The room whose words this instruction was said in, read off the run standing in the place the calling
+             *     program stands in; none where its run answers no room.
              */
-            place?: string | null;
+            room?: number | null;
+            /**
+             * @description The messages this instruction was said in, in the order the receiver numbered them, read off the run
+             *     standing in the place the calling program stands in; empty where its run answers none.
+             */
+            messages?: number[];
             /** Format: int64 */
             itemId: number;
             /** @description What the work is to reach, rewritten; left out, the goal stands as it stood. */
             goal?: string | null;
             /** @description What stands around the work, rewritten; left out, the background stands as it stood. */
             background?: string | null;
-            /** @description The pieces this instruction adds, in the order they were said; left out, the turn's own messages stand. */
+            /** @description What was found of the work, rewritten; left out, what stood stands. */
+            found?: string | null;
+            /** @description The pieces this instruction adds, in the order they were said; left out, the messages your run answers stand. */
             conversation?: components["schemas"]["ConversationPiece"][];
         };
         /**
@@ -5216,6 +5805,16 @@ export interface components {
              *     it (docs/api.md, 「item states」).
              */
             jobWaiting: components["schemas"]["JobWaiting"] | null;
+            /**
+             * @description Since when the job of it under way has made no progress, where it has made none for the stall span.
+             * @default null
+             */
+            jobStalled: components["schemas"]["JobStalled"] | null;
+            /**
+             * @description The check the job of it under way keeps running again over checkouts nobody changed, where one is marked.
+             * @default null
+             */
+            jobLooping: components["schemas"]["JobLooping"] | null;
             /** @description The caller holding the item, as the job service names it. */
             heldBy: string | null;
             /**
@@ -5267,10 +5866,11 @@ export interface components {
         /**
          * @description JobWaiting: what a job under way waits on, as one kind and its facts, never as a sentence (docs/api.md,
          *     「assignments and jobs」, 「item states」). `for` is the kind: `background-work`, `command`, `answer`, `seat`,
-         *     `road`, `card`, `supply` or `checkout`. `since` is the epoch milliseconds the wait began, where
-         *     this server reads one. The kind's own value stands under the key that names the thing it names and under no
-         *     other: `seat` for the agent or role behind a seat, `checkout` for the repository, `service` for the card
-         *     service. `resting` tells a round resting on its own background work (`true`) from a turn holding its commands
+         *     `road`, `card`, `supply`, `checkout` or `review`. `since` is the epoch milliseconds the wait began; a live job
+         *     that is not on the model answers one for every kind. The kind's own value stands under the key that names the thing it names and under no
+         *     other: `seat` for the agent or role behind a seat, beside `place`, the queue whose seat of a role is waited for, `checkout` for the repository, `service` for the card
+         *     service, `check` and `orderer` for a report before its orderer and `owes` for the turn a review owes of its
+         *     own (`close` or `live`). `resting` tells a round resting on its own background work (`true`) from a turn holding its commands
          *     open (`false`), and `waits` names each thing it stands on.
          */
         JobWaiting: {
@@ -5282,11 +5882,19 @@ export interface components {
             since: number | null;
             resting: boolean | null;
             seat: string | null;
+            /** @default null */
+            place: string | null;
             checkout: string | null;
             service: string | null;
             /** Format: int64 */
             question: number | null;
             parked: boolean | null;
+            /** @default null */
+            check: string | null;
+            /** @default null */
+            orderer: string | null;
+            /** @default null */
+            owes: string | null;
             waits: components["schemas"]["JobWait"][];
         };
         /**
@@ -5315,6 +5923,43 @@ export interface components {
             passed: number | null;
             /** Format: int64 */
             failed: number | null;
+        };
+        /**
+         * @description JobStalled: a job whose turn has made no progress for the stall span while it still works. `since` is the epoch
+         *     milliseconds the progress stopped; the mark clears once the turn moves or ends (docs/api.md, 「assignments and
+         *     jobs」).
+         */
+        JobStalled: {
+            /**
+             * Format: int64
+             * @description epoch milliseconds.
+             */
+            since: number;
+        };
+        /**
+         * @description JobLooping: a job whose turn holds its seat over one check failing again while no checkout it holds changed
+         *     (docs/agent-control.md, 「A check run again over a checkout that did not change」). `command` is the check's
+         *     command line before its first pipe, `runs` how many failed runs of it stand together, `failed` the cases the
+         *     last of them counted failed (null where its runner counts none), `since` when the first of them began and
+         *     `changed_at` when a checkout last changed, both in epoch milliseconds. The mark clears once a checkout changes,
+         *     the check passes or the turn ends.
+         */
+        JobLooping: {
+            command: string;
+            /** Format: int64 */
+            runs: number;
+            /** Format: int64 */
+            failed: number | null;
+            /**
+             * Format: int64
+             * @description epoch milliseconds.
+             */
+            since: number;
+            /**
+             * Format: int64
+             * @description epoch milliseconds.
+             */
+            changedAt: number;
         };
         /** @description Job: itemId and leaseId are the harness's references, kept as given: the harness renews the lease, and reports and closes the item in the job service from report and outcome. */
         Job: {
@@ -5385,11 +6030,28 @@ export interface components {
              */
             jobWaiting: components["schemas"]["JobWaiting"] | null;
             /**
+             * @description Since when its turn has made no progress, where it has made none for the stall span while it still works
+             *     (docs/api.md, 「assignments and jobs」).
+             * @default null
+             */
+            jobStalled: components["schemas"]["JobStalled"] | null;
+            /**
+             * @description The check it keeps running again over checkouts nobody changed, where one is marked.
+             * @default null
+             */
+            jobLooping: components["schemas"]["JobLooping"] | null;
+            /**
              * @description Why its turn last ended short, as a code: the engine's error kind (`rate_limit`, `overloaded`, ...), or
              *     `loop` for a job stopped for its loop; none where its turns ended as they should.
              * @default null
              */
             endCause: string | null;
+            /**
+             * Format: int64
+             * @description The job this one took up again from the stage it stood at; none for a job launched from its
+             *     first stage.
+             */
+            resumedFrom?: number | null;
             /**
              * @description What chose its provider and model; none for a job launched before it was kept.
              * @default null
@@ -5449,6 +6111,12 @@ export interface components {
             /** @description The steps the job runs in order, empty for a job of one stage. */
             stages: string[];
             /**
+             * @description Every stage of the plan in its order, each with the role it runs as and the seat its turn took; empty for
+             *     a job of one stage, which runs no plan of stages (docs/job-review.md, 「Stages」).
+             * @default []
+             */
+            stageSeats: components["schemas"]["JobStageSeat"][];
+            /**
              * Format: int64
              * @description The stage under way counted from 1, or none for the final report.
              */
@@ -5468,21 +6136,249 @@ export interface components {
             parked: boolean;
         };
         /**
-         * @description JobStopAsk: a job a supervisor stops for the turn it carries now, by its id or by its item; the agent is the
-         *     one its harness plugin was started for, and whether the owner asked for the stop is agency's to read.
+         * @description JobStageSeat: one stage of a job's plan, as the plan's order answers it: what its turn runs as, and what it
+         *     took as its seat once its turn opened (docs/job-review.md, 「Stages」).
+         */
+        JobStageSeat: {
+            /** @description The kind of stage it is: `investigation`, `implementation` or `verification`. */
+            key: string;
+            /** @description The role it runs as: the one its seat names, else the one the plan's stage names. */
+            role: string | null;
+            /** @description The agent its turn went out on; none until its turn settled a seat. */
+            agent: string | null;
+            /** @description The provider of the road its turns went out on; none until its turn settled a seat. */
+            provider: string | null;
+            /** @description The model its turns went out on; none until its turn settled a seat. */
+            model: string | null;
+            /** @description Whether its turn has settled a seat. False for a stage the job has not reached. */
+            taken: boolean;
+            /** @description The part it works, where the investigation divided the work; none otherwise. */
+            part: string | null;
+            /**
+             * Format: int64
+             * @description Its part's place among the parts, counted from 1; none where it works no part.
+             */
+            partIndex: number | null;
+            /**
+             * Format: int64
+             * @description How many parts the work was divided into; none where it was divided into none.
+             */
+            parts: number | null;
+        };
+        /**
+         * @description JobStopAsk: a job a supervisor stops, by its id or by its item; the agent is the one its harness plugin was
+         *     started for.
          */
         JobStopAsk: {
             agentName: string;
-            /**
-             * @description The key of the place the calling program stands in, which its harness plugin was started for: a room's own
-             *     program names it, so the call answers for that program's turn; left out, the supervisor's main program.
-             */
-            place?: string | null;
             /** Format: int64 */
             jobId?: number | null;
             /** Format: int64 */
             itemId?: number | null;
             reason: string;
+        };
+        /** @description PipelineList: the pipelines that stand, and the name of the one a job runs where its item names none. */
+        PipelineList: {
+            default: string;
+            pipelines: components["schemas"]["PipelineSummary"][];
+        };
+        /** @description PipelineSummary: one pipeline's latest version, without its definition. */
+        PipelineSummary: {
+            name: string;
+            /**
+             * Format: int64
+             * @description The latest version.
+             */
+            version: number;
+            default: boolean;
+            writtenBy: string;
+            /**
+             * Format: int64
+             * @description Epoch milliseconds.
+             */
+            writtenAt: number;
+        };
+        /** @description PipelineRecord: one version of a pipeline's definition, and every version it was written as. */
+        PipelineRecord: {
+            name: string;
+            /**
+             * Format: int64
+             * @description The version `node` and `edge` are.
+             */
+            version: number;
+            /** @description Whether the pipeline is the one a job runs where its item names none. */
+            default: boolean;
+            node: components["schemas"]["PipelineNode"][];
+            edge: components["schemas"]["PipelineEdge"][];
+            versions: components["schemas"]["PipelineVersion"][];
+        };
+        /** @description PipelineNode: one node of a pipeline's graph. */
+        PipelineNode: {
+            /** @description The key the node's labels and the edges name it by. */
+            key: string;
+            /** @description The name the node is shown by. */
+            name: string;
+            kind: components["schemas"]["PipelineNodeKind"];
+            /**
+             * @description The role the node's run holds; empty for a node that takes the seat of the node before it or runs no turn.
+             * @default
+             */
+            agent: string;
+            /**
+             * @description The words the node's turn works by; empty for a `tool` node.
+             * @default
+             */
+            instruction: string;
+            /**
+             * @description The tool a `tool` node calls.
+             * @default null
+             */
+            tool: components["schemas"]["PipelineTool"] | null;
+            /**
+             * @description What the node runs once for each of; none for a node that runs once.
+             * @default null
+             */
+            repeat: components["schemas"]["PipelineRepeat"] | null;
+            /**
+             * @description Whether the node's work ends in commits; such a node runs beside no other.
+             * @default false
+             */
+            commits: boolean;
+            /**
+             * @description An agent of the deployment the node's run takes, by its key or label.
+             * @default null
+             */
+            seat: string | null;
+            /**
+             * @description An agent the node declares in itself; a node names a `seat` or declares one, never both.
+             * @default null
+             */
+            declare: components["schemas"]["PipelineAgent"] | null;
+            /**
+             * @description Whether a `review` node stands aside: work that passes cleanly before it runs on past it, and only a report
+             *     that falls short is put to the orderer at it.
+             * @default false
+             */
+            aside: boolean;
+        };
+        /**
+         * @description What a pipeline node does (docs of the job pipeline, 「Pipelines」): works, carries out an instruction on the report
+         *     before it, calls a tool, has the report before it reviewed by the orderer, rules on the work before it, or waits
+         *     for every branch that leads into it.
+         * @enum {string}
+         */
+        PipelineNodeKind: "work" | "instruction" | "tool" | "review" | "check" | "join";
+        /** @description PipelineTool: the tool a `tool` node calls, by its namespace and name as `bmo use` names it, and its input. */
+        PipelineTool: {
+            namespace: string;
+            name: string;
+            /** @default {} */
+            input: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description What a pipeline node runs once for each of. */
+        PipelineRepeat: "parts";
+        /** @description PipelineAgent: an agent a pipeline node declares in itself, registered with the agency under the pipeline's name. */
+        PipelineAgent: {
+            /** @description The instructions the agent takes beside its role's. */
+            prompt: string;
+            provider: string;
+            model: string;
+            /** @default null */
+            effort: string | null;
+        };
+        /** @description PipelineEdge: a way from one node to another, taken when the first ends as `when` says. */
+        PipelineEdge: {
+            from: string;
+            to: string;
+            when: components["schemas"]["PipelineCondition"];
+            /**
+             * Format: int64
+             * @description The most times a `fail` edge may be taken before the failed verdict goes to the supervisor as a question;
+             *     every edge of a loop carries one.
+             * @default null
+             */
+            max: number | null;
+        };
+        /**
+         * @description When a pipeline's edge is taken: whatever the node's end, or its passed or its failed verdict.
+         * @enum {string}
+         */
+        PipelineCondition: "always" | "pass" | "fail";
+        /** @description PipelineVersion: one version a pipeline was written as. */
+        PipelineVersion: {
+            /** Format: int64 */
+            version: number;
+            /** @description `install` for the installation's own, else the caller that wrote it. */
+            writtenBy: string;
+            /**
+             * Format: int64
+             * @description Epoch milliseconds.
+             */
+            writtenAt: number;
+        };
+        /** @description PipelineCreate: a pipeline's first definition. */
+        PipelineCreate: {
+            name: string;
+            node: components["schemas"]["PipelineNode"][];
+            edge: components["schemas"]["PipelineEdge"][];
+        };
+        /** @description PipelineChange: a pipeline's next definition, which is written as its next version. */
+        PipelineChange: {
+            node: components["schemas"]["PipelineNode"][];
+            edge: components["schemas"]["PipelineEdge"][];
+        };
+        /** @description PipelineDefaultChange: the pipeline a job runs where its item names none. */
+        PipelineDefaultChange: {
+            name: string;
+        };
+        /** @description JobMoved: what a job's stage names for its seat after a move, and what it named before. */
+        JobMoved: {
+            /** Format: int64 */
+            jobId: number;
+            /** Format: int64 */
+            itemId: number;
+            /** @description The stage's key. */
+            stage: string;
+            /** @description The role the stage runs as. */
+            role: string;
+            /** @description The agent the stage now names; none where it names a model. */
+            agent: string | null;
+            /** @description The model the stage now names; none where it names an agent. */
+            model: string | null;
+            /** @description The agent the stage named before; none where it named a model or nothing. */
+            previousAgent: string | null;
+            /** @description The model the stage named before; none where it named an agent or nothing. */
+            previousModel: string | null;
+            /**
+             * @description Whether the stage is the one under way, whose turn at work is cut at once so the stage goes on at the new
+             *     seat.
+             */
+            underWay: boolean;
+            /**
+             * @description What the turn at work does: `graceful-resume` where a turn was cut at once and the stage goes on at the new
+             *     seat from the words the turn went out with; left out where no turn carries the job, whose next turn goes out
+             *     on the new seat.
+             */
+            runningWork?: string | null;
+        };
+        /**
+         * @description JobMoveAsk: the seat of one stage of a running job changed as a supervisor asks, the job named by its id or by
+         *     its item; the agent is the one its harness plugin was started for.
+         */
+        JobMoveAsk: {
+            agentName: string;
+            /** Format: int64 */
+            jobId?: number | null;
+            /** Format: int64 */
+            itemId?: number | null;
+            /** @description The stage's key in the job's plan; left out, the stage under way. */
+            stage?: string | null;
+            /** @description The agent the stage runs on from now, a key or a label of an agent of the stage's role. */
+            agent?: string | null;
+            /** @description The model the stage runs on from now, where it names no agent. */
+            model?: string | null;
         };
         /**
          * @description JobReviewed: where a job stands after its orderer's move, as `POST /job-reviews` answers it: nothing of its
@@ -5522,16 +6418,11 @@ export interface components {
             question: number | null;
         };
         /**
-         * @description JobReviewAsk: a supervisor's move on a job's report under review, for the turn it carries now; the agent is the
-         *     one its harness plugin was started for (docs/job-review.md, 「What the orderer may do」).
+         * @description JobReviewAsk: a supervisor's move on a job's report under review; the agent is the one its harness plugin was
+         *     started for (docs/job-review.md, 「What the orderer may do」).
          */
         JobReviewAsk: {
             agentName: string;
-            /**
-             * @description The key of the place the calling program stands in, which its harness plugin was started for: a room's own
-             *     program names it, so the call answers for that program's turn; left out, the supervisor's main program.
-             */
-            place?: string | null;
             /** Format: int64 */
             jobId: number;
             /** @description `ask`, `correct`, `reject`, `pass` or `escalate`. */
@@ -5753,7 +6644,7 @@ export interface components {
             basePrompt: string | null;
             /**
              * Format: int64
-             * @description The person it belongs to, or null for the platform's.
+             * @description The person it belongs to, or null for the deployment's own.
              * @default null
              */
             userId: number | null;
@@ -5762,11 +6653,6 @@ export interface components {
              * @default null
              */
             node: string | null;
-            /**
-             * @description Whether the account goes out for another person's run on a platform source.
-             * @default false
-             */
-            lendable: boolean;
         };
         /** @description The body that reports a login's session usage. */
         AccountUsage: {
@@ -5975,7 +6861,7 @@ export interface components {
         };
         /** @description Every credential a row's owner may name on a road (docs/supply.md, 「A road naming a credential」). */
         Credentials: {
-            /** @description Whose rows the read stands for: `platform`, `person` or `unit`. */
+            /** @description Whose rows the read stands for: `none` for the deployment's own, `person` or `unit`. */
             holder: string;
             /**
              * Format: int64
@@ -6008,11 +6894,9 @@ export interface components {
              * @description Its place among its owner's credentials of its provider.
              */
             place: number;
-            /** @description Whether a Claude account of the platform's is lent to other people's runs. */
-            lendable: boolean;
             /** @description `open`, `off`, `refused` or `needs-login`. */
             state: string;
-            /** @description `platform`, `person` or `unit`. */
+            /** @description `none`, `person` or `unit`. */
             owner: string;
             /** Format: int64 */
             ownerAccount: number | null;
@@ -6025,8 +6909,6 @@ export interface components {
         SupplySources: {
             /** @description Their own login or key. */
             personal: boolean;
-            /** @description The platform's supply. */
-            platform: boolean;
             /** @description Their organisation's own supply. */
             organisation: boolean;
             /** @description Whether a unit on their path holds supply of its own that is on. */
@@ -6257,18 +7139,6 @@ export interface components {
             deployFlushMinutes: number;
             /**
              * Format: uint64
-             * @description The most waiting items the queue's standing lists, or null for every one.
-             * @default null
-             */
-            standingMostItems: number | null;
-            /**
-             * Format: uint64
-             * @description How long the queue's standing a minute pass read is carried, in seconds.
-             * @default null
-             */
-            standingFreshSeconds: number | null;
-            /**
-             * Format: uint64
              * @description How long a standing notice waits after it was last told before it is told again, in seconds.
              * @default null
              */
@@ -6303,12 +7173,6 @@ export interface components {
              * @default null
              */
             deployStaleMinutes: number | null;
-            /**
-             * Format: uint64
-             * @description How many of a failed deployment's journal lines its notice carries.
-             * @default null
-             */
-            deployJournalLines: number | null;
         };
         /** @description The body that changes agency's own switches. */
         SettingsAsk: {
@@ -6320,10 +7184,6 @@ export interface components {
             deepseekLoginSecret?: unknown;
             /** @description The minutes between two flushes of the deploy queue, a positive whole number, or null for the policy's. */
             deployFlushMinutes?: unknown;
-            /** @description The most waiting items the queue's standing lists, or null for every one: a whole number no smaller than its least, or null for its default. */
-            standingMostItems?: unknown;
-            /** @description How long the queue's standing a minute pass read is carried, in seconds: a whole number no smaller than its least, or null for its default. */
-            standingFreshSeconds?: unknown;
             /** @description How long a standing notice waits after it was last told before it is told again, in seconds: a whole number no smaller than its least, or null for its default. */
             noticeRetellSeconds?: unknown;
             /** @description How long after a change the sender waits before it owes a notice not owed yet, in seconds: a whole number no smaller than its least, or null for its default. */
@@ -6336,8 +7196,6 @@ export interface components {
             startingSeconds?: unknown;
             /** @description How long a commit waits for its batch deployment before it is told as not going live, in minutes: a whole number no smaller than its least, or null for its default. */
             deployStaleMinutes?: unknown;
-            /** @description How many of a failed deployment's journal lines its notice carries: a whole number no smaller than its least, or null for its default. */
-            deployJournalLines?: unknown;
         };
         /** @description WorkerDefinition: */
         WorkerDefinition: {
@@ -6438,8 +7296,8 @@ export interface components {
         /**
          * @description JobItem: the item as the harness read it from the job service: its name, what its work is to reach and the
          *     stage of the plan it stands on, with the labels, the room and the repository a launch reads. Of the words an
-         *     item holds of itself only the goal is handed: its conversation, its background and the rewrites a further
-         *     instruction left behind stand where the job service keeps them and reach no launch.
+         *     item holds of itself the goal opens every stage; its background and conversation are read from the job service
+         *     for the investigation alone, and the rewrites a further instruction left behind reach no launch.
          */
         JobItem: {
             title: string;
@@ -6469,8 +7327,8 @@ export interface components {
             instruction: components["schemas"]["JobInstruction"] | null;
         };
         /**
-         * @description The word that a job's work is done, as it was kept: the job, where each checkout it holds stood, and the checks
-         *     owed once the change is live.
+         * @description The word that a job's work is done, as it was kept: the job, where each checkout it holds stood, the checks
+         *     owed once the change is live, and the parts the investigation named.
          */
         WorkDone: {
             /** Format: int64 */
@@ -6480,15 +7338,26 @@ export interface components {
                 [key: string]: string;
             };
             liveChecks: string[];
+            /** @default [] */
+            parts: string[];
+            /** @description what stands outside the code in the work's way, where the verification said it cannot pass */
+            blocked?: string | null;
         };
         /**
          * @description The body that says, from a running job, that the step its turn works is done: the job named by the run it works
-         *     in, and the checks owed once the change is live.
+         *     in, the checks owed once the change is live, and the parts an investigation divided its work into.
          */
         WorkDoneAsk: {
             runName: string;
             /** @description checks owed once the change is live, each in a sentence */
             liveChecks?: string[];
+            /** @description the parts an investigation divides its work into, each in a sentence; two or more split the work */
+            parts?: string[];
+            /**
+             * @description a verification's word that the work cannot pass by any change to its code, and what stands outside the code
+             *     in its way; the work goes to the supervisor at once instead of back to its implementation
+             */
+            blocked?: string | null;
         };
         /** @description A checkout lent to a job: the checkout's name, where it stands, and the assignment held in the job's name. */
         Borrowing: {
@@ -6528,6 +7397,11 @@ export interface components {
             item: components["schemas"]["JobItem"];
             /** @description The job's small-model instruction, over any its item carries. */
             instruction?: components["schemas"]["JobInstruction"] | null;
+            /**
+             * @description True to take up again the item's job that stopped or failed past its first stage, from that stage, or that is
+             *     past its verification without its close, from the verification.
+             */
+            resume?: boolean | null;
         };
         /** @description The body that ends or stops a job. */
         JobChange: {
@@ -6689,6 +7563,13 @@ export interface components {
             thinking: string | null;
             /**
              * Format: int64
+             * @description the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the
+             *     program's own
+             * @default null
+             */
+            thinkingBudget: number | null;
+            /**
+             * Format: int64
              * @description on the registry's provider, the answer ceiling; null for the registration's own
              * @default null
              */
@@ -6699,11 +7580,16 @@ export interface components {
              */
             advisor: string | null;
             /**
-             * @description its roads in order, a turn going out on the first that can answer (docs/supervisors.md, 「What a supervisor row
-             *     holds」)
+             * @description its roads by rank (docs/supervisors.md, 「What a supervisor row holds」)
              * @default []
              */
             roads: components["schemas"]["AgentRoad"][];
+            /**
+             * Format: int64
+             * @description the position in `roads` of the road in use, which a turn tries first before the others from the top
+             * @default 0
+             */
+            roadInUse: number;
             /** @description for each provider, whether its prefix is kept warm there */
             warming: {
                 [key: string]: boolean;
@@ -6772,6 +7658,13 @@ export interface components {
             thinking: string | null;
             /**
              * Format: int64
+             * @description the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the
+             *     program's own
+             * @default null
+             */
+            thinkingBudget: number | null;
+            /**
+             * Format: int64
              * @default null
              */
             answerTokens: number | null;
@@ -6813,6 +7706,8 @@ export interface components {
             model: string;
             effort?: string | null;
             thinking?: string | null;
+            /** Format: int64 */
+            thinkingBudget?: number | null;
             /** Format: int64 */
             answerTokens?: number | null;
             /** @description the model its program may consult, on a provider that takes an advisor */
@@ -6884,6 +7779,13 @@ export interface components {
              */
             thinking: string | null;
             /**
+             * Format: int64
+             * @description the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the
+             *     program's own
+             * @default null
+             */
+            thinkingBudget: number | null;
+            /**
              * @description its roads in order (docs/supervisors.md, 「What a supervisor row holds」)
              * @default []
              */
@@ -6915,6 +7817,13 @@ export interface components {
             thinking: string | null;
             /**
              * Format: int64
+             * @description the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the
+             *     program's own
+             * @default null
+             */
+            thinkingBudget: number | null;
+            /**
+             * Format: int64
              * @default null
              */
             answerTokens: number | null;
@@ -6933,6 +7842,8 @@ export interface components {
             model?: string | null;
             effort?: string | null;
             thinking?: string | null;
+            /** Format: int64 */
+            thinkingBudget?: number | null;
             /** Format: int64 */
             answerTokens?: number | null;
             advisor?: string | null;
@@ -7005,7 +7916,10 @@ export interface components {
             entries: unknown[];
             serving: string | null;
             modelUse: unknown;
-            /** @description `referenceOn`, `brainOn`, `toolsAllowed`, `persona`, `generation`, `updatedAt` and `updatedBy`. */
+            /**
+             * @description `referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed`, `persona`, `generation`, `updatedAt` and
+             *     `updatedBy`.
+             */
             settings: unknown;
             /** @description Every generation setting with its bounds. */
             generationSettings: unknown[];
@@ -7024,6 +7938,8 @@ export interface components {
             referenceOn?: boolean | null;
             /** @description Whether the supervisor's brain reaches its turns. */
             brainOn?: boolean | null;
+            /** @description Whether the supervisor's brain is asked again after each step of its turns. */
+            loopRecallOn?: boolean | null;
             /** @description The capabilities its sessions keep, a list, or null for everything they are given. */
             toolsAllowed?: unknown;
             persona?: string | null;
@@ -7309,6 +8225,13 @@ export interface components {
             effort: string | null;
             /** @description `on`, `off`, or null for the provider's own */
             thinking: string | null;
+            /**
+             * Format: int64
+             * @description the most tokens its runs' thinking may spend, where the provider's program reads a cap; null for the
+             *     program's own
+             * @default null
+             */
+            thinkingBudget: number | null;
             /** Format: int64 */
             answerTokens: number | null;
             /**
@@ -7327,6 +8250,11 @@ export interface components {
              * @default false
              */
             rest: boolean;
+            /**
+             * @description whether it is used in projects: off, it is copied into no project and its copies take no work
+             * @default true
+             */
+            projectUse: boolean;
             /**
              * @description a declaration the agents people are given are made from: it names no owner, takes no run and is taken by no launch
              * @default false
@@ -7351,6 +8279,17 @@ export interface components {
             locked: boolean;
             /** @description the declaration an agent was given of, null for one given of none */
             declaredFrom?: string | null;
+            /**
+             * @description the service that brought a declaration, or a seat given of one, and removes it; null for a row of a link or of
+             *     a person
+             * @default null
+             */
+            declaredBy: string | null;
+            /**
+             * @description the seat it was copied of into its place, or null where it is no copy
+             * @default null
+             */
+            copiedFrom: string | null;
             /** @description whether its runs keep their sessions */
             sessions: components["schemas"]["RoleSessions"];
             /**
@@ -7620,7 +8559,10 @@ export interface components {
             /** @default null */
             effort: string | null;
         };
-        /** @description A change of a person's agent: its road, a provider with a model or both null to follow the asker, or its switch. */
+        /**
+         * @description A change of a person's agent: its road, a provider with a model or both null to follow the asker, its switch, or
+         *     whether it is used in projects.
+         */
         OwnAgentChange: {
             /** @default null */
             provider: string | null;
@@ -7630,6 +8572,8 @@ export interface components {
             effort: string | null;
             /** @default null */
             enabled: boolean | null;
+            /** @default null */
+            projectUse: boolean | null;
         };
         /**
          * @description A person's own instructions, whether they may give any, the agents they may give one to, and the organisation's,
@@ -7668,11 +8612,18 @@ export interface components {
             /** @description Each declaration, the oldest first, in the order people's seats are numbered by. */
             items: components["schemas"]["RoleAgent"][];
         };
-        /** @description A declaration made: the unit declaring it, none for the platform's, its role, and the fields an agent's add takes. */
+        /**
+         * @description A declaration made: the unit declaring it, none for the platform's, its role, and the fields an agent's add takes;
+         *     or, for a service's own (`declaredBy`, the platform's own call alone), the `name` it is made under.
+         */
         DeclarationAsk: {
             /** Format: int64 */
             unit?: number | null;
             role: string;
+            /** @description the service bringing the declaration, which removes it; the declaration belongs to no link and needs `name` */
+            declaredBy?: string | null;
+            /** @description the declaration's key, kebab-case, which a service's declaration is made under; a link's is named by the service */
+            name?: string | null;
             /**
              * @description the name a screen shows it by, unique among its owner's agents, at most 64 characters; null shows it by its
              *     key. Renaming an agent is changing this; its key never changes.
@@ -7684,6 +8635,11 @@ export interface components {
             model?: string | null;
             effort?: string | null;
             thinking?: string | null;
+            /**
+             * Format: int64
+             * @description the most tokens its runs' thinking may spend; null for the program's own
+             */
+            thinkingBudget?: number | null;
             /** Format: int64 */
             answerTokens?: number | null;
             /** @description the model its program may consult, a model of the provider or a family word; null for none */
@@ -7694,6 +8650,8 @@ export interface components {
             place?: string | null;
             /** @description whether the seat rests: it asks for no item of its own while it does */
             rest?: boolean | null;
+            /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
+            projectUse?: boolean | null;
             declared?: boolean | null;
             editable?: boolean | null;
             /** @description for a declaration, the groups held fixed on the agents given of it; the editable switch is set with it */
@@ -7730,6 +8688,11 @@ export interface components {
             model?: string | null;
             effort?: string | null;
             thinking?: string | null;
+            /**
+             * Format: int64
+             * @description the most tokens its runs' thinking may spend; null for the program's own
+             */
+            thinkingBudget?: number | null;
             /** Format: int64 */
             answerTokens?: number | null;
             /** @description the model its program may consult, a model of the provider or a family word; null for none */
@@ -7740,6 +8703,8 @@ export interface components {
             place?: string | null;
             /** @description whether the seat rests: it asks for no item of its own while it does */
             rest?: boolean | null;
+            /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
+            projectUse?: boolean | null;
             declared?: boolean | null;
             editable?: boolean | null;
             /** @description for a declaration, the groups held fixed on the agents given of it; the editable switch is set with it */
@@ -7759,6 +8724,14 @@ export interface components {
              *     now; null gives its role's setting back
              */
             followsAsker?: boolean | null;
+        };
+        /** @description DeclarationSeatAsk: the account a service's declaration is given a seat for, or null for a run of no account. */
+        DeclarationSeatAsk: {
+            /**
+             * Format: int64
+             * @default null
+             */
+            ownerAccount: number | null;
         };
         /** @description The models the chain withholds for a unit or a person, every provider the build carries. */
         WithheldModels: {
@@ -7806,6 +8779,11 @@ export interface components {
             model?: string | null;
             effort?: string | null;
             thinking?: string | null;
+            /**
+             * Format: int64
+             * @description the most tokens its runs' thinking may spend; null for the program's own
+             */
+            thinkingBudget?: number | null;
             /** Format: int64 */
             answerTokens?: number | null;
             /** @description the model its program may consult, a model of the provider or a family word; null for none */
@@ -7816,6 +8794,8 @@ export interface components {
             place?: string | null;
             /** @description whether the seat rests: it asks for no item of its own while it does */
             rest?: boolean | null;
+            /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
+            projectUse?: boolean | null;
             declared?: boolean | null;
             editable?: boolean | null;
             /** @description for a declaration, the groups held fixed on the agents given of it; the editable switch is set with it */
@@ -7835,6 +8815,11 @@ export interface components {
              *     now; null gives its role's setting back
              */
             followsAsker?: boolean | null;
+        };
+        /** @description RoleAgentCopyAsk: the body that copies a seat into a place. */
+        RoleAgentCopyAsk: {
+            /** @description the queue the copy takes work of its own from */
+            place: string;
         };
         /** @description RepositoryList: every repository. */
         RepositoryList: {
@@ -8012,6 +8997,32 @@ export interface components {
         PersonGround: {
             /** Format: int64 */
             account: number;
+            folders: string[];
+        };
+        /**
+         * @description RunGround: the ground the job running now on a worker stands on: the ground of the account its run acts
+         *     for, then the worker's own work folder and its workbench folder.
+         */
+        RunGround: {
+            worker: string;
+            /** Format: int64 */
+            job: number;
+            /**
+             * Format: int64
+             * @description The item the job works.
+             */
+            item: number;
+            /** Format: int64 */
+            account: number;
+            folders: string[];
+        };
+        /**
+         * @description UnitGround: the folders of an organisation unit's own ground that agency keeps: the work folder kept for
+         *     every agent filed under the unit.
+         */
+        UnitGround: {
+            /** Format: int64 */
+            unit: number;
             folders: string[];
         };
         /** @description PersonNodeList: every account's node, by account. */
@@ -8778,9 +9789,13 @@ export interface components {
             waiting: number;
             runs: components["schemas"]["SlotRun"][];
         };
-        /** @description SlotRun: one run let in on a role's slot. */
+        /** @description SlotRun: one run let in on a role's slot, or one seated run that holds none. */
         SlotRun: {
-            token: string;
+            /**
+             * @description the slot's token, null for a seated run
+             * @default null
+             */
+            token: string | null;
             role: string;
             path: string | null;
             provider: string;
@@ -8796,6 +9811,11 @@ export interface components {
              * @default null
              */
             agent: string | null;
+            /**
+             * @description the place of the agent it was let in on, or null where it names none or a seat of no place
+             * @default null
+             */
+            place: string | null;
             /**
              * @description the run a binding named since the slot's last start; else, for a slot bound to a role session, the run
              *     name of that session's running turn, null while none runs; else the child it is bound to, null until bound
@@ -8853,7 +9873,27 @@ export interface components {
             session: string | null;
             title: string | null;
             askedBy: string | null;
+            /**
+             * @description the account it belongs to, or null for the deployment's own
+             * @default null
+             */
+            account: string | null;
             agentName: string | null;
+            /**
+             * @description the one agent of its role it asks to be let in on, or null
+             * @default null
+             */
+            agentWanted: string | null;
+            /**
+             * @description the queue whose run it is, or null for the global place
+             * @default null
+             */
+            seatPlace: string | null;
+            /**
+             * @description the agent of its role it was let in on; null until it is
+             * @default null
+             */
+            seat: string | null;
             /** @description why it waits where its provider has no quota, or null */
             heldFor: string | null;
             /**
@@ -8872,12 +9912,24 @@ export interface components {
             path?: string | null;
             provider?: string | null;
             model?: string | null;
+            /** @description the effort of the named road in place of the role order's, an empty text for none */
+            effort?: string | null;
+            /** @description the one agent of the role it is to be let in on */
+            agent?: string | null;
+            /** @description the account it belongs to in place of its supervisor's, the control token's holder alone */
+            account?: string | null;
             placeKey?: string | null;
+            /** @description the queue whose seats take an ask naming no agent */
+            seatPlace?: string | null;
             yielding?: boolean | null;
             token?: string | null;
             session?: string | null;
             title?: string | null;
             askedBy?: string | null;
+        };
+        /** @description SlotJudgement: whether a slot asked so would wait at its first ask. */
+        SlotJudgement: {
+            waits: boolean;
         };
         /** @description OwnerRelease: what an owner's release gave back. */
         OwnerRelease: {
@@ -8989,11 +10041,17 @@ export interface components {
             /** @description What stands around the work, where the goal cannot hold it all; left out, the item has no background. */
             background?: string | null;
             /**
-             * @description The words the item was asked in. Leave it out: agency writes the messages of the turn you call in, each with
-             *     who said it and when, as they were said. Name it only for words standing in no message of that turn.
+             * @description What you found of the work before filing it, as far as you looked: a fault's cause, the place it stands (file
+             *     and line where you saw it), what you checked it against, a choice you already made. The investigation starts
+             *     from it instead of finding it again. Write what you saw, not guesses; left out, you found nothing.
+             */
+            found?: string | null;
+            /**
+             * @description The words the item was asked in. Leave it out: agency writes the messages your run answers, each with who
+             *     said it and when, as they were said. Name it only for words standing in no message of those.
              */
             conversation?: components["schemas"]["ConversationPiece"][];
-            /** @description The queue it is filed in. */
+            /** @description The queue it is filed in, unless the room's owning service answers a queue and scope of its own. */
             queueName: string;
             /**
              * @description The repository the work is in, by its internal name, so only that repository's worker takes it;
@@ -9031,9 +10089,11 @@ export interface components {
             goal?: string | null;
             /** @description What stands around the work; left out, the background stands. */
             background?: string | null;
+            /** @description What was found of the work, rewritten as it now stands; left out, what stood stands. */
+            found?: string | null;
             /**
-             * @description The words this instruction was said in. Leave it out: agency adds the messages of the turn you call in, each
-             *     with who said it and when, as they were said.
+             * @description The words this instruction was said in. Leave it out: agency adds the messages your run answers, each with
+             *     who said it and when, as they were said.
              */
             conversation?: components["schemas"]["ConversationPiece"][];
         };
@@ -9051,6 +10111,28 @@ export interface components {
             itemId?: number | null;
             /** @description Why, in a short line: the job's report. */
             reason: string;
+        };
+        /** @description MoveJob: a stage's seat to change as the supervisor asks it, everything but the agent its plugin was started for. */
+        MoveJob: {
+            /**
+             * Format: int64
+             * @description The job, where the move names it by its id.
+             */
+            jobId?: number | null;
+            /**
+             * Format: int64
+             * @description The item whose starting, running or reviewing job is moved, where the move names it by its item.
+             */
+            itemId?: number | null;
+            /**
+             * @description The stage's key in the job's plan (`investigation`, `implementation` or `verification`); left out, the stage
+             *     under way. The key of a stage the job has passed is refused.
+             */
+            stage?: string | null;
+            /** @description The agent the stage runs on from now, a key or a label of an agent of the stage's role. Name this or `model`. */
+            agent?: string | null;
+            /** @description The model the stage runs on from now, on a free agent of the stage's role. Name this or `agent`. */
+            model?: string | null;
         };
         /**
          * @description ReviewJob: a move on a job's report under review as the supervisor asks it, everything but the agent its
@@ -9098,6 +10180,13 @@ export interface components {
             thinking: string | null;
             /**
              * Format: int64
+             * @description the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the
+             *     program's own
+             * @default null
+             */
+            thinkingBudget: number | null;
+            /**
+             * Format: int64
              * @default null
              */
             answerTokens: number | null;
@@ -9124,6 +10213,8 @@ export interface components {
             model?: string | null;
             effort?: string | null;
             thinking?: string | null;
+            /** Format: int64 */
+            thinkingBudget?: number | null;
             /** Format: int64 */
             answerTokens?: number | null;
             advisor?: string | null;
@@ -9230,6 +10321,15 @@ export interface components {
         };
         /** @description agent-busy */
         AgentBusy: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description agent-elsewhere */
+        AgentElsewhere: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9408,6 +10508,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description default-pipeline */
+        DefaultPipeline: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description directory-taken */
         DirectoryTaken: {
             headers: {
@@ -9500,6 +10609,15 @@ export interface components {
         };
         /** @description job-at-work */
         JobAtWork: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description job-pipeline-unanswered */
+        JobPipelineUnanswered: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9678,8 +10796,26 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description no-owner */
+        NoOwner: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description no-pc */
         NoPc: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description no-pipeline */
+        NoPipeline: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9705,6 +10841,24 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description no-running-job */
+        NoRunningJob: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description no-seats */
+        NoSeats: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description no-sign-in */
         NoSignIn: {
             headers: {
@@ -9714,8 +10868,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description no-turn */
-        NoTurn: {
+        /** @description no-tools */
+        NoTools: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9813,8 +10967,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description not-offered */
-        NotOffered: {
+        /** @description not-listening */
+        NotListening: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9822,8 +10976,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description not-owner */
-        NotOwner: {
+        /** @description not-offered */
+        NotOffered: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9851,6 +11005,15 @@ export interface components {
         };
         /** @description not-this-job */
         NotThisJob: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description nothing-to-resume */
+        NothingToResume: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9930,8 +11093,44 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description pipeline-exists */
+        PipelineExists: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description pipeline-in-use */
+        PipelineInUse: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description pipeline-invalid */
+        PipelineInvalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description private-address */
         PrivateAddress: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description project-use-off */
+        ProjectUseOff: {
             headers: {
                 [name: string]: unknown;
             };
@@ -10065,6 +11264,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description stage-passed */
+        StagePassed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description stopping */
         Stopping: {
             headers: {
@@ -10112,6 +11320,15 @@ export interface components {
         };
         /** @description too-many-sources */
         TooManySources: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description tool-host-unreached */
+        ToolHostUnreached: {
             headers: {
                 [name: string]: unknown;
             };
@@ -10274,6 +11491,15 @@ export interface components {
         };
         /** @description withdrawn */
         Withdrawn: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description wrong-role */
+        WrongRole: {
             headers: {
                 [name: string]: unknown;
             };
@@ -10807,6 +12033,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["JobPipelineUnanswered"];
         };
     };
     getSessionStreaming: {
@@ -11257,6 +12484,7 @@ export interface operations {
             query?: {
                 runId?: number;
                 jobId?: number;
+                stage?: number;
                 agentName?: string;
                 kinds?: string;
                 after?: number;
@@ -11390,7 +12618,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                executionId: number;
+                executionId: string;
             };
             cookie?: never;
         };
@@ -11414,7 +12642,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                executionId: number;
+                executionId: string;
             };
             cookie?: never;
         };
@@ -11430,11 +12658,166 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Execution"];
+                    "application/json": components["schemas"]["ExecutionChanged"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getJobCarried: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobCarried"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createJobHooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobHookAsk"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobHookAnswered"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listTurnWaits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnWaitList"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            404: components["responses"]["NotFound"];
+        };
+    };
+    createToolCalls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolCallAsk"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolCalled"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["NoTools"];
+            502: components["responses"]["ToolHostUnreached"];
+        };
+    };
+    createAsides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AsideAsk"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsideTaken"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["NotListening"];
+        };
+    };
+    putSupplyChoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplyChoice"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     listBackgroundWork: {
@@ -12245,7 +13628,9 @@ export interface operations {
     };
     getFallback: {
         parameters: {
-            query?: never;
+            query?: {
+                owned?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -12396,7 +13781,6 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["UnknownRepository"];
-            409: components["responses"]["NoTurn"];
             422: components["responses"]["AgentUnnamed"];
             502: components["responses"]["UpstreamFailed"];
         };
@@ -12425,7 +13809,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            409: components["responses"]["NoTurn"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["NoItem"];
             502: components["responses"]["UpstreamFailed"];
         };
@@ -12479,7 +13863,197 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NoJob"];
-            409: components["responses"]["NoTurn"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listPipelines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    createPipelines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineCreate"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRecord"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["PipelineExists"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    readPipelinesByName: {
+        parameters: {
+            query?: {
+                version?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRecord"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoPipeline"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    changePipelinesByName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRecord"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoPipeline"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    deletePipelinesByName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoPipeline"];
+            409: components["responses"]["DefaultPipeline"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    putPipelineDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineDefaultChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineDefaultChange"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoPipeline"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    createJobMoves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobMoveAsk"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobMoved"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoJob"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnknownAgent"];
+            502: components["responses"]["UpstreamFailed"];
         };
     };
     createJobReviews: {
@@ -12507,7 +14081,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NoJob"];
-            409: components["responses"]["NoTurn"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["NotReviewing"];
             502: components["responses"]["UpstreamFailed"];
         };
@@ -12753,6 +14327,7 @@ export interface operations {
             query?: {
                 provider?: string;
                 userName?: string;
+                owned?: boolean;
             };
             header?: never;
             path?: never;
@@ -14709,6 +16284,32 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    useSupervisorRoad: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supervisorName: string;
+                position: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Supervisor"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listRelays: {
         parameters: {
             query: {
@@ -15573,6 +17174,7 @@ export interface operations {
         parameters: {
             query?: {
                 unit?: number;
+                declaredBy?: string;
             };
             header?: never;
             path?: never;
@@ -15643,6 +17245,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["AccessUnchecked"];
         };
     };
@@ -15663,6 +17266,45 @@ export interface operations {
         responses: {
             /** @description Answered. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAgent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    createDeclarationSeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                declarationName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclarationSeatAsk"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAgent"];
+                };
+            };
+            /** @description Answered. */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15728,6 +17370,30 @@ export interface operations {
             422: components["responses"]["UnknownProvider"];
         };
     };
+    getRoleAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAgent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     deleteRoleAgent: {
         parameters: {
             query?: never;
@@ -15777,6 +17443,46 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["DeclaredFixed"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["LabelTaken"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    copyRoleAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleAgentCopyAsk"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAgent"];
+                };
+            };
+            /** @description Answered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAgent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["LabelTaken"];
             422: components["responses"]["UnprocessableEntity"];
@@ -16081,6 +17787,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonGround"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getRunGround: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                worker: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunGround"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NoRunningJob"];
+            422: components["responses"]["NoOwner"];
+        };
+    };
+    getUnitGround: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitGround"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -17267,6 +19025,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["UnknownRole"];
         };
     };
@@ -17274,6 +19033,7 @@ export interface operations {
         parameters: {
             query: {
                 owner: string;
+                outcome?: string;
             };
             header?: never;
             path?: never;
@@ -17293,6 +19053,34 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    judgeSlotRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlotRequestAsk"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlotJudgement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["UnknownRole"];
         };
     };
     getSlotRequest: {

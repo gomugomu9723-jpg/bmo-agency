@@ -5,6 +5,8 @@
 [workspace]
 members = [
   "crates/client",
+  "crates/credential",
+  "crates/programs",
   "crates/agent-session",
   "crates/herdr",
   "crates/agent-host",
@@ -21,7 +23,6 @@ members = [
   "tools/agents",
   "tools/app_put",
   "tools/deepseek_top_up",
-  "tools/jobs",
   "tools/person-nodes",
   "tools/relay",
   "tools/secret_request",
@@ -38,6 +39,7 @@ publish = false
 
 [workspace.dependencies]
 bmo-agency-client = { path = "crates/client" }
+credential = { path = "crates/credential" }
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 base64 = "0.22.1"
 getrandom = "0.4.3"
@@ -60,7 +62,6 @@ bmo-pocket-client = { path = "../pocket/client" }
 brush-parser = "0.4.0"
 chrono = { version = "0.4.41", default-features = false, features = ["std"] }
 clap = { version = "4.5.40", features = ["derive", "env", "string"] }
-diffy = "0.5.2"
 dotenvy = "0.15.7"
 futures-util = "0.3.34"
 glob = "0.3.4"
@@ -116,6 +117,26 @@ publish = false
 autotests = false
 autobins = false
 
+# The crates this harness tests, so a change of one runs it.
+[package.metadata.bmo]
+reads = [
+  "crates/agent-host/**",
+  "crates/agent-session/**",
+  "crates/cache-siren/**",
+  "crates/client/**",
+  "crates/harness-machine/**",
+  "crates/harness-providers/**",
+  "crates/herdr/**",
+  "crates/llm-gateway/**",
+  "crates/node-link/**",
+  "crates/pane-head/**",
+  "crates/policy/**",
+  "crates/programs/**",
+  "crates/server/**",
+  "crates/store/**",
+  "crates/tool-call/**",
+]
+
 # The package's library is empty. It stands so the test target's dev-dependency on this package can turn on
 # `test-binaries`: Cargo turns a feature on through a dependency only where the package depended on has a
 # library.
@@ -141,6 +162,7 @@ test-binaries = [
   "dep:axum",
   "dep:bmo-agency-client",
   "dep:bmo-app-transport",
+  "dep:bmo-chain",
   "dep:clap",
   "dep:harness-machine",
   "dep:harness-providers",
@@ -158,7 +180,7 @@ test-binaries = [
 
 [[bin]]
 name = "test-agency-server"
-path = "crates/server/src/bin/agency-server.rs"
+path = "crates/programs/src/agency-server.rs"
 required-features = ["test-binaries"]
 test = false
 doc = false
@@ -212,6 +234,7 @@ agent-host = { path = "crates/agent-host", optional = true }
 axum = { workspace = true, optional = true }
 bmo-agency-client = { path = "crates/client", optional = true }
 bmo-app-transport = { workspace = true, features = ["serve"], optional = true }
+bmo-chain = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 harness-machine = { path = "crates/harness-machine", optional = true }
 harness-providers = { path = "crates/harness-providers", optional = true }
@@ -233,8 +256,8 @@ bmo-app-transport = { workspace = true, features = ["serve"] }
 agency-checks = { path = ".", features = ["test-binaries"] }
 agency-server = { path = "crates/server" }
 bmo-agency-client = { path = "crates/client" }
+credential.workspace = true
 bmo-gate-client.workspace = true
-bmo-job-client.workspace = true
 agent-host = { path = "crates/agent-host" }
 agent-session = { path = "crates/agent-session" }
 cache-siren = { path = "crates/cache-siren" }
@@ -262,7 +285,6 @@ agents-tool = { path = "tools/agents" }
 app-put-tool = { path = "tools/app_put" }
 skill-put-tool = { path = "tools/skill_put" }
 deepseek-top-up-tool = { path = "tools/deepseek_top_up" }
-jobs-tool = { path = "tools/jobs" }
 person-nodes-tool = { path = "tools/person-nodes" }
 relay-tool = { path = "tools/relay" }
 secret-request-tool = { path = "tools/secret_request" }
@@ -308,3 +330,15 @@ debug = false
 [profile.release]
 debug = false
 strip = "debuginfo"
+
+# A deployment waits on these: the policy is read once into its types as a program starts, and the programs, the
+# pipeline and the client spend their time in the store, the network and other programs, so optimising the code each
+# type makes of itself buys nothing the minutes of build are worth.
+[profile.release.package.policy]
+opt-level = 0
+
+[profile.release.package.agency-programs]
+opt-level = 1
+
+[profile.release.package.bmo-agency-client]
+opt-level = 1

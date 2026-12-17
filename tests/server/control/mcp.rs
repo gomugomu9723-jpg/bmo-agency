@@ -87,6 +87,7 @@ async fn the_mcp_server_starts_and_lists_exactly_the_document_s_tools() {
       "file_item",
       "rewrite_item",
       "stop_job",
+      "move_job",
       "review_job",
       "agent_road_add",
       "agent_road_set",
@@ -103,23 +104,30 @@ async fn the_mcp_server_starts_and_lists_exactly_the_document_s_tools() {
   );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_chat_agent_s_run_job_on_a_turn_not_the_owner_s_reaches_agency_with_no_room_check() {
+// What a plugin started for `chat-agent` with `plugin_args` beside its own answers to a `name` call on `route`
+// carrying `arguments`, and the bodies agency's stand-in was asked of it. The place the plugin stands in holds a
+// run of its own answering room -7 and message 11, which a filing reads off that record.
+async fn tool_through_the_plugin(
+  plugin_args: &'static [&'static str],
+  route: &'static str,
+  name: &'static str,
+  arguments: Value,
+) -> (Value, Vec<Value>) {
   let binary = binary::path("bmo-agency");
-  // A stand-in of agency's server whose `POST /jobs` refuses with words of its own, every job it was asked kept.
+  // A stand-in of agency's server which refuses with words of its own, every body it was asked kept.
   let asked = Arc::new(Mutex::new(Vec::<Value>::new()));
   let kept = asked.clone();
   let app = Router::new().route(
-    "/jobs",
-    post(move |Json(job): Json<Value>| {
+    route,
+    post(move |Json(body): Json<Value>| {
       let kept = kept.clone();
 
       async move {
-        kept.lock().unwrap().push(job);
+        kept.lock().unwrap().push(body);
 
         (
           StatusCode::CONFLICT,
-          Json(json!({ "code": "stand-in", "error": "the stand-in took the job" })),
+          Json(json!({ "code": "stand-in", "error": "the stand-in took the call" })),
         )
       }
     }),
@@ -134,8 +142,8 @@ async fn a_chat_agent_s_run_job_on_a_turn_not_the_owner_s_reaches_agency_with_no
   std::fs::create_dir_all(&place).unwrap();
   std::fs::write(
     place.join("run.json"),
-    json!({ "name": "chat:-7:1", "person": false,
-      "env": { "BMO_TURN_CHAT": "-7", "BMO_TURN_MESSAGES": "11", "BMO_TURN_PRIVILEGED": "0" } })
+    json!({ "name": "chat:-7:1", "person": false, "startedAt": 1,
+      "env": { "BMO_TURN_CHAT": "-7", "BMO_TURN_MESSAGES": "11" } })
     .to_string(),
   )
   .unwrap();
@@ -144,6 +152,7 @@ async fn a_chat_agent_s_run_job_on_a_turn_not_the_owner_s_reaches_agency_with_no
   let answered = tokio::task::spawn_blocking(move || {
     let mut child = Command::new(binary)
       .args(["mcp", "--agent", "chat-agent"])
+      .args(plugin_args)
       .env("AGENCY_URL", &agency)
       .env("AGENCY_CONTROL_TOKEN", "secret")
       .env("BMO_AGENT_PLACE", &place)
@@ -157,10 +166,6 @@ async fn a_chat_agent_s_run_job_on_a_turn_not_the_owner_s_reaches_agency_with_no
       .expect("the plugin starts");
     let mut input = child.stdin.take().expect("its standard input");
     let mut output = BufReader::new(child.stdout.take().expect("its standard output"));
-    let run = json!({
-      "assignmentId": 1, "itemId": 2, "leaseId": 3, "holderName": "another-supervisor",
-      "item": { "title": "t", "goal": "b", "stage": "the first step", "labels": {}, "scope": null },
-    });
 
     for request in [
       json!({
@@ -172,7 +177,7 @@ async fn a_chat_agent_s_run_job_on_a_turn_not_the_owner_s_reaches_agency_with_no
         },
       }),
       json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-      json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "run_job", "arguments": run } }),
+      json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": name, "arguments": arguments } }),
     ] {
       writeln!(input, "{request}").expect("the request is written");
       input.flush().expect("the request is flushed");
@@ -204,14 +209,66 @@ async fn a_chat_agent_s_run_job_on_a_turn_not_the_owner_s_reaches_agency_with_no
     .await
     .expect("the plugin answers")
     .expect("the reader runs");
+  let asked = asked.lock().unwrap().clone();
+
+  (answer, asked)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_agent_s_run_job_reaches_agency_with_the_agent_as_holder() {
+  let (answer, asked) = tool_through_the_plugin(
+    &[],
+    "/jobs",
+    "run_job",
+    json!({
+      "assignmentId": 1, "itemId": 2, "leaseId": 3, "holderName": "another-supervisor",
+      "item": { "title": "t", "goal": "b", "stage": "the first step", "labels": {}, "scope": null },
+    }),
+  )
+  .await;
   let text = answer.to_string();
 
   // No account service is named, and none is asked: the job goes to agency, whose answer is the tool's.
-  assert!(text.contains("the stand-in took the job"), "{text}");
+  assert!(text.contains("the stand-in took the call"), "{text}");
   assert!(!text.contains("not-permitted"), "{text}");
-  assert_eq!(asked.lock().unwrap().len(), 1, "agency was asked the job once");
+  assert_eq!(asked.len(), 1, "agency was asked the job once");
   // A server started for an agent launches as that agent alone, whatever holder the call named.
-  assert_eq!(asked.lock().unwrap()[0]["holderName"], "chat-agent");
+  assert_eq!(asked[0]["holderName"], "chat-agent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_job_with_resume_reaches_agency_with_resume_kept() {
+  let (_, asked) = tool_through_the_plugin(
+    &[],
+    "/jobs",
+    "run_job",
+    json!({
+      "assignmentId": 1, "itemId": 2, "leaseId": 3, "holderName": "another-supervisor",
+      "item": { "title": "t", "goal": "b", "stage": "the first step", "labels": {}, "scope": null },
+      "resume": true,
+    }),
+  )
+  .await;
+
+  assert_eq!(asked.len(), 1, "agency was asked the job once");
+  assert_eq!(asked[0]["resume"], true);
+}
+
+// The filing reads the room and the messages off the run standing in the place the plugin was started for, not
+// off anything the model writes: the run.json names room -7 and message 11, and the ask carries them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_item_call_carries_the_room_and_messages_of_the_run_standing_in_the_place() {
+  let (_, asked) = tool_through_the_plugin(
+    &[],
+    "/item-filings",
+    "file_item",
+    json!({ "title": "t", "goal": "g", "queueName": "q" }),
+  )
+  .await;
+
+  assert_eq!(asked.len(), 1, "agency was asked the filing once");
+  assert_eq!(asked[0]["room"], -7);
+  assert_eq!(asked[0]["messages"], json!([11]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -227,7 +284,7 @@ async fn the_supervisor_account_tools_list_add_change_and_remove_through_a_runni
   let server = standing::stand_server(home.path(), &data, &scratch.address(), token);
   let client =
     bmo_agency_client::AgencyClient::new(&format!("http://127.0.0.1:{}", server.port), token).unwrap();
-  let tools = agency_server::mcp::tools(None, None);
+  let tools = agency_server::mcp::tools(None);
   let call = |name: &str, arguments: Value| {
     let tool = tools.iter().find(|tool| tool.name == name).expect("the tool is listed");
 
@@ -297,7 +354,7 @@ async fn a_tool_hands_on_an_answer_whose_shape_this_build_does_not_read() {
   tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
   let client = bmo_agency_client::AgencyClient::new(&agency, "secret").unwrap();
-  let tools = agency_server::mcp::tools(Some("chat-agent"), None);
+  let tools = agency_server::mcp::tools(Some("chat-agent"));
   let rewrite = tools.iter().find(|tool| tool.name == "rewrite_item").expect("the tool is listed");
   let arguments = json!({ "itemId": 7, "goal": "The guard refuses a good command once." });
 

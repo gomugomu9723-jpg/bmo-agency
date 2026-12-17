@@ -22,9 +22,15 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   there, the advisor its program may consult where the provider takes one (`docs/provider-order.md`, 「The
   advisor」) and, on the registry's provider, the answer ceiling (`docs/provider-order.md`, 「What a road is」).
   Every supervisor holds its own, set on its row as an agent's are set on the agent (`docs/role-agents.md`,
-  「An agent's roads」); a turn goes out on the first of them that can take it and on no road the list does not
-  hold. The first road's fields stand on the row as `provider`, `account`, `model` and the rest, a write of them
-  changing the first road, and the list is changed one road at a time through `/supervisors/{name}/roads`.
+  「An agent's roads」). The first road's fields stand on the row as `provider`, `account`, `model` and the rest,
+  a write of them changing the first road, and the list is changed one road at a time through
+  `/supervisors/{name}/roads`.
+- **Its road in use:** one road of the list is the one it runs on now, the first unless the owner chooses another
+  with `POST /supervisors/{name}/roads/{position}/use`. The choice changes no rank. A turn tries the road in use
+  first and then the others from the top, and goes out on no road the list does not hold. The row marks the road
+  by its provider, account and model, so the mark stays on it through a move or a change of that road; removing
+  it puts the first road in use again. A supervisor's roads are walked in this order wherever another run
+  takes them.
 - **Its card rank:** the rank the demands of every run for it are asked at on an engine the arbiter stands, the
   lower first, or none for the default (`docs/own-llm.md`, 「An engine the arbiter stands」). What the rank
   means is the arbiter's; which supervisor stands at which is the owner's to set here.
@@ -45,7 +51,7 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
 
 - **A supervisor's row says which road the researches it asks go out on,** the same setting on every supervisor
   of every account: the research agents' own, the default, as their role and seats give it; the supervisor's own
-  roads, in their order; or one road chosen for them, judged as a supervisor's road is.
+  roads, as its turns walk them; or one road chosen for them, judged as a supervisor's road is.
 - **A research names the supervisor whose turn asked it as `askedBy`,** and reads its role for that supervisor
   (`docs/api.md`, 「roles」): `askerResearchRoads` holds the roads the setting names, which the research walks first,
   each started naming no seat and that road whole, before the roads its seats follow and then their own; each turn
@@ -105,10 +111,10 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
 ## Its settings
 
 - **Every supervisor holds settings beside its row,** a row of the `supervisor_settings` table keyed by its
-  name, every default standing where it holds none: its reference switch, its brain switch, its tool limit,
-  its persona and its generation settings, with who saved them last and when. Its thinking and the registration it runs on at the
-  registry's provider are its road's (「What a supervisor row holds」 above), and a save of the settings
-  changes them on the road.
+  name, every default standing where it holds none: its reference switch, its brain switch, its step recall
+  switch, its tool limit, its persona and its generation settings, with who saved them last and when. Its
+  thinking and the registration it runs on at the registry's provider are its road's (「What a supervisor row
+  holds」 above), and a save of the settings changes them on the road.
 - **What a turn reads of them is its turn shape's.** A turn of the `pieces` shape is composed with the
   persona its settings hold (「What a turn is given」 below) and asked with its generation settings; a turn of
   the `window` shape is composed from the chat documents and its brain's persona (`docs/agent-documents.md`,
@@ -148,6 +154,10 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   these rows with everything else the brain reaches, and a supervisor holding no brain is handed none. A job
   launched for that supervisor is handed these rows by that same gate reading, in its first prompt, and the
   two switches above close them for the run as they close them for the supervisor's own turns.
+- **The step recall switch** (`loopRecallOn`) says whether the supervisor's brain is asked again after each step
+  of its turns, on where its settings never held it. Off, a record issued for a run that works for that brain, the
+  one `BMO_BRAIN_AGENT` names or else the turn's agent, names `BMO_BRAIN_LOOP_RECALL` as `off`, and the brain's
+  tool answers a step recall empty.
 - **The tool limit** narrows what the supervisor's sessions hold, in the shape a role's session's
   `toolsAllowed` has (`docs/api.md`, 「sessions」): a list of capabilities, or none for everything, as every
   supervisor holds by default. A list is the whole of what its sessions keep, on its own turns, and it
@@ -166,8 +176,9 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   none.
 - **A save is checked whole before anything is written** and overwrites what it changes, marking the
   settings it changed as saved. A field no save names is refused, as is a value outside its setting's bounds.
-  A save that changes the reference switch, the brain switch or the tool limit starts every room afresh, as one
-  changing the generation settings does, since each changes what a session is handed at its start.
+  A save that changes the reference switch, the brain switch, the step recall switch or the tool limit starts
+  every room afresh, as one changing the generation settings does, since each changes what a session is handed
+  at its start.
 
 ### What each capability stands for
 
@@ -260,6 +271,11 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   (bmo-web's `docs/verbs.md`), and `repositories.remove`, which a repository is removed under
   (`docs/repositories.md`, 「Removing a repository」), stand in the record of a supervisor of an account the relations answer
   `admin` on the platform (`docs/account-isolation.md`, 「Relations」), and in no other person's supervisor's (`docs/person-nodes.md`, 「Who reaches a node」).
+- **Some shell verbs stay closed to a supervisor's session,** which holds no control token. `bmo run say` speaks
+  into any run with no rule per target; a supervisor reaches its jobs through `agency/rewrite_item`,
+  `agency/review_job` and `agency/stop_job`, and a room through `bmo/say`. `bmo supervisor reset` is the owner's
+  and the console's, and would end the very session that asks. A verb's event relays publish as the deployment,
+  and the server catches up on its next pass.
 - **Every supervisor's program is handed the same servers,** whatever its scope and shape: the tool host's
   namespaces, the job service's plugin and agency's own, so every supervisor reads the queue, files items,
   assigns a worker and launches an item's job (`docs/launch-lines.md`, 「What a line's program is allowed,
@@ -343,7 +359,7 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   Code's `/compact`); or `handoff`, the session asked for a note in one more turn and a new generation
   opening with it (「Its limit」 below). The registry's provider hands over; Claude Code's folds.
 - **Its default compaction threshold:** the share a supervisor's row is seeded with where it is added on
-  that provider and names none. DeepSeek and OpenRouter declare 0.5; a provider declaring none gives 0.85.
+  that provider and names none. DeepSeek and OpenRouter declare 0.5; a provider declaring none gives the general share `policy/resident-turn.toml` names, `fold_ratio` (0.85).
 - **The limits that cut a turn going nowhere,** where the provider declares them (「A turn that goes
   nowhere」 below). The registry's provider declares them.
 - **The wait for an engine a job holds:** a turn on a registration an open job runs on waits until the job
@@ -352,8 +368,9 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
 
 ## Where a supervisor's turn runs
 
-- **On the first road of its list that can take it, judged as the turn starts:** that road's provider must have
-  quota left and be able to answer now (`docs/provider-order.md`, 「Whether a road can answer」). The turn goes out on the model, the
+- **On its road in use where that can take it, else on the first other road of its list that can, judged as the
+  turn starts:** that road's provider must have quota left and be able to answer now (`docs/provider-order.md`,
+  「Whether a road can answer」). The turn goes out on the model, the
   effort and the thinking the road names.
 - **A road that cannot take the turn fails it plainly.** The turn ends failed at once with the sentence that
   says why — the road, its reason, the moment it reopens where a window names one, and what a person does
@@ -361,14 +378,15 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   does not wait. A road that fails under the turn for its account — a limit met, a credential or balance
   refused — rests that account (`docs/cache-fallback.md`, 「A run goes out on one road's account」) and ends the
   turn failed with that failure; the supervisor's program standing on that account is taken down, and its next
-  turn stands it again on the first road of its list whose account answers (`docs/provider-order.md`, 「A row's
+  turn stands it again on the first road of its walk whose account answers (`docs/provider-order.md`, 「A row's
   roads, in their order」). A road that fails under the turn
   otherwise — the provider unable to answer — ends the turn failed with that failure in the same way
-  (`docs/provider-order.md`, 「A road that fails」). The next turn judges its list from the top again.
+  (`docs/provider-order.md`, 「A road that fails」). The next turn judges the road in use first again, then the list
+  from the top.
 - **A road the owner changes replaces the supervisor's sessions through their handoff,** whatever its scope:
-  - what moves a road: the first road's provider, account, model, effort, thinking or answer ceiling changed on
-    the row's route or
-    the settings route, a registration pinned anew, and a change of the registered models that leaves the
+  - what moves a road: another road chosen as the one in use, the provider, account, model, effort, thinking or
+    answer ceiling of the road in use changed on the row's route, a road route or the settings route, a
+    registration pinned anew, and a change of the registered models that leaves the
     program standing on a model its road no longer names or on an address its registration no longer holds;
   - the replacement is owed as the change is written and made while the agent is quiet: the one session
     across rooms is asked through the receiver, its handoff turn going out on the road the session last
@@ -750,8 +768,8 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   - **The platform's rules** are the platform's rulebooks the supervisors policy names for this shape
     (`policy/supervisors.toml`, `pieces_platform`), for a supervisor of no account or serving the platform alone.
   - **The pieces role** is the same for every supervisor of that shape: the rulebook against destroying
-    the system, the absolute rules, the frame with its name and its tools, the turn, and the rulebook on
-    another agent's words, in that order (`policy/supervisors.toml`, `pieces_role`; `prompts/agents/pieces/`).
+    the system, the absolute rules, the frame with its name and its tools, the chat's one page (`prompts/agents/chat/system.md`, with the owner's
+    paragraph after it where the receiver names him), and the rulebook on another agent's words, in that order (`policy/supervisors.toml`, `pieces_role`; `prompts/agents/pieces/`).
   - **Its name** is filled into the frame: the label it stands as in the rooms, its registration name where
     it holds no label, and the call names a person calls it by, its label where it holds none (「Its call
     names」 above). The frame tells it that this is its own name, to answer and speak of itself by, and that
@@ -974,8 +992,8 @@ rule to.
 - **A line to another person's BMO, and a chat into that person's room** (`docs/relays.md`): a turn calls
   `bmo/relay` or `bmo/chat`, and agency carries the line into the receiving BMO's own session as a turn.
 - **The receiving BMO answers it as another agent's word, never its person's:** the line's prompt names the
-  sender, the turn is never privileged whatever the sender's turn held, and the receiving BMO may refuse it,
-  which is recorded and reported to the sender.
+  sender and marks it as another BMO's word, and the receiving BMO may refuse it, which is recorded and
+  reported to the sender.
 - **Both sides read the record:** `GET /relays?agent=<name>` answers the lines the supervisor sent or
   received, and the receiving supervisor's own session keeps the turn and its answer.
 

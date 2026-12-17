@@ -1,6 +1,150 @@
 //! How a job's reports are examined by its orderer before the job goes on or ends (docs/job-review.md).
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+/// Who rules on a node's report as its turn ends (docs/job-review.md, 「Stages」): nobody, the job running on on
+/// its word that it is done; the verifier, whose own verdict is the ruling; or the orderer, whose review of the
+/// report is the ruling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Examiner {
+  None,
+  Verifier,
+  Orderer,
+}
+
+/// One pipeline: a named and versioned graph of nodes and the edges a job goes along between them.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pipeline {
+  pub name: String,
+  pub version: i64,
+  pub node: Vec<Node>,
+  pub edge: Vec<Edge>,
+}
+
+impl Pipeline {
+  /// The node `key` names.
+  pub fn find(&self, key: &str) -> Option<&Node> {
+    self.node.iter().find(|node| node.key == key)
+  }
+}
+
+/// One node: the key its labels name it by, the name it is shown by, what it does, the role its run holds, and
+/// the words its turn works by.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+  pub key: String,
+  pub name: String,
+  pub kind: NodeKind,
+  /// The role the node's run holds; empty for a node that takes the seat of the node before it or runs no turn.
+  #[serde(default)]
+  pub agent: String,
+  /// The words the node's turn works by; empty for a `tool` node, whose step is the tool it calls.
+  #[serde(default)]
+  pub instruction: String,
+  /// The tool a `tool` node calls; none for every other node.
+  #[serde(default)]
+  pub tool: Option<NodeTool>,
+  /// What the node runs once for each of; none for a node that runs once.
+  pub repeat: Option<Repeat>,
+  /// Whether the node's work ends in commits; such a node runs beside no other.
+  #[serde(default)]
+  pub commits: bool,
+  /// An agent of the deployment the node's run takes, by its key or label (docs/role-agents.md, 「Which agent a
+  /// run takes」); none for a node that takes the role's own.
+  #[serde(default)]
+  pub seat: Option<String>,
+  /// An agent the node declares in itself, which the pipeline registers with the agency as its own declaration;
+  /// none for a node that declares none. A node names a `seat` or declares one, never both.
+  #[serde(default)]
+  pub declare: Option<NodeAgent>,
+  /// Whether a `review` node stands aside: a job whose work before it passes cleanly runs on past it, and only a
+  /// report that falls short is put to the orderer at it, so it holds no stage of its own.
+  #[serde(default)]
+  pub aside: bool,
+}
+
+/// An agent declared inside a node: the instructions it takes beside its role's, and the road it runs on.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeAgent {
+  pub prompt: String,
+  pub provider: String,
+  pub model: String,
+  #[serde(default)]
+  pub effort: Option<String>,
+}
+
+/// The tool a `tool` node calls and the arguments it calls it with: the tool's namespace and name as `bmo use`
+/// names them, and its input as a table.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeTool {
+  pub namespace: String,
+  pub name: String,
+  #[serde(default)]
+  pub input: toml::Table,
+}
+
+impl Node {
+  /// Whether the node's run holds a seat of its own, which the labels `agent-<key>` and `model-<key>` name an
+  /// agent and a model for: a `work` or `check` node, and an `instruction` node that names an `agent`.
+  pub fn holds_seat(&self) -> bool {
+    match self.kind {
+      NodeKind::Work | NodeKind::Check => true,
+      NodeKind::Instruction => !self.agent.is_empty(),
+      NodeKind::Tool | NodeKind::Review | NodeKind::Join => false,
+    }
+  }
+
+  pub fn examiner(&self) -> Examiner {
+    match self.kind {
+      NodeKind::Work | NodeKind::Instruction | NodeKind::Tool | NodeKind::Join => Examiner::None,
+      NodeKind::Check => Examiner::Verifier,
+      NodeKind::Review => Examiner::Orderer,
+    }
+  }
+}
+
+/// What a node does: works, carries out an instruction on the report before it, calls a tool, has the report before
+/// it reviewed by the orderer, rules on the work before it, or waits for every branch that leads into it.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum NodeKind {
+  Work,
+  Instruction,
+  Tool,
+  Review,
+  Check,
+  Join,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Repeat {
+  /// Once for each part the investigation divided the work into.
+  Parts,
+}
+
+/// A way from one node to another, gone when the first ends as `when` says.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edge {
+  pub from: String,
+  pub to: String,
+  pub when: Condition,
+  /// The most times a `fail` edge may be taken; the failed verdict after that goes to the supervisor as a question.
+  pub max: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Condition {
+  Always,
+  Pass,
+  Fail,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -9,6 +153,12 @@ pub struct JobReview {
   pub escalate_after: i64,
   /// How long the owner's question waits before the job gives its checkout up.
   pub owner_wait_seconds: i64,
+  /// How long a job may stand under review with no turn running before its orderer is told again.
+  pub review_retell_seconds: i64,
+  /// How long a job may stand under review with no turn running before the owner's room is told as well.
+  pub review_raise_seconds: i64,
+  /// How long a job may stand under review with no turn running before it gives its checkout and seat up.
+  pub review_park_seconds: i64,
   /// The name the record's own entries are written under.
   pub actor: String,
   /// The name the owner's own pass from the console is written under.
@@ -17,31 +167,41 @@ pub struct JobReview {
   pub owner_pass_words: String,
   /// The check every report is examined by, with what it requires.
   pub check: Check,
-  /// What the orderer is told of the check due now.
+  /// What the orderer is told of the check due now: `{item}`, `{job}`, `{stage}`, `{round}`, `{check}` and `{note}`.
   pub review_order: String,
-  /// The result language an order names for a run on a registration that names its languages: `{model}` and
-  /// `{languages}`.
-  pub result_language_listed: String,
-  /// The result language an order names for a run on any other road: its item's goal's.
-  pub result_language_goal: String,
-  /// The moves an order names before the work may be put to the owner.
-  pub moves_early: String,
-  /// The moves an order names once it may be.
-  pub moves_open: String,
-  /// The heading of a report under review.
-  pub report_heading: String,
+  /// The stage a review line names: `{stage}` and `{stages}`; that of a job of one stage; that after the last.
+  pub stage_mark: String,
+  pub stage_mark_one: String,
+  pub stage_mark_final: String,
+  /// What a review line says of an answer under review, and of the owner's word.
+  pub review_note_answer: String,
+  pub review_note_ruling: String,
   /// What a report standing at a check the policy holds not is passed with: `{check}`.
   pub unheld_pass: String,
-  /// The heading of an answer under review.
-  pub answer_heading: String,
-  /// The heading of the owner's word under review.
-  pub ruling_heading: String,
   /// The stage of a job of one stage.
   pub stage_one: String,
   /// A stage of a job of several: `{stage}`, `{stages}` and `{step}`.
   pub stage_of: String,
   /// The final report of a job of several stages.
   pub stage_final: String,
+  /// What a stage handed over is told of the stage before it: `{report}`.
+  pub stage_report: String,
+  /// What the verification is told of the plan the work was to follow, the investigation's report: `{plan}`.
+  pub plan_told: String,
+  /// What the verification is told of what the supervisor said of the work since the plan: `{words}`.
+  pub orderer_said: String,
+  /// One thing the supervisor said: `{index}` and `{words}`.
+  pub orderer_said_one: String,
+  /// What the verification stage is told of the change so far, one section per repository: `{repository}` and
+  /// `{diff}`.
+  pub stage_diff: String,
+  /// The most bytes the diffs of all the repositories may hold together to stand in that instruction.
+  pub stage_diff_most: usize,
+  /// What the verification stage is told of a change past that bound, handed as a file for each repository:
+  /// `{files}`.
+  pub stage_diff_files: String,
+  /// One of those files: `{repository}`, `{path}`, `{lines}`, `{bytes}` and `{checkout}`.
+  pub stage_diff_file: String,
   /// The head every word agency hands out opens with, the item's goal read.
   pub turn_head: String,
   /// The head every word agency hands out opens with, where the item's goal could not be read.
@@ -58,12 +218,16 @@ pub struct JobReview {
   pub take_it_why: String,
   /// The review opened.
   pub opened: String,
+  /// The review opened on a job resumed from an earlier one.
+  pub resumed: String,
   /// What the first turn of a job of several stages is told.
   pub first_stage: String,
   /// What every turn of a job of one stage is told.
   pub one_stage: String,
   /// A stage handed over.
   pub next_stage: String,
+  /// A stage that goes on from where an earlier job left off.
+  pub resumed_stage: String,
   /// The turn asking for the close, once the examination reached it: `{permitted}` each repository and the commit
   /// the review permitted, joined by a semicolon.
   pub close_turn: String,
@@ -74,14 +238,14 @@ pub struct JobReview {
   pub run_on_heading: String,
   /// Its turn did not say that the step is done.
   pub run_on_unsaid: String,
+  /// The report of a `tool` node whose tool failed or was refused: `{tool}` and `{why}`.
+  pub tool_failed: String,
   /// Its turn said that the step is done, and a checkout moved after it.
   pub run_on_moved: String,
   /// A checkout holds files no commit took: `{checkout}` and `{files}`.
   pub run_on_uncommitted: String,
   /// A checkout that stands could not be read for files no commit took: `{checkout}` and `{why}`.
   pub run_on_unreadable: String,
-  /// A checkout holds a commit outside the repository the step changes: `{checkout}`, `{repository}`, `{commit}`.
-  pub run_on_foreign: String,
   /// The stage's task, or its plan, could not be read.
   pub run_on_unread: String,
   /// The work order has finished, so no stage stands behind this one.
@@ -90,6 +254,13 @@ pub struct JobReview {
   pub run_on_live: String,
   /// No places stood to carry the next stage's turn on.
   pub run_on_unplaced: String,
+  /// What the turn of a stage the verifier rules on is told: how it says the result passes, and what it does
+  /// where it fails (docs/job-review.md, 「Stages」).
+  pub verifier_ask: String,
+  /// The work sent back to the implementation on the verifier's failed verdict: `{words}`.
+  pub verifier_rejection: String,
+  /// What the orderer is told where the verification said no change to the code makes the work pass.
+  pub verifier_blocked: String,
   /// A question of the review.
   pub question_turn: String,
   /// The product's own sentences the examiner would have put in word for word.
@@ -101,10 +272,8 @@ pub struct JobReview {
   pub uncommitted_turn: String,
   /// A turn's prompt where the job's session could not be resumed.
   pub carried: String,
-  /// The first of the two stages every item's job runs in: the investigation, which runs on to the work.
-  pub plan_investigate: String,
-  /// The second stage: the work, built on the investigation and examined as it ends.
-  pub plan_work: String,
+  /// The pipeline every job runs in (docs/job-review.md, 「Stages」).
+  pub pipeline: Pipeline,
   /// Whether a job's report is examined by its orderer; where not, agency asks the worker itself whether anything
   /// is left and passes the work once the worker says nothing is.
   pub orderer_examines: bool,
@@ -117,21 +286,37 @@ pub struct JobReview {
   /// What the close's turn is told after its words: that it says with `bmo job done` that the close merged, naming
   /// no check, since those owed once it is live were named as the work ended.
   pub close_done_ask: String,
-  /// What the orderer is told above an answer whose turn did not say that the work is done.
+  /// What a review line says of an answer whose turn did not say that the work is done.
   pub self_handed_unsaid: String,
-  /// What the orderer is told above an answer whose turn said that the work is done, and whose checkout moved
-  /// after it.
+  /// What a review line says of an answer whose turn said that the work is done, and whose checkout moved after
+  /// it.
   pub self_handed_moved: String,
-  /// What the orderer is told above words whose turn said that the work is done and named checks owed once it is
-  /// live.
+  /// What a review line says of words whose turn said that the work is done and named checks owed once it is live:
+  /// `{checks}`, joined by a semicolon.
   pub self_handed_live: String,
-  /// The checks owed once the change is live, as the worker named them, told under the words they came with:
-  /// `{checks}`, a line each.
+  /// The checks owed once the change is live, written under the final report in the job's record: `{checks}`, a
+  /// line each.
   pub live_checks_told: String,
   /// How many checks owed once the change is live one word that the work is done may name.
   pub live_checks_most: usize,
   /// How many characters one such check may hold.
   pub live_check_chars: usize,
+  /// How many parts one investigation may name.
+  pub parts_most: usize,
+  /// The most seats one job holds at once for branches that run side by side.
+  pub branch_seats_most: usize,
+  /// How many characters one part's words may hold.
+  pub part_chars: usize,
+  /// What the investigation is told of naming the parts its work divides into: `{parts_most}`.
+  pub part_ask: String,
+  /// The step of one part's implementation: `{index}`, `{count}` and `{part}`.
+  pub part_work: String,
+  /// The record entry written where the investigation divided the work: `{count}` and `{parts}`.
+  pub parts_planned: String,
+  /// One line of that entry: `{part}`.
+  pub parts_planned_line: String,
+  /// What a word that names one part only says: the work still runs as one line, `{part}` its words.
+  pub part_alone: String,
   /// What a further instruction is answered with: the three judgements its save leaves to the orderer, `{goal}`.
   pub rewrite_owes: String,
   /// What a supervisor filing or launching an item that names no agent is answered with: `{item}`, the item it
@@ -151,8 +336,6 @@ pub struct JobReview {
 pub struct Check {
   /// Its name, as the record and the orderer read it.
   pub name: String,
-  /// What it requires.
-  pub requirement: String,
 }
 
 impl JobReview {

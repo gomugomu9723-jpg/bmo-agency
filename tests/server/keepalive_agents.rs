@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use agency_server::apart_sessions::{self, Answered, Kept, SessionKey};
+use agency_server::apart_sessions;
+use agency_server::apart_sessions::{Answered, Kept, SessionKey};
 use agency_server::keepalive::agents::{Judged, Warm, forget, judged, remember, remembered};
 use agency_server::lines::claude::Command;
 use agency_server::role_agents::{RoleAgent, composed_as, seated_at, worked_in};
@@ -30,12 +31,14 @@ fn agent(enabled: bool, keeps_cache: bool) -> RoleAgent {
     model: Some("claude-opus-5".to_owned()),
     effort: None,
     thinking: None,
+    thinking_budget: None,
     answer_tokens: None,
     advisor: None,
     enabled,
     keeps_cache,
     place: Some("todo".to_owned()),
     rest: false,
+    project_use: true,
     declared: false,
     editable: true,
     fixed: Vec::new(),
@@ -43,6 +46,8 @@ fn agent(enabled: bool, keeps_cache: bool) -> RoleAgent {
     withdrawn: false,
     mcp_off: Vec::new(),
     declared_from: None,
+    declared_by: None,
+    copied_from: None,
     sessions: policy::roles::Sessions::Keep,
     fold_ratio: None,
     prompt: None,

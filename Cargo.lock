@@ -16,12 +16,13 @@ dependencies = [
  "base64 0.22.1",
  "bmo-agency-client",
  "bmo-app-transport",
+ "bmo-chain",
  "bmo-gate-client",
- "bmo-job-client",
  "bmo-secret-shapes",
  "cache-siren",
  "chrono",
  "clap",
+ "credential",
  "deepseek-top-up-tool",
  "futures-util",
  "harness-machine",
@@ -33,7 +34,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "indexmap",
- "jobs-tool",
  "libc",
  "llm-gateway",
  "node-link",
@@ -65,6 +65,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "agency-programs"
+version = "0.0.0"
+dependencies = [
+ "agency-server",
+ "bmo-agency-client",
+ "clap",
+ "harness-providers",
+ "herdr",
+ "policy",
+ "rmcp",
+ "store",
+ "tokio",
+]
+
+[[package]]
 name = "agency-server"
 version = "0.0.0"
 dependencies = [
@@ -88,7 +103,7 @@ dependencies = [
  "cache-siren",
  "chrono",
  "clap",
- "diffy",
+ "credential",
  "dotenvy",
  "futures-util",
  "getrandom 0.4.3",
@@ -463,6 +478,7 @@ name = "bmo-agency-client"
 version = "0.0.0"
 dependencies = [
  "bmo-app-transport",
+ "credential",
  "reqwest",
  "schemars",
  "serde",
@@ -954,6 +970,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
 
 [[package]]
+name = "credential"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+]
+
+[[package]]
 name = "croner"
 version = "4.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1076,6 +1099,7 @@ version = "0.0.0"
 dependencies = [
  "bmo-agency-client",
  "chrono",
+ "credential",
  "futures-util",
  "harness-providers",
  "libc",
@@ -1156,15 +1180,6 @@ dependencies = [
  "rustc_version",
  "syn 2.0.119",
  "unicode-xid",
-]
-
-[[package]]
-name = "diffy"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e3dc2f773b6aaa63b1a7684b8589f670a8a0146a510b74d23a401c882364b49"
-dependencies = [
- "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -1522,6 +1537,7 @@ version = "0.0.0"
 dependencies = [
  "bmo-app-transport",
  "clap",
+ "credential",
  "dotenvy",
  "libc",
  "policy",
@@ -1583,9 +1599,6 @@ name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
-dependencies = [
- "foldhash 0.2.0",
-]
 
 [[package]]
 name = "hashlink"
@@ -2037,17 +2050,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jobs-tool"
-version = "0.0.0"
-dependencies = [
- "bmo-agency-client",
- "serde",
- "serde_json",
- "tokio",
- "tool-call",
-]
-
-[[package]]
 name = "jobserver"
 version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2129,6 +2131,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bmo-app-transport",
+ "bmo-chain",
  "futures-util",
  "harness-machine",
  "http-body-util",
@@ -4259,6 +4262,7 @@ name = "tool-call"
 version = "0.0.0"
 dependencies = [
  "bmo-app-transport",
+ "credential",
  "dotenvy",
  "reqwest",
  "serde",
@@ -4978,6 +4982,7 @@ name = "worker-ask-tool"
 version = "0.0.0"
 dependencies = [
  "bmo-app-transport",
+ "credential",
  "reqwest",
  "serde",
  "serde_json",

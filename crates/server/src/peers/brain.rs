@@ -1,18 +1,20 @@
 //! The brain (docs/api.md, 「Calls agency makes」) through the client it publishes: the brain an agent is
 //! given as it is registered, and what its reset and removal take of what it remembers. Everything an agent
 //! remembers is its own brain, found by the agent's key, so agency lets that brain go whole; a preview only
-//! finds it. A chat launch reads the persona that brain renders of the layers it names.
+//! finds it. A chat launch reads the persona that brain renders of the layers it names, and a notice of an item's
+//! job reads the memories the brain holds about the item.
 
 use std::sync::Arc;
 
 use bmo_brain_client::{
   Brain as BrainMember, BrainClient, BrainKind, BrainsQuery, ClientFailure, ConsolidationQuery,
   Declaration, DeclaredMemory, HolderReach, MemoriesQuery, NewBrain, NewMemory, PersonaQuery,
+  SubjectsQuery,
 };
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Asking, PeerAddress, PeerFault, Variables};
+use super::{Asking, Keyed, PeerAddress, PeerFault, Refusal, Variables, keyed_call};
 
 /// Where the deployment names the brain.
 pub const ADDRESS: Variables = Variables {
@@ -58,6 +60,9 @@ pub enum Rendered {
 /// The label a sleep's summary carries, its value the day the sleep was for (docs/sleep.md, 「The run」).
 pub const SLEEP_LABEL: &str = "sleep";
 
+/// The type of the subject a memory about an item is linked to, its key the item's number.
+pub const ITEM_SUBJECT: &str = "item";
+
 /// The type a sleep's summary is written as.
 pub const SLEEP_TYPE: &str = "reflection";
 
@@ -99,6 +104,11 @@ pub trait Brain: Send + Sync {
   /// A sleep's summary written into the agent's brain: one reflection labelled with the day it slept for.
   fn slept<'a>(&'a self, _agent: &'a str, _date: &'a str, _summary: &'a str) -> Asking<'a, ()> {
     Box::pin(async { Ok(()) })
+  }
+  /// The active memories the agent's brain holds about an item, each by its id and text; none where the agent
+  /// has no brain or the brain knows no such item.
+  fn item_memories<'a>(&'a self, _agent: &'a str, _item: i64) -> Asking<'a, Vec<(i64, String)>> {
+    Box::pin(async { Ok(Vec::new()) })
   }
   /// A holder's lessons stood in the brains of the agents one account owns (the brain's `docs/design.md`,
   /// 「What a holder leaves」); nothing where the account owns no agent's brain yet.
@@ -143,12 +153,26 @@ impl Brain for NoBrain {
 
 /// The brain asked through its published client.
 pub struct PublishedBrain {
-  client: BrainClient,
+  client: Keyed<BrainClient>,
+}
+
+impl Refusal for ClientFailure {
+  fn refused(&self) -> bool {
+    matches!(
+      self,
+      Self::Answered {
+        status: 401 | 403,
+        ..
+      }
+    )
+  }
 }
 
 impl PublishedBrain {
   pub fn new(address: PeerAddress) -> Result<Self, String> {
-    let client = BrainClient::new(address.url.as_str(), address.token.unwrap_or_default())?;
+    let client = Keyed::new(PEER, address.token.as_deref(), address.old_token.as_deref(), |token| {
+      BrainClient::new(address.url.as_str(), token)
+    })?;
 
     Ok(Self { client })
   }
@@ -174,7 +198,7 @@ impl PublishedBrain {
       name: Some(name.to_owned()).filter(|name| !name.is_empty()),
     };
 
-    self.client.brain_add(&asked).await.map_err(fault)?;
+    keyed_call!(self.client, client => client.brain_add(&asked)).await.map_err(fault)?;
 
     Ok(Made::Made)
   }
@@ -187,7 +211,7 @@ impl PublishedBrain {
       limit: Some(1),
       ..BrainsQuery::default()
     };
-    let page = self.client.brains(&query).await.map_err(fault)?;
+    let page = keyed_call!(self.client, client => client.brains(&query)).await.map_err(fault)?;
 
     Ok(page.items.into_iter().next())
   }
@@ -199,7 +223,7 @@ impl PublishedBrain {
     };
 
     if !preview {
-      match self.client.brain_let_go(brain.id).await.map_err(fault) {
+      match keyed_call!(self.client, client => client.brain_let_go(brain.id)).await.map_err(fault) {
         Ok(_) | Err(PeerFault::Failed { status: 404, .. }) => {}
         Err(why) => return Err(why),
       }
@@ -221,7 +245,10 @@ impl PublishedBrain {
       layers: Some(layers.to_owned()),
     };
 
-    match self.client.persona(brain.id, &query).await.map_err(fault) {
+    match keyed_call!(self.client, client => client.persona(brain.id, &query))
+      .await
+      .map_err(fault)
+    {
       Ok(text) => Ok(Rendered::Text(text)),
       Err(PeerFault::Failed { status: 404, .. }) => Ok(Rendered::Text(String::new())),
       Err(why) => Err(why),
@@ -235,25 +262,20 @@ impl PublishedBrain {
     let Some(brain) = self.find(agent).await? else {
       return Ok(None);
     };
-    let last = self
-      .client
-      .memories(
-        brain.id,
-        &MemoriesQuery {
-          kind: Some(SLEEP_TYPE.to_owned()),
-          status: Some("active".to_owned()),
-          label: Some(SLEEP_LABEL.to_owned()),
-          limit: Some(1),
-          record: Some(false),
-          ..MemoriesQuery::default()
-        },
-      )
+    let latest = MemoriesQuery {
+      kind: Some(SLEEP_TYPE.to_owned()),
+      status: Some("active".to_owned()),
+      label: Some(SLEEP_LABEL.to_owned()),
+      limit: Some(1),
+      record: Some(false),
+      ..MemoriesQuery::default()
+    };
+    let last = keyed_call!(self.client, client => client.memories(brain.id, &latest))
       .await
       .map_err(fault)?;
     let since = last.items.first().map_or(0, |summary| summary.created_at);
-    let state = self
-      .client
-      .consolidation_since(brain.id, &ConsolidationQuery { since: Some(since) })
+    let since = ConsolidationQuery { since: Some(since) };
+    let state = keyed_call!(self.client, client => client.consolidation_since(brain.id, &since))
       .await
       .map_err(fault)?;
 
@@ -261,6 +283,36 @@ impl PublishedBrain {
       unconsolidated: state.unconsolidated_count,
       written_since: state.written_since.unwrap_or(0),
     }))
+  }
+
+  /// The active memories linked to the item's subject in the agent's brain, where it has both.
+  async fn memories_of_item(&self, agent: &str, item: i64) -> Result<Vec<(i64, String)>, PeerFault> {
+    let Some(brain) = self.find(agent).await? else {
+      return Ok(Vec::new());
+    };
+    let named = SubjectsQuery {
+      kind: Some(ITEM_SUBJECT.to_owned()),
+      key: Some(item.to_string()),
+      limit: Some(1),
+      ..SubjectsQuery::default()
+    };
+    let subjects = keyed_call!(self.client, client => client.subjects(brain.id, &named))
+      .await
+      .map_err(fault)?;
+    let Some(subject) = subjects.items.first() else {
+      return Ok(Vec::new());
+    };
+    let linked = MemoriesQuery {
+      status: Some("active".to_owned()),
+      subject_id: Some(subject.id),
+      limit: Some(500),
+      ..MemoriesQuery::default()
+    };
+    let page = keyed_call!(self.client, client => client.memories(brain.id, &linked))
+      .await
+      .map_err(fault)?;
+
+    Ok(page.items.into_iter().map(|memory| (memory.id, memory.text)).collect())
   }
 
   /// The sleep's summary written as a first version, where the agent has a brain.
@@ -277,7 +329,9 @@ impl PublishedBrain {
       ..NewMemory::default()
     };
 
-    self.client.memory_add(brain.id, &written).await.map_err(fault)?;
+    keyed_call!(self.client, client => client.memory_add(brain.id, &written))
+      .await
+      .map_err(fault)?;
 
     Ok(())
   }
@@ -326,7 +380,7 @@ impl Brain for PublishedBrain {
         }),
       };
 
-      match self.client.declare(&asked).await.map_err(fault) {
+      match keyed_call!(self.client, client => client.declare(&asked)).await.map_err(fault) {
         // The account owns no agent's brain yet: its copies are kept again as its PC is heard.
         Err(PeerFault::Failed { status: 409, .. }) => Ok(()),
         done => done.map(|_| ()),
@@ -335,7 +389,12 @@ impl Brain for PublishedBrain {
   }
 
   fn let_go_holder<'a>(&'a self, holder: &'a str) -> Asking<'a, ()> {
-    Box::pin(async move { self.client.holder_withdraw(holder).await.map(|_| ()).map_err(fault) })
+    Box::pin(async move {
+      keyed_call!(self.client, client => client.holder_withdraw(holder))
+        .await
+        .map(|_| ())
+        .map_err(fault)
+    })
   }
 
   fn make<'a>(&'a self, agent: &'a str, name: &'a str, owner: Option<i64>) -> Asking<'a, Made> {
@@ -351,7 +410,7 @@ impl Brain for PublishedBrain {
   }
 
   fn discipline(&self) -> Asking<'_, String> {
-    Box::pin(async move { self.client.discipline().await.map_err(fault) })
+    Box::pin(async move { keyed_call!(self.client, client => client.discipline()).await.map_err(fault) })
   }
 
   fn persona<'a>(&'a self, agent: &'a str, layers: &'a str) -> Asking<'a, Rendered> {
@@ -360,6 +419,10 @@ impl Brain for PublishedBrain {
 
   fn pending<'a>(&'a self, agent: &'a str) -> Asking<'a, Option<Pending>> {
     Box::pin(async move { self.pending_in(agent).await })
+  }
+
+  fn item_memories<'a>(&'a self, agent: &'a str, item: i64) -> Asking<'a, Vec<(i64, String)>> {
+    Box::pin(async move { self.memories_of_item(agent, item).await })
   }
 
   fn slept<'a>(&'a self, agent: &'a str, date: &'a str, summary: &'a str) -> Asking<'a, ()> {

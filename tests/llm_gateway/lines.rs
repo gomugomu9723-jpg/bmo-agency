@@ -248,6 +248,7 @@ fn registration(name: &str, addresses: Vec<RegisteredAddress>) -> Registration {
     owner_account: None,
     owner_unit: None,
     most_runs: None,
+    reranker: false,
     addresses,
   }
 }
@@ -266,6 +267,7 @@ fn laid() -> RegisteredAddress {
     placed_at: None,
     role_files: false,
     reach_port: None,
+    headers: Default::default(),
   }
 }
 

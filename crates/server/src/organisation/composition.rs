@@ -1,6 +1,7 @@
 //! The agents an account is given as it is made ready (docs/role-agents.md, 「The agents an account is given」): one
-//! agent of each declaration that stands for the person, role by role, each carrying its declaration's settings and
-//! naming it; and what an agent made of the role starts from.
+//! agent of each locked declaration that stands for the person, role by role, each carrying its declaration's
+//! settings and naming it; an unlocked declaration is the role's initial setting and makes no agent. And what an
+//! agent made of the role starts from.
 
 use serde::{Deserialize, Serialize};
 
@@ -31,19 +32,23 @@ pub(crate) fn fresh(role: &str, name: Option<String>) -> RoleAgent {
     model: None,
     effort: None,
     thinking: None,
+    thinking_budget: None,
     answer_tokens: None,
     advisor: None,
     enabled: true,
     keeps_cache: false,
     place: None,
     rest: true,
+    project_use: true,
     declared: false,
+    declared_by: None,
     editable: true,
     fixed: Vec::new(),
     locked: false,
     withdrawn: false,
     mcp_off: Vec::new(),
     declared_from: None,
+    copied_from: None,
     sessions: policy::roles::Sessions::default(),
     fold_ratio: None,
     prompt: None,
@@ -70,9 +75,10 @@ pub(crate) fn seat_name(role: &str, user: i64, index: usize) -> String {
   name.chars().take(32).collect()
 }
 
-/// The person's agents made as the declarations standing for them give: for each role the person holds no agent of
-/// and that does not stand off, one agent of each declaration that stands, carrying its settings and naming it. An
-/// agent whose road its role's line refuses is said to the log and left out. Answers the agents made.
+/// The person's agents made as the locked declarations standing for them give: for each role the person holds no
+/// agent of and that does not stand off, one agent of each locked declaration that stands, carrying its settings
+/// and naming it. An unlocked declaration is the role's initial setting and makes no agent. An agent whose road its
+/// role's line refuses is said to the log and left out. Answers the agents made.
 pub async fn compose(ground: &Ground, user: i64) -> Result<Vec<RoleAgent>, Refused> {
   let supply = super::own_agents::supply(ground, user).await?;
   let held = role_agents::every(&ground.db).await?;
@@ -80,9 +86,12 @@ pub async fn compose(ground: &Ground, user: i64) -> Result<Vec<RoleAgent>, Refus
 
   for role in &supply {
     if role.off
-      || held
-        .iter()
-        .any(|agent| agent.role == role.role.name && agent.owner_account == Some(user))
+      || held.iter().any(|agent| {
+        agent.role == role.role.name
+          && agent.owner_account == Some(user)
+          && agent.declared_by.is_none()
+          && agent.counted_place() == crate::queue::GLOBAL_PLACE
+      })
     {
       continue;
     }

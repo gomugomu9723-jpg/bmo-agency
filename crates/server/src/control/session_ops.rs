@@ -20,10 +20,11 @@ use agent_session::{
 };
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
+use bmo_agency_client::TurnGoing;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Call, Refused, Route, answer};
+use super::{Call, Refused, Route, answer, bad, demand, ok, text};
 use crate::herdr_backend::Shared;
 use crate::lines::Trees;
 use crate::lines::runner;
@@ -35,7 +36,7 @@ use crate::worker_session::held as held_session;
 use crate::worker_session::held::SessionRun;
 use crate::worker_session::records;
 
-fn backend(call: &Call) -> Result<Shared, Refused> {
+pub fn backend(call: &Call) -> Result<Shared, Refused> {
   call.sessions().ok_or_else(|| {
     Refused::new(StatusCode::SERVICE_UNAVAILABLE, "agency stands no places to carry sessions on")
   })
@@ -65,8 +66,6 @@ struct ContextRead {
   via: Option<String>,
   #[serde(default)]
   base_persona: Option<String>,
-  #[serde(default)]
-  privileged: bool,
   #[serde(default)]
   answers: Vec<i64>,
   #[serde(default)]
@@ -131,6 +130,11 @@ pub struct WorkAsk {
   pub hears_words: Option<bool>,
   #[serde(default)]
   pub variables: Option<std::collections::BTreeMap<String, String>>,
+  /// The supervisor the run works for, whose own variables its program holds beside the data root's, so it acts
+  /// as that supervisor's account (docs/agent-ownership.md, 「What the supervisor's row carries」). Named by a
+  /// caller holding the control token alone (`SessionTurn`).
+  #[serde(default)]
+  pub orderer: Option<String>,
 }
 
 /// The road fields a turn's body may not name: a turn's road is its session's (docs/api.md, 「sessions」).
@@ -181,27 +185,51 @@ async fn walked_for(db: &sea_orm::DatabaseConnection, agent: &str, apart: &Apart
 /// it — and what the turn names of its own, a run name and a title given where it names none.
 pub async fn work_of(
   db: &sea_orm::DatabaseConnection,
+  data_root: &std::path::Path,
   agent: &str,
   apart: &Apart,
   asked: WorkAsk,
-) -> WorkParts {
+) -> Result<WorkParts, crate::Refusal> {
   let role = apart.role.clone().unwrap_or_else(|| crate::agent_roles::job_role().to_owned());
-  let answer_tokens = match apart.provider.as_str() {
-    "" => None,
-    provider => crate::order::road_entry(db, &role, provider, &apart.model, apart.asked_by.as_deref())
-      .await
-      .ok()
-      .and_then(|entry| entry.answer_tokens),
+  // The road's parts its caller resolved, or what the role's order holds for the session's provider and model.
+  let road = match (&apart.road, apart.provider.as_str()) {
+    (Some(road), _) => Some(road.clone()),
+    (None, "") => None,
+    (None, provider) => {
+      crate::order::road_entry(db, &role, provider, &apart.model, apart.asked_by.as_deref())
+        .await
+        .ok()
+        .map(|entry| agent_session::RoadParts {
+          answer_tokens: entry.answer_tokens.and_then(|tokens| u64::try_from(tokens).ok()),
+          thinking: entry.thinks(),
+          thinking_budget: entry.thinking_budget,
+          accounts: Vec::new(),
+        })
+    }
   };
+  let accounts = match &apart.road {
+    Some(road) => road.accounts.clone(),
+    None => walked_for(db, agent, apart).await,
+  };
+  let mut variables = std::collections::BTreeMap::new();
 
-  WorkParts {
+  if let Some(orderer) = &asked.orderer {
+    variables.insert("BMO_DATA_DIR".to_owned(), data_root.to_string_lossy().into_owned());
+    variables.extend(crate::supervisors::own_variables(db, orderer).await?);
+  }
+
+  variables.extend(asked.variables.unwrap_or_default());
+
+  Ok(WorkParts {
     provider: apart.provider.clone(),
     model: apart.model.clone(),
     mapping: agent_session::Mapping {
       model: apart.model.clone(),
       effort: apart.effort.clone(),
       tier: None,
-      answer_tokens: answer_tokens.and_then(|tokens| u64::try_from(tokens).ok()),
+      answer_tokens: road.as_ref().and_then(|road| road.answer_tokens),
+      thinking: road.as_ref().and_then(|road| road.thinking),
+      thinking_budget: road.as_ref().and_then(|road| road.thinking_budget),
     },
     resume: asked.resume.unwrap_or(agent_session::Resume::Auto),
     cwd: apart.cwd.clone(),
@@ -218,9 +246,9 @@ pub async fn work_of(
     // and a caller that wants none says so (docs/agent-control.md, 「Words that arrive while a turn is
     // working」).
     hears_words: asked.hears_words.unwrap_or(true),
-    variables: asked.variables.unwrap_or_default(),
-    accounts: walked_for(db, agent, apart).await,
-  }
+    variables,
+    accounts,
+  })
 }
 
 /// The turn's context a body names, or why it does not read as one. A role's session's work parts are no part
@@ -249,7 +277,6 @@ pub fn context_read(body: &Value) -> Result<TurnContext, Refused> {
     }),
     via: named(read.via),
     base_persona: named(read.base_persona),
-    privileged: read.privileged,
     answers: read.answers,
     began: read.began,
     round: named(read.round),
@@ -292,10 +319,6 @@ pub fn scope_value(scope: &Scope) -> Value {
   }
 }
 
-fn session_value(session: &Session) -> Value {
-  json!({ "id": session.id.0, "agent": session.agent, "scope": scope_value(&session.scope) })
-}
-
 /// A session's state as its route answers it.
 pub fn state_value(state: &State) -> Value {
   json!({
@@ -312,24 +335,12 @@ pub fn state_value(state: &State) -> Value {
   })
 }
 
-fn bad(error: impl Into<String>) -> Refused {
-  Refused::new(StatusCode::BAD_REQUEST, error)
-}
-
 // The turn a path names, or why it names none.
 fn turn_asked(call: &Call) -> Result<i64, Refused> {
   call
     .param("turnId")
     .and_then(|id| id.trim().parse::<i64>().ok())
     .ok_or_else(|| bad("turnId (a whole number) is required"))
-}
-
-fn text<'a>(body: &'a Value, field: &str) -> Result<&'a str, Refused> {
-  body
-    .get(field)
-    .and_then(Value::as_str)
-    .filter(|value| !value.is_empty())
-    .ok_or_else(|| bad(format!("{field} (string) is required")))
 }
 
 /// The scope a start's body names, or why it does not read as one.
@@ -388,10 +399,6 @@ pub fn scope_read(body: &Value) -> Result<Scope, Refused> {
   }
 }
 
-fn ok() -> Response {
-  answer(StatusCode::OK, json!({ "ok": true }))
-}
-
 /// The word a session's scope goes by across the boundary.
 fn scope_word(scope: &Scope) -> &'static str {
   match scope {
@@ -409,6 +416,15 @@ fn room_id(scope: &Scope) -> Option<i64> {
     Scope::Room(room) | Scope::OwnRoom(room) => room.parse().ok(),
     _ => None,
   }
+}
+
+// A field a scope names in its options or else in its body; an empty one counts as none.
+fn scope_field<'a>(body: &'a Value, options: &'a Value, name: &str) -> Option<&'a str> {
+  options
+    .get(name)
+    .or_else(|| body.get(name))
+    .and_then(Value::as_str)
+    .filter(|value| !value.is_empty())
 }
 
 /// The scope a start's body names: the scope's word and a room's id, or the older object. A thrown-away
@@ -434,40 +450,28 @@ pub fn scope_asked(body: &Value) -> Result<Scope, Refused> {
       }
       "apart" | "role" => {
         let options = body.get("options").cloned().unwrap_or(Value::Null);
-        let field = |name: &str| {
-          options
-            .get(name)
-            .or_else(|| body.get(name))
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-        };
         let runner = runner_asked(body)?;
 
-        let cwd = field("cwd").unwrap_or_default().to_owned();
+        let cwd = scope_field(body, &options, "cwd").unwrap_or_default().to_owned();
 
         // The road is the slot's, read as the start is answered; a start naming no slot names it whole.
         Ok(Scope::Apart(Apart {
-          provider: field("provider").unwrap_or_default().to_owned(),
-          model: field("model").unwrap_or_default().to_owned(),
+          provider: scope_field(body, &options, "provider").unwrap_or_default().to_owned(),
+          model: scope_field(body, &options, "model").unwrap_or_default().to_owned(),
           cwd,
           todo: number(&options, "todo").or_else(|| number(body, "todo")),
-          role: field("role").map(str::to_owned),
+          role: scope_field(body, &options, "role").map(str::to_owned),
           ..runner
         }))
       }
       "conversation" => {
         let options = body.get("options").cloned().unwrap_or(Value::Null);
-        let field = |name: &str| {
-          options
-            .get(name)
-            .or_else(|| body.get(name))
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-        };
         Ok(Scope::Conversation(Conversation {
-          provider: field("provider").unwrap_or(CONVERSATION_PROVIDER).to_owned(),
-          model: field("model").ok_or_else(|| bad("a conversation's scope names its model"))?.to_owned(),
-          cwd: field("cwd").map(str::to_owned).unwrap_or_default(),
+          provider: scope_field(body, &options, "provider").unwrap_or(CONVERSATION_PROVIDER).to_owned(),
+          model: scope_field(body, &options, "model")
+            .ok_or_else(|| bad("a conversation's scope names its model"))?
+            .to_owned(),
+          cwd: scope_field(body, &options, "cwd").map(str::to_owned).unwrap_or_default(),
         }))
       }
       other => Err(bad(format!("scope is agent, room, own-room, role or conversation, not {other}"))),
@@ -551,21 +555,24 @@ fn runner_asked(body: &Value) -> Result<Apart, Refused> {
   };
   let continues = named("continues")?;
   let continues_else = named("continuesElse")?;
+  let continues_prefix = named("continuesPrefix")?;
 
   if continues_else.is_some() && continues.is_none() {
     return Err(bad("continuesElse stands in for the session continues names, and the start names none"));
   }
 
-  // The demands of the caller's own a registration whose engine the arbiter stands runs on: one granted to
-  // stand on, or the run's demand each turn's own is asked within (docs/own-llm.md, 「An engine the arbiter
-  // stands」).
-  let demand = |field: &str| match body.get(field) {
-    None | Some(Value::Null) => Ok(None),
-    Some(value) => value
-      .as_i64()
-      .filter(|id| *id > 0)
-      .map(Some)
-      .ok_or_else(|| bad(format!("{field} is the id of a demand the arbiter's master granted"))),
+  if continues_prefix.is_some() && continues.is_none() {
+    return Err(bad(
+      "continuesPrefix is the key the session continues names went out under, and the start names none",
+    ));
+  }
+
+  // Whether a start naming no session opens a new one rather than the one its agent kept (docs/sessions.md, 「A
+  // role's session」).
+  let fresh = match body.get("fresh") {
+    None | Some(Value::Null) => false,
+    Some(Value::Bool(fresh)) => *fresh,
+    Some(_) => return Err(bad("fresh is true or false")),
   };
 
   Ok(Apart {
@@ -573,14 +580,53 @@ fn runner_asked(body: &Value) -> Result<Apart, Refused> {
     system_prompt,
     labels,
     tools_allowed,
-    demand: demand("demandId")?,
-    within: demand("within")?,
+    // The demands of the caller's own a registration whose engine the arbiter stands runs on: one granted to
+    // stand on, or the run's demand each turn's own is asked within (docs/own-llm.md, 「An engine the arbiter
+    // stands」).
+    demand: demand(body, "demandId")?,
+    within: demand(body, "within")?,
     card_rank: card_rank(body)?,
     card_pool: card_pool(body)?,
     resume: continues,
     resume_else: continues_else,
+    resume_prefix: continues_prefix,
+    fresh,
+    road: road_asked(body)?,
     ..Apart::default()
   })
+}
+
+// The parts of its road a role's start resolved for its turns, where it names them: `answerTokens`, `thinking`,
+// `thinkingBudget` and `accounts`, each optional within (docs/api.md, 「sessions」).
+fn road_asked(body: &Value) -> Result<Option<agent_session::RoadParts>, Refused> {
+  #[derive(Deserialize)]
+  #[serde(rename_all = "camelCase", deny_unknown_fields)]
+  struct RoadRead {
+    #[serde(default)]
+    answer_tokens: Option<u64>,
+    #[serde(default)]
+    thinking: Option<bool>,
+    #[serde(default)]
+    thinking_budget: Option<i64>,
+    #[serde(default)]
+    accounts: Vec<String>,
+  }
+
+  match body.get("road") {
+    None | Some(Value::Null) => Ok(None),
+    Some(road) => {
+      let read: RoadRead = serde_json::from_value(road.clone()).map_err(|why| {
+        bad(format!("road names answerTokens, thinking, thinkingBudget and accounts: {why}"))
+      })?;
+
+      Ok(Some(agent_session::RoadParts {
+        answer_tokens: read.answer_tokens,
+        thinking: read.thinking,
+        thinking_budget: read.thinking_budget,
+        accounts: read.accounts,
+      }))
+    }
+  }
 }
 
 /// The rank a body names for the demands of its work (docs/api.md, 「sessions」).
@@ -626,9 +672,10 @@ fn agent_named<'a>(body: &'a Value) -> Result<&'a str, Refused> {
     .ok_or_else(|| bad("agentName (a string) is required"))
 }
 
-/// A session as the boundary answers it: the state its backend holds and what its start named.
-fn member(session: &Session, state: Option<&State>, body: &Value) -> Value {
+/// A session as the boundary answers it: the state its backend holds, the turn it carries and what its start named.
+fn member(backend: &Shared, session: &Session, state: Option<&State>, body: &Value) -> Value {
   let scope = &session.scope;
+  let going = backend.turn_going(&session.id).map(|(turn_id, run)| TurnGoing { turn_id, run });
   json!({
     "id": session.id.0,
     "agentName": session.agent,
@@ -644,6 +691,7 @@ fn member(session: &Session, state: Option<&State>, body: &Value) -> Value {
     "context": state
       .and_then(|state| state.context)
       .map(|context| json!({ "carried": context.carried, "window": context.window })),
+    "turnGoing": going,
   })
 }
 
@@ -690,11 +738,24 @@ impl Route for SessionStart {
   async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
     let body = call.body().await?;
     let mut scope = scope_asked(&body)?;
+    let composed = composed_asked(&body)?;
+
+    // A composed start lays the road, the folder and the agent itself, past what a slot or a seat would give:
+    // only the control token's holder starts one.
+    if composed && !matches!(call.bearer(), super::Bearer::Control) {
+      return Err(Refused::new(
+        StatusCode::FORBIDDEN,
+        "a composed start is made by the control token's holder alone",
+      ));
+    }
 
     if let Scope::Apart(apart) = &mut scope {
       // A role's run goes out on the slot its caller was let in on, or, holding no slot, on the seat and the
-      // road its role's configuration gives it (docs/role-slots.md, 「Who takes a slot」).
-      if slot_named(&body).is_some() {
+      // road its role's configuration gives it (docs/role-slots.md, 「Who takes a slot」). A composed start goes
+      // out as its body says.
+      if composed {
+        apart.effort = effort_asked(&body)?;
+      } else if slot_named(&body).is_some() {
         on_slot(call.store(), &body, apart).await?;
       } else {
         on_seat(call.store(), call.ground(), &body, apart).await?;
@@ -753,14 +814,16 @@ impl Route for SessionStart {
       Ok(session) => {
         // The slot the start names is bound to the session it opened, where it is bound to nothing yet, so
         // the lease ends with the session (docs/role-slots.md, 「The line」).
-        if let Some(token) = slot_named(&body) {
+        if let Some(token) = slot_named(&body)
+          && body.get("bindSlot").and_then(Value::as_bool) != Some(false)
+        {
           crate::order_run::dispatch::bind_session(call.store(), call.events(), &token, &session.id.0)
             .await
             .map_err(Refused::failed)?;
         }
 
         let state = backend.read_state(&session.id, None).await.ok();
-        let answered = folded(call.store(), member(&session, state.as_ref(), &body)).await?;
+        let answered = folded(call.store(), member(&backend, &session, state.as_ref(), &body)).await?;
 
         Ok(answer(StatusCode::CREATED, answered))
       }
@@ -770,6 +833,25 @@ impl Route for SessionStart {
 }
 
 crate::moved!(SessionStart);
+
+// Whether a role's start is composed by its caller: its road, folder and agent are the body's own (docs/api.md,
+// 「sessions」).
+fn composed_asked(body: &Value) -> Result<bool, Refused> {
+  match body.get("composed") {
+    None | Some(Value::Null) => Ok(false),
+    Some(Value::Bool(composed)) => Ok(*composed),
+    Some(_) => Err(bad("composed is true or false")),
+  }
+}
+
+// The effort a composed start names for its turns.
+fn effort_asked(body: &Value) -> Result<Option<String>, Refused> {
+  match body.get("effort") {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(effort)) if !effort.trim().is_empty() => Ok(Some(effort.clone())),
+    Some(_) => Err(bad("effort is a text that is not empty")),
+  }
+}
 
 // The token of the slot a role's start names: at the top of the body, among its options, or in its scope.
 fn slot_named(body: &Value) -> Option<String> {
@@ -966,6 +1048,7 @@ pub async fn on_seat(
     model: apart.model.clone(),
     effort: None,
     thinking: None,
+    thinking_budget: None,
     answer_tokens: None,
     advisor: None,
   });
@@ -980,6 +1063,14 @@ pub async fn on_seat(
     (None, Some(own)) if road_named || asker_roads.is_empty() => Some(own.clone()),
     (None, _) => on_research.clone().or(named_road),
   };
+  // A run naming no seat walks the roads of the seats its asker's account may take alone, the deployment's own where
+  // no supervisor asks it, so it goes out on no other owner's login (docs/role-agents.md, 「Which agent a run takes」).
+  let taker = crate::role_agents::Taker::of_account(asker.as_ref().and_then(|asker| asker.account.clone()));
+  let own_order = held.order_for(&taker);
+  // Another login of an asker's model is a road of its own, so only the asker's very road is passed.
+  let same = |one: &crate::order::Entry, other: &crate::order::Entry| {
+    (&one.provider, &one.model, &one.account) == (&other.provider, &other.model, &other.account)
+  };
   let followed = crate::order::Order {
     entries: asker_roads
       .iter()
@@ -988,20 +1079,16 @@ pub async fn on_seat(
         own
           .iter()
           .cloned()
-          .chain(seat.map_or_else(|| held.order.entries.clone(), |_| Vec::new()))
-          .filter(|road| {
-            !asker_roads
-              .iter()
-              .any(|asked| (&asked.provider, &asked.model) == (&road.provider, &road.model))
-          }),
+          .chain(seat.map_or_else(|| own_order.entries.clone(), |_| Vec::new()))
+          .filter(|road| !asker_roads.iter().any(|asked| same(asked, road))),
       )
       .collect(),
     forced: None,
   };
-  let order = if asker_roads.is_empty() { &held.order } else { &followed };
+  let order = if asker_roads.is_empty() { &own_order } else { &followed };
   // The run is its seat's owner's where it names a seat, else its asking supervisor's owner's, and walks their logins.
   let user = match (&seat, &asker) {
-    (Some(seat), _) => seat.carrying(),
+    (Some(seat), _) => crate::supply::seat_logins(ground, seat).await,
     (None, Some(asker)) => crate::control::claude_accounts::Carrying::of_account(asker.account.as_deref()),
     (None, None) => crate::control::claude_accounts::Carrying::Nobody,
   };
@@ -1016,20 +1103,29 @@ pub async fn on_seat(
   // The seat the road was taken from, where the start named none: a start is no item's launch, so it is for the
   // global place, and a seat of another place, or of none, answers no run that names none
   // (docs/role-agents.md, 「Which agent a run takes」); a run a supervisor asks takes only a seat its account may.
-  let open =
-    |agent: &&crate::role_agents::RoleAgent| agent.open_to_unnamed(crate::queue::take::GLOBAL_PLACE);
+  let open = |agent: &&crate::role_agents::RoleAgent| agent.open_to_unnamed(crate::queue::GLOBAL_PLACE);
+  let takeable = held.seats_for(&taker);
+  let may_take =
+    |agent: &&crate::role_agents::RoleAgent| takeable.iter().any(|seat| seat.name == agent.name);
   let seat = seat.or_else(|| match &asker {
-    None => held.agent_of_road(&road.provider, &road.model).filter(open),
+    None => held
+      .agent_of_road(&road.provider, &road.model, road.account.as_deref())
+      .filter(|agent| open(agent) && may_take(agent))
+      .or_else(|| {
+        held.agents.iter().filter(open).filter(may_take).find(|agent| {
+          agent
+            .roads()
+            .iter()
+            .any(|own| (&own.provider, &own.model) == (&road.provider, &road.model))
+        })
+      }),
     Some(asker) => held
       .agents
       .iter()
       .filter(open)
       .find(|agent| agent.enabled && agent.on(&road.provider, &road.model) && asker.may_take(agent)),
   });
-  let on_asker_road = on_research.is_some()
-    || asker_roads
-      .iter()
-      .any(|asked| (&asked.provider, &asked.model) == (&road.provider, &road.model));
+  let on_asker_road = on_research.is_some() || asker_roads.iter().any(|asked| same(asked, entry));
 
   // Named by no caller, its demand's rank is that of the supervisor that asks it.
   if apart.card_rank.is_none()
@@ -1134,6 +1230,16 @@ impl Route for SessionTurn {
       context: context_read(&body)?,
     };
     let asked = work_asked(&body)?;
+
+    // The run's program holds the variables of the supervisor it is run for: only the control token's holder runs
+    // one for another supervisor.
+    if asked.orderer.is_some() && !matches!(call.bearer(), super::Bearer::Control) {
+      return Err(Refused::new(
+        StatusCode::FORBIDDEN,
+        "a turn is run for a supervisor by the control token's holder alone",
+      ));
+    }
+
     let sessions = backend(&call)?;
     let ground = call.shared_ground();
     let prompt = text(&body, "prompt")?.to_owned();
@@ -1155,7 +1261,8 @@ impl Route for SessionTurn {
     let scoped = match sessions.held_scope(&turn.session).await {
       Ok((_, Scope::Worker)) => Err(retired(&session)),
       Ok((agent, Scope::Apart(apart))) if turn.context.gate.is_none() => {
-        turn.context.work = Some(work_of(call.store(), &agent, &apart, asked).await);
+        turn.context.work =
+          Some(work_of(call.store(), &call.ground().roots.data, &agent, &apart, asked).await?);
         Ok(())
       }
       _ => Ok(()),
@@ -1346,7 +1453,7 @@ impl Route for SessionState {
         };
         let (holder, reason) = holder_of(call.store(), &id).await?;
 
-        let read = folded(call.store(), member(&started, Some(&state), &json!({}))).await?;
+        let read = folded(call.store(), member(&backend, &started, Some(&state), &json!({}))).await?;
 
         answer(StatusCode::OK, with_holder(read, holder, reason))
       }
@@ -1486,7 +1593,15 @@ impl Route for SessionHandover {
     {
       // The job whose turn last answered on it writes its handoff before the session goes (docs/sessions.md,
       // 「The handoff a job's session leaves」).
-      super::work::handed_over(&call.shared_ground(), backend.as_ref(), &id).await;
+      if !call.ground().hooks.ask::<crate::job_listener::SessionHandedOver>(id.clone()).await {
+        return Err(
+          Refused::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{id} is not handed over: the job pipeline did not answer"),
+          )
+          .with_code("job-pipeline-unanswered"),
+        );
+      }
 
       if let Some(role) = &apart.role {
         crate::apart_sessions::hand_over_key(call.store(), role, &apart.cwd, &apart.provider, &apart.model)
@@ -1501,7 +1616,7 @@ impl Route for SessionHandover {
         agent,
         scope: scope.clone(),
       };
-      let read = folded(call.store(), member(&started, state.as_ref(), &body)).await?;
+      let read = folded(call.store(), member(&backend, &started, state.as_ref(), &body)).await?;
 
       return Ok(answer(StatusCode::OK, with_holder(read, holder, reason)));
     }
@@ -1517,7 +1632,10 @@ impl Route for SessionHandover {
       Ok(moved) => {
         let state = backend.read_state(&moved.id, None).await.ok();
 
-        answer(StatusCode::OK, folded(call.store(), member(&moved, state.as_ref(), &body)).await?)
+        answer(
+          StatusCode::OK,
+          folded(call.store(), member(&backend, &moved, state.as_ref(), &body)).await?,
+        )
       }
       Err(fault) => faulted(fault),
     })
@@ -1609,6 +1727,7 @@ impl Route for SessionOutput {
           "reason": Value::Null,
           "answer": Value::Null,
           "answers": [],
+          "end": Value::Null,
           "text": [output.text],
           "waiting": output.waiting,
         }),
@@ -1677,6 +1796,7 @@ pub fn interrupted(
       "reason": Value::Null,
       "answer": Value::Null,
       "answers": [],
+      "end": Value::Null,
       "text": [],
       "waiting": waiting,
     }),

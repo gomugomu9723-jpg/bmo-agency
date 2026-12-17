@@ -15,22 +15,25 @@ pub struct Tool {
 }
 
 /// What `file_item` does, as the supervisor's own server and the tool host's entry both say it.
-pub const FILE_ITEM: &str = "File an item in the job service from this turn, with this turn's own messages as the item's conversation: an item the owner asked for opens at once, any other is a draft until it is approved.";
+pub const FILE_ITEM: &str = "File an item in the job service, with the messages your run answers as the item's conversation: it opens at once as filed. In a room whose owning service answers a queue of its own, the item goes to that queue and scope, whatever `queueName` names.";
 
 /// What `rewrite_item` does, as its server and the document both say it.
-pub const REWRITE_ITEM: &str = "Put a further instruction on an item filed already: rewrite its background and goal, and add this turn\'s messages to its conversation.";
+pub const REWRITE_ITEM: &str = "Put a further instruction on an item filed already: rewrite its background and goal, and add the messages your run answers to its conversation.";
 
 /// What `stop_job` does, as its server and the document both say it.
 pub const STOP_JOB: &str = "Stop a starting, running or reviewing job, by its id or its item, with a short reason that becomes its report.";
+
+/// What `move_job` does, as its server and the document both say it.
+pub const MOVE_JOB: &str = "Change the seat one stage of a starting, running or reviewing job runs on, by the job's id or its item, to one agent or one model of that stage's role; a stage under way goes on at the new seat from its turn's handoff, with no new investigation.";
 
 /// What `review_job` does, as its server and the document both say it.
 pub const REVIEW_JOB: &str = "Answer the check due on a job\'s report under review: ask the worker, send the work back, pass it, or put it to the owner.";
 
 /// What `agent_road_add` does, as its server and the document both say it.
-pub const AGENT_ROAD_ADD: &str = "Add one road to an agent's list: a provider, the account where the provider holds logins, and a model, with its effort, thinking, answerTokens and advisor where given, at a position counted from 0, or last. A run goes out on the first road of the list that can answer; a later one is asked only where those above it cannot answer for a clear reason read before anything goes out: the provider off, no credential, a spent balance, the road's account closed, or a block for a refused access or a limit; never for an error a turn met. A job that moves onto one goes on there with its handoff. The road is judged as every road is, and one the list holds already is refused.";
+pub const AGENT_ROAD_ADD: &str = "Add one road to an agent's list: a provider, the account where the provider holds logins, and a model, with its effort, thinking, thinkingBudget, answerTokens and advisor where given, at a position counted from 0, or last. A run goes out on the first road of the list that can answer; a later one is asked only where those above it cannot answer for a clear reason read before anything goes out: the provider off, no credential, a spent balance, the road's account closed, or a block for a refused access or a limit; never for an error a turn met. A job that moves onto one goes on there with its handoff. The road is judged as every road is, and one the list holds already is refused.";
 
 /// What `agent_road_set` does, as its server and the document both say it.
-pub const AGENT_ROAD_SET: &str = "Change one road of an agent's list, by its position counted from 0: its provider, account, model, effort, thinking, answerTokens or advisor, a field given as null cleared; the agent is answered with its roads as they then stand.";
+pub const AGENT_ROAD_SET: &str = "Change one road of an agent's list, by its position counted from 0: its provider, account, model, effort, thinking, thinkingBudget, answerTokens or advisor, a field given as null cleared; the agent is answered with its roads as they then stand.";
 
 /// What `agent_road_remove` does, as its server and the document both say it.
 pub const AGENT_ROAD_REMOVE: &str = "Remove one road of an agent's list, by its position counted from 0; the agent is answered with the roads it then holds.";
@@ -52,7 +55,7 @@ pub const SUPERVISOR_ACCOUNT_REMOVE: &str =
   "Remove a supervisor's own account on a chat service; the saved secret it named stays.";
 
 /// The tools the agency's MCP server lists.
-pub const TOOLS: [Tool; 15] = [
+pub const TOOLS: [Tool; 16] = [
   Tool {
     name: "file_item",
     description: FILE_ITEM,
@@ -73,6 +76,13 @@ pub const TOOLS: [Tool; 15] = [
     input: "StopJob",
     output: "Job",
     route: "POST /job-stops",
+  },
+  Tool {
+    name: "move_job",
+    description: MOVE_JOB,
+    input: "MoveJob",
+    output: "JobMoved",
+    route: "POST /job-moves",
   },
   Tool {
     name: "review_job",
@@ -153,7 +163,7 @@ pub const TOOLS: [Tool; 15] = [
   },
   Tool {
     name: "run_job",
-    description: "Run an item on its assigned worker: the harness hands over the item's content and the lease it holds, and the agency launches the worker's session on it. The agency calls nothing of the job service.",
+    description: "Run an item on its assigned worker: the harness hands over the item's content and the lease it holds, and the agency launches the worker's session on it. `resume: true` takes up again the item's job that stopped or failed past its first stage, from that stage, or that is past its verification without its close, from the verification. The agency calls nothing of the job service.",
     input: "RunJob",
     output: "Job",
     route: "POST /jobs",

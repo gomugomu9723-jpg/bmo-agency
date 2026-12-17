@@ -2,7 +2,8 @@
 //! room's rounds for good, so none opens a turn a closed supply could only fail; no source left is told once while
 //! it stays so, whatever number of runs find none, and told afresh once a run of the supervisor there went out again.
 
-use agency_server::supply::told::{self, Told};
+use agency_server::supply::told;
+use agency_server::supply::told::Told;
 use agency_server::supply::{Closed, Shortfall};
 use serde_json::Value;
 
@@ -12,9 +13,9 @@ use crate::support::scratch::Scratch;
 
 fn closed() -> Closed {
   Closed::of(
-    Shortfall::NoLendable,
-    "global",
-    "no platform login lent answers claude-code now".to_owned(),
+    Shortfall::NoPersonal,
+    "personal",
+    "no login of the person's own answers claude-code now".to_owned(),
     None,
   )
 }
@@ -44,7 +45,7 @@ async fn no_source_left_is_told_once_as_a_rider_and_afresh_after_a_run_went_out(
   assert_eq!(said[0]["ridesForGood"], true, "the fact opens no turn of its own");
   assert_eq!(
     said[0]["line"],
-    serde_json::json!({ "code": "supply-closed", "why": "no-lendable", "until": null }),
+    serde_json::json!({ "code": "supply-closed", "why": "no-personal", "until": null }),
     "the room hears why at once, with no round going out"
   );
 

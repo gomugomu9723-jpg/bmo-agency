@@ -278,6 +278,9 @@ pub struct Ground {
   pub hooks: Hooks,
   pub readiness: Arc<Readiness>,
   pub roots: Roots,
+  /// The platform mode permissions are judged in, read from the data root once as the ground stands
+  /// (docs/account-isolation.md, 「The platform mode」).
+  pub mode: tool_call::account_service::Mode,
   pub herdr: Option<Herdr>,
   pub source: PathBuf,
   /// The thrown-away sessions a pickup carries across this process's start, by their id: each stands until
@@ -326,8 +329,7 @@ fn first_code_tree(named: Option<PathBuf>, configured: Option<PathBuf>, deploy: 
 /// seeds read their files from as the server starts.
 pub fn machine_code_root(machine: &Machine) -> PathBuf {
   let trees = crate::config::Trees::of_machine(machine);
-  let home = PathBuf::from(machine.var("HOME").unwrap_or("/"));
-  let deploy = trees.deploy_link(&home);
+  let deploy = trees.deploy_link(machine.home());
 
   first_code_tree(machine.var(DEPLOY_VARIABLE).map(PathBuf::from), trees.code, &deploy)
 }
@@ -338,9 +340,9 @@ impl Ground {
   /// starts, so no child reads a newer release than its parent (docs/agent-control.md, 「The job's
   /// release」).
   pub fn new(service: &Service, machine: &Machine, herdr: Option<Herdr>) -> Self {
-    let home = PathBuf::from(machine.var("HOME").unwrap_or("/"));
     let trees = &service.config.trees;
     let renewals = LoginRenewals::default();
+    let roots = Roots::of_machine(machine, trees.deploy_link(machine.home()));
     let mut ground = Self {
       db: service.db.clone(),
       config: service.config.clone(),
@@ -350,7 +352,8 @@ impl Ground {
       events: service.events.clone(),
       hooks: service.hooks.clone(),
       readiness: service.readiness.clone(),
-      roots: Roots::of_machine(machine, trees.deploy_link(&home)),
+      mode: tool_call::account_service::Mode::read(&roots.data),
+      roots,
       herdr,
       source: trees.source_root(),
       carried: Arc::default(),
@@ -532,13 +535,15 @@ impl Ground {
   /// stand another, or a view giving way, ends the head as a crash does, and a loop that stopped on a count
   /// would take the pane, and the workspace whose one pane it is, from a session still taking turns. How
   /// often a program starts again is the agent host's bound (docs/agent-control.md, 「One standing pane per
-  /// agent」). The pause between tries is a second, or the seconds `BMO_HEAD_PAUSE` names.
+  /// agent」). The pause between tries is a second, or the seconds `BMO_HEAD_PAUSE` names. A death is reported to
+  /// the server under agency's key, and once more under the control token where the server refuses the key 401 or
+  /// 403; the bearer is handed to curl on its standard input, never in its words.
   pub fn head_command(&self, agent: &str, root: &Path) -> Vec<String> {
     vec![
       "/bin/sh".to_owned(),
       "-c".to_owned(),
       format!(
-        r#"while :; do "$1" "$2"; code=$?; case $code in {HEAD_STOPPED}) exit 0;; esac; if [ -n "$AGENCY_CONTROL_TOKEN" ]; then data="${{BMO_DATA_DIR:-$HOME/.local/share/bmo/data}}"; last=$(tail -n 1 "$data/agent-places/$2/stderr.log" 2>/dev/null); curl -s -m 3 -X POST --get --data-urlencode "agent=$2" --data-urlencode "code=$code" --data-urlencode "last=$last" -H "Authorization: Bearer $AGENCY_CONTROL_TOKEN" "http://127.0.0.1:$AGENCY_CONTROL_PORT/pane-deaths" >/dev/null 2>&1; fi; sleep "${{BMO_HEAD_PAUSE:-1}}"; done"#
+        r#"while :; do "$1" "$2"; code=$?; case $code in {HEAD_STOPPED}) exit 0;; esac; if [ -n "$AGENCY_CONTROL_PORT" ]; then data="${{BMO_DATA_DIR:-$HOME/.local/share/bmo/data}}"; key=$(cat "$data/env/identity/agency.token" 2>/dev/null); last=$(tail -n 1 "$data/agent-places/$2/stderr.log" 2>/dev/null); for bearer in "$key" "$AGENCY_CONTROL_TOKEN"; do [ -n "$bearer" ] || continue; status=$(printf 'Authorization: Bearer %s\n' "$bearer" | curl -s -m 3 -o /dev/null -w '%{{http_code}}' -H @- -X POST --get --data-urlencode "agent=$2" --data-urlencode "code=$code" --data-urlencode "last=$last" "http://127.0.0.1:$AGENCY_CONTROL_PORT/pane-deaths" 2>/dev/null); case $status in 401|403) ;; *) break;; esac; done; fi; sleep "${{BMO_HEAD_PAUSE:-1}}"; done"#
       ),
       format!("{HEAD_MARK}{agent}"),
       root.join("bin").join("pane-head").to_string_lossy().into_owned(),

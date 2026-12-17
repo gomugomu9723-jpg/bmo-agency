@@ -162,6 +162,23 @@ pub async fn checkout_carrying(ground: &Ground, checkout: &str) -> Carrying {
   }
 }
 
+/// Whom a job of the checkout is taken for: its repository's owner, on the checkout's node.
+async fn checkout_taker(ground: &Ground, checkout: &str) -> crate::role_agents::Taker {
+  let account = match crate::queue::workers::repository_of(&ground.db, checkout).await {
+    Ok(Some(repository)) => repository.owner_account.map(|owner| owner.to_string()),
+    _ => None,
+  };
+  let node = match crate::queue::workers::worker_row(&ground.db, checkout).await {
+    Ok(Some(worker)) => worker.node.filter(|node| !node.trim().is_empty()),
+    _ => None,
+  };
+
+  crate::role_agents::Taker {
+    node,
+    ..crate::role_agents::Taker::of_account(account)
+  }
+}
+
 /// The turn put into the worker's resident program: its line as the program's command with the place's
 /// settings, on the session it continues or a fresh one it opens, and the pane's environment by name.
 pub async fn compose(
@@ -207,21 +224,6 @@ pub async fn compose_at(
   turn_on(ground, Seat::Standing(home), line, &settings, account, &session, turn)
 }
 
-/// The turn on the worker's line in a pane of its own, on a session it opens and throws away: a run that is
-/// nobody's standing session, such as a co-work branch outside every standing checkout, which goes out with
-/// the line's own settings.
-pub fn compose_own(
-  ground: &Ground,
-  herdr: herdr::Herdr,
-  line: &WorkerRun,
-  account: Option<&Account>,
-  turn: Composed,
-) -> Result<Turn, Refusal> {
-  let session = Session::Open(uuid::Uuid::new_v4().to_string());
-
-  turn_on(ground, Seat::Own(herdr), line, &line.settings, account, &session, turn)
-}
-
 // The turn on the worker's line, put where the seat says, with the settings given and on the session named.
 fn turn_on(
   ground: &Ground,
@@ -237,12 +239,12 @@ fn turn_on(
     Seat::Standing(home) => {
       claude::Runs::of_place(&ground.roots.data, &Place::of(&ground.roots.data, &home.agent).path)
     }
-    Seat::Own(_) => claude::Runs::here(ground),
+    Seat::Own(..) => claude::Runs::here(ground),
   };
   let command = Command {
     args: claude::worker_args(line, settings, Some(session))?,
     cwd: line.cwd.clone(),
-    env: claude::command_env(ground.env(), account, &runs, line.thinking)?,
+    env: claude::command_env(ground.env(), account, &runs, line.thinking, line.thinking_budget)?,
   };
   let env: BTreeMap<String, String> = claude::line_environment(&command, &turn.name, account);
   let resident = harness_providers::provider(PROVIDER)
@@ -295,7 +297,8 @@ async fn idle_turn_stands(
   }
 
   let user = checkout_carrying(ground, worker).await;
-  let resolution = crate::road::for_job(ground, None, Some(worker), None, &[], None, user)
+  let taker = checkout_taker(ground, worker).await;
+  let resolution = crate::road::for_job(ground, None, Some(worker), None, &[], None, user, &taker)
     .await
     .map_err(fault)?;
 

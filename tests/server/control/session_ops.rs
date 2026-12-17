@@ -2,22 +2,31 @@
 //! the road and the persona trimmed and none where blank, a work turn's parts whole by the names a job's
 //! runner sends, and a body that does not read refused. A start's scope, its seat and its slot, a question's
 //! answer, a session's state and a turn's end as the routes read and write them. A turn's work carried to
-//! its end though its caller lets go. The interrupt's answer says stopped only of a turn that ended.
+//! its end though its caller lets go. The interrupt's answer says stopped only of a turn that ended. A
+//! hand-over the job pipeline did not take is refused and leaves the role's session kept.
 
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 
+use agency_server::apart_sessions::{Answered, SessionKey, keep, kept};
 use agency_server::control::session_ops::{
-  answer_read, carried, context_read, ended_within, interrupted, scope_asked, scope_read, scope_value,
-  state_value, work_asked, work_of,
+  WorkAsk, answer_read, carried, context_read, ended_within, interrupted, scope_asked, scope_read,
+  scope_value, state_value, work_asked, work_of,
 };
+use agency_server::control::{Front, router};
+use agency_server::places::Places;
 use agent_session::{
   AccountFailure, Answer, Apart, Asks, Context, Conversation, Failure, GateAsk, JobMark, Mapping, Outcome,
-  Question, Reply, Resume, RoomBlock, RunEnding, Scope, SessionId, Span, Spend, State, TurnContext,
-  TurnEnd, WentOut, WorkParts,
+  Question, Reply, Resume, RoadParts, RoomBlock, RunEnding, Scope, SessionId, Span, Spend, State,
+  TurnContext, TurnEnd, WentOut, WorkParts,
 };
-use serde_json::json;
+use axum::Json;
+use serde_json::{Value, json};
 
+use crate::support::relations::Stub;
 use crate::support::scratch::Scratch;
+use crate::support::standing;
 
 #[test]
 fn a_gates_one_turn_reads_its_system_prompt_thinking_and_mapping() {
@@ -51,7 +60,6 @@ fn a_turns_context_reads_every_part_it_names_and_none_of_what_it_does_not() {
       "room": { "chatId": -5, "text": "the room's block", "mark": "[a]" },
       "via": " console ",
       "basePersona": "  ",
-      "privileged": true,
       "answers": [7, 8],
       "began": 1_000,
       "round": " round:-5:1000:1 ",
@@ -66,7 +74,6 @@ fn a_turns_context_reads_every_part_it_names_and_none_of_what_it_does_not() {
       }),
       via: Some("console".into()),
       base_persona: None,
-      privileged: true,
       answers: vec![7, 8],
       began: Some(1_000),
       round: Some("round:-5:1000:1".into()),
@@ -130,10 +137,49 @@ fn session_on_slot() -> Apart {
 }
 
 #[tokio::test]
+async fn a_sessions_resolved_road_and_its_orderer_stand_in_its_turns_parts() {
+  let scratch = Scratch::new().await;
+  let apart = Apart {
+    road: Some(RoadParts {
+      answer_tokens: Some(64_000),
+      thinking: Some(true),
+      thinking_budget: Some(8_000),
+      accounts: vec!["login-2".into()],
+    }),
+    ..session_on_slot()
+  };
+  let asked = WorkAsk {
+    name: Some("job-41".into()),
+    orderer: Some("nobody-filed".into()),
+    ..WorkAsk::default()
+  };
+  let work = work_of(scratch.db(), Path::new("/data"), "worker", &apart, asked).await.unwrap();
+
+  assert_eq!(
+    (work.mapping.answer_tokens, work.mapping.thinking, work.mapping.thinking_budget),
+    (Some(64_000), Some(true), Some(8_000)),
+    "the road its caller resolved stands in place of the role's order"
+  );
+  assert_eq!(work.accounts, vec!["login-2".to_owned()]);
+  assert_eq!(
+    work.variables,
+    BTreeMap::from([("BMO_DATA_DIR".into(), "/data".into())]),
+    "a run for an orderer holds the data root, and the orderer's own variables where the store names it"
+  );
+  assert_eq!(
+    work_asked(&json!({ "orderer": "agent-a" })).unwrap().orderer.as_deref(),
+    Some("agent-a"),
+    "a turn's body names the supervisor it is run for, which the route lets the control token's holder alone name"
+  );
+}
+
+#[tokio::test]
 async fn a_role_sessions_turn_goes_out_on_the_sessions_road_with_the_parts_it_names_of_its_own() {
   let scratch = Scratch::new().await;
   let asked = work_asked(&work_body()).unwrap();
-  let work = work_of(scratch.db(), "worker", &session_on_slot(), asked).await;
+  let work = work_of(scratch.db(), Path::new("/data"), "worker", &session_on_slot(), asked)
+    .await
+    .unwrap();
 
   assert_eq!(
     context_read(&work_body()).unwrap().work,
@@ -151,6 +197,8 @@ async fn a_role_sessions_turn_goes_out_on_the_sessions_road_with_the_parts_it_na
         effort: Some("high".into()),
         tier: None,
         answer_tokens: work.mapping.answer_tokens,
+        thinking: None,
+        thinking_budget: None,
       },
       resume: Resume::Session {
         id: "harness-1".into()
@@ -178,11 +226,13 @@ async fn a_role_sessions_turn_goes_out_on_the_sessions_road_with_the_parts_it_na
 
   let least = work_of(
     scratch.db(),
+    Path::new("/data"),
     "worker",
     &session_on_slot(),
     work_asked(&json!({ "prompt": "p" })).unwrap(),
   )
-  .await;
+  .await
+  .unwrap();
 
   assert_eq!(least.resume, Resume::Auto);
   assert_eq!(
@@ -509,7 +559,8 @@ async fn work_a_caller_lets_go_of_is_carried_to_its_end() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_roles_start_runs_on_the_slot_it_names() {
   use agency_server::control::session_ops::on_slot;
-  use agency_server::order_run::dispatch::{self, Asked, Wanted};
+  use agency_server::order_run::dispatch;
+  use agency_server::order_run::dispatch::{Asked, Wanted};
 
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
@@ -673,7 +724,8 @@ async fn a_roles_run_that_names_no_slot_goes_out_on_the_seat_and_road_its_role_g
   crate::support::grounds::deepseek_balance(&ground, 5.0).await;
   // Its first seat stands on a provider the owner has switched off, so the walk moves past that road.
   provider_switch(scratch.db(), "codex", false).await;
-  crate::support::rows::seats(
+  // The platform's own seats, which a run no supervisor asks, of no account, is let in on.
+  crate::support::rows::seats_of_no_owner(
     scratch.db(),
     "worker",
     &[("codex", "gpt-5"), ("deepseek", "deepseek-flash"), ("deepseek", "deepseek-reasoner")],
@@ -879,8 +931,8 @@ async fn a_roles_run_that_names_no_slot_is_refused_by_its_seat_its_road_or_its_r
   );
 }
 
-// A role's session started with no slot goes by its role's name, not the agent it names as its seat, and
-// stands on that seat's road.
+// A role's session started with no slot goes by its role's name, not the agent it names as its seat, stands
+// on that seat's road, and shows on the seat without a lease for as long as it stands.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_roles_session_started_with_no_slot_goes_by_its_roles_name_on_its_seats_road() {
   let scratch = Scratch::new().await;
@@ -916,6 +968,121 @@ async fn a_roles_session_started_with_no_slot_goes_by_its_roles_name_on_its_seat
     (started["provider"].as_str(), started["model"].as_str()),
     (Some("deepseek"), Some("deepseek-flash")),
     "the run goes out on the seat's road: {started}"
+  );
+
+  let client = reqwest::Client::new();
+  let base = format!("http://127.0.0.1:{}", server.port);
+  let read = async |path: &str| -> Value {
+    let request = client.get(format!("{base}{path}")).bearer_auth(token);
+
+    request.send().await.unwrap().json().await.unwrap()
+  };
+  let role = read("/roles/producer").await;
+
+  assert_eq!(
+    (
+      role["agents"][0]["name"].as_str(),
+      role["agents"][0]["carries"].as_bool(),
+      role["running"].as_i64()
+    ),
+    (Some("producer-01"), Some(true), Some(1)),
+    "{role}"
+  );
+
+  let listed = read("/role-agents?role=producer").await;
+
+  assert_eq!(listed["items"][0]["carries"], json!(true), "{listed}");
+
+  let slots = read("/slots").await;
+  let producer = slots["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|item| item["role"] == "producer")
+    .unwrap();
+  let run = &producer["runs"][0];
+
+  assert_eq!(producer["active"], json!(0), "it holds no slot: {producer}");
+  assert_eq!(
+    (&run["agent"], &run["session"], &run["token"]),
+    (&json!("producer-01"), &started["id"], &Value::Null),
+    "{producer}"
+  );
+
+  let id = started["id"].as_str().unwrap();
+  let ended = client.delete(format!("{base}/sessions/{id}")).bearer_auth(token).send().await.unwrap();
+
+  assert!(ended.status().is_success(), "{}", ended.status());
+
+  let role = read("/roles/producer").await;
+
+  assert_eq!(
+    (role["agents"][0]["carries"].as_bool(), role["running"].as_i64()),
+    (Some(false), Some(0)),
+    "{role}"
+  );
+}
+
+// A composed start stands as its body says, under the agent it names, at its effort and on no seat, and only the
+// control token's holder makes one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_composed_start_stands_as_its_body_says_and_is_the_control_token_holders_alone() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let places =
+    Places::new(crate::support::grounds::seeded(scratch.db(), home.path()).await, Arc::default());
+  let front = Arc::new(
+    Front::new("secret".to_owned(), places.ground.clone())
+      .unwrap()
+      .with_places(places, None),
+  );
+  let body = json!({
+    "scope": "role", "composed": true, "agent": "a-checkout", "role": "worker", "provider": "deepseek",
+    "model": "deepseek-flash", "effort": "high", "cwd": "/checkouts/composed", "fresh": true
+  });
+  let started = front.posted("/sessions", &body).await.unwrap();
+
+  assert_eq!(started["agentName"], json!("a-checkout"), "{started}");
+
+  let id = SessionId(started["id"].as_str().unwrap().to_owned());
+  let (agent, scope) = front.sessions().unwrap().held_scope(&id).await.unwrap();
+  let Scope::Apart(apart) = scope else { panic!("a role's session") };
+
+  assert_eq!(agent, "a-checkout");
+  assert_eq!(
+    (
+      apart.provider.as_str(),
+      apart.model.as_str(),
+      apart.effort.as_deref(),
+      apart.cwd.as_str()
+    ),
+    ("deepseek", "deepseek-flash", Some("high"), "/checkouts/composed")
+  );
+  assert_eq!((apart.seat, apart.role.as_deref(), apart.fresh), (None, Some("worker"), true));
+
+  let stub = Stub::on(scratch.db(), &home.path().join("data")).await;
+
+  stub.key("key-a", "agent-a").allow("agent-a", "editor", "agency/route:sessions");
+
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = format!("http://{}", listener.local_addr().unwrap());
+  let app = router(front.clone());
+
+  tokio::spawn(async move { axum::serve(listener, app).await });
+
+  let refused = reqwest::Client::new()
+    .post(format!("{address}/sessions"))
+    .bearer_auth("key-a")
+    .json(&body)
+    .send()
+    .await
+    .unwrap();
+  let status = refused.status().as_u16();
+  let answer: Value = refused.json().await.unwrap();
+
+  assert_eq!(
+    (status, &answer["error"]),
+    (403, &json!("a composed start is made by the control token's holder alone"))
   );
 }
 
@@ -1072,5 +1239,216 @@ async fn a_roles_run_a_supervisor_asks_with_no_slot_goes_out_on_that_supervisors
     (422, Some("unknown-supervisor")),
     "{}",
     unknown.error
+  );
+}
+
+async fn call(port: u16, method: reqwest::Method, path: &str, body: Option<Value>) -> (u16, Value) {
+  let mut asked = reqwest::Client::new()
+    .request(method, format!("http://127.0.0.1:{port}{path}"))
+    .bearer_auth("secret");
+
+  if let Some(body) = body {
+    asked = asked.json(&body);
+  }
+
+  let answered = asked.send().await.unwrap();
+
+  (answered.status().as_u16(), answered.json().await.unwrap_or(Value::Null))
+}
+
+// The job pipeline standing in a process of its own: it fails each ask until `answers` is set, then takes it.
+async fn pipeline(answers: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = format!("http://{}/hook", listener.local_addr().unwrap());
+  let app = axum::Router::new().fallback(move || async move {
+    let status = if answers.load(std::sync::atomic::Ordering::SeqCst) {
+      axum::http::StatusCode::OK
+    } else {
+      axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    };
+
+    (status, Json(json!({ "answer": true })))
+  });
+
+  tokio::spawn(async move { axum::serve(listener, app).await });
+
+  address
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_over_the_job_pipeline_did_not_take_is_refused_and_the_session_stays_kept() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let data = home.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+  crate::support::grounds::deepseek_road(home.path());
+
+  let server = standing::stand_server(home.path(), &data, &scratch.address(), "secret");
+  let port = server.port;
+  let (status, started) = call(
+    port,
+    reqwest::Method::POST,
+    "/sessions",
+    Some(json!({ "scope": "apart", "role": "worker", "agentName": "worker-01", "cwd": "/tmp/run-a" })),
+  )
+  .await;
+
+  assert_eq!(status, 201, "{started}");
+
+  let path = format!("/sessions/{}", started["id"].as_str().unwrap());
+  let key = SessionKey {
+    agent: None,
+    role: "worker".into(),
+    path: "/tmp/run-a".into(),
+    provider: started["provider"].as_str().unwrap().into(),
+    model: started["model"].as_str().unwrap().into(),
+    effort: "high".into(),
+    account: None,
+    command: "the command".into(),
+  };
+  let answered = Answered {
+    at: agency_server::now_ms(),
+    opened_at: agency_server::now_ms(),
+    ..Answered::default()
+  };
+
+  keep(scratch.db(), &key, "kept-1", answered).await.unwrap();
+
+  let answers = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+  let url = pipeline(answers.clone()).await;
+  let (status, registered) = call(
+    port,
+    reqwest::Method::PUT,
+    "/hooks/job-session-handed-over",
+    Some(json!({ "url": url })),
+  )
+  .await;
+
+  assert_eq!(status, 200, "{registered}");
+
+  let hand_over = json!({ "holder": "runner" });
+  let (status, refused) = call(port, reqwest::Method::PATCH, &path, Some(hand_over.clone())).await;
+
+  assert_eq!((status, refused["code"].as_str()), (503, Some("job-pipeline-unanswered")), "{refused}");
+  assert!(!kept(scratch.db(), "kept-1").await.unwrap().unwrap().dropped);
+
+  let (status, standing) = call(port, reqwest::Method::GET, &path, None).await;
+
+  assert_eq!((status, standing["holder"].as_str()), (200, None), "{standing}");
+
+  // Asked again once the pipeline answers, the session is handed over.
+  answers.store(true, std::sync::atomic::Ordering::SeqCst);
+
+  let (status, handed) = call(port, reqwest::Method::PATCH, &path, Some(hand_over)).await;
+
+  assert_eq!((status, handed["holder"].as_str()), (200, Some("runner")), "{handed}");
+  assert!(kept(scratch.db(), "kept-1").await.unwrap().unwrap().dropped);
+}
+
+// A role's run naming no seat that its asker's roads lead walks, after the asker's road, the roads of the seats the
+// asker's account may take: another login of the asker's model among them, never another owner's seat and its open
+// login, so it waits once its own logins are at their weekly limit (docs/role-agents.md, 「An agent that follows its
+// asker」, 「Which agent a run takes」).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_roles_run_naming_no_seat_goes_on_to_its_owners_next_login_and_never_to_another_owners() {
+  const OPUS: &str = "claude-opus-5-5";
+  const OWNER: i64 = crate::support::grounds::SEED_OWNER;
+  const OTHER: i64 = OWNER + 1;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = crate::support::grounds::seeded(scratch.db(), home.path()).await;
+
+  for (place, id, owner) in [(2i64, "second", OWNER), (3, "theirs", OTHER)] {
+    let folder = home.path().join(id);
+
+    crate::support::grounds::signed_in(&folder);
+    scratch
+      .run(
+        r#"INSERT INTO "claude_accounts"
+             ("id", "name", "place", "enabled", "credential_kind", "credential_path", "added_at", "owner_account")
+           VALUES ($1, $1, $2, 1, 'directory', $3, 0, $4)"#,
+        vec![id.into(), place.into(), folder.to_string_lossy().into_owned().into(), owner.into()],
+      )
+      .await;
+  }
+
+  crate::support::rows::seats(scratch.db(), "worker", &[("claude-code", OPUS), ("claude-code", OPUS)])
+    .await;
+  scratch
+    .run(
+      r#"UPDATE "role_agents" SET "owner_account" = $1, "account" = 'theirs', "follows_asker" = 1
+         WHERE "name" = 'worker-01'"#,
+      vec![OTHER.into()],
+    )
+    .await;
+  scratch
+    .run(
+      r#"UPDATE "role_agents" SET "account" = 'second', "follows_asker" = 1 WHERE "name" = 'worker-02'"#,
+      vec![],
+    )
+    .await;
+  crate::support::rows::supervisor(
+    scratch.db(),
+    "a-supervisor",
+    &[
+      ("provider", "claude-code".into()),
+      ("model", OPUS.into()),
+      ("account", "default".into()),
+    ],
+  )
+  .await;
+
+  let weekly_full = |account: &'static str| {
+    let ground = &ground;
+
+    async move {
+      let now = agency_server::now_ms() / 1000;
+
+      ground
+        .windows
+        .replace(
+          cache_siren::Slot {
+            mode: "claude-code",
+            account,
+          },
+          &[cache_siren::Window {
+            name: "seven_day".into(),
+            utilization: 1.0,
+            resets_at: Some(now + 3_600),
+            duration_minutes: Some(10_080),
+            limit_name: None,
+          }],
+          now,
+        )
+        .await
+        .unwrap();
+    }
+  };
+
+  weekly_full("default").await;
+
+  let next = started_without_a_slot(&ground, start(json!({ "askedBy": "a-supervisor" })))
+    .await
+    .unwrap();
+
+  assert_eq!(
+    (next.model.as_str(), next.seat.as_deref()),
+    (OPUS, Some("worker-02")),
+    "the run goes on to its owner's next login, as the seat that holds it"
+  );
+
+  weekly_full("second").await;
+
+  let refused = started_without_a_slot(&ground, start(json!({ "askedBy": "a-supervisor" })))
+    .await
+    .unwrap_err();
+
+  assert_eq!(refused.code.as_deref(), Some("road-closed"), "{}", refused.error);
+  assert!(
+    !refused.error.contains("theirs"),
+    "another owner's login is no road of it: {}",
+    refused.error
   );
 }

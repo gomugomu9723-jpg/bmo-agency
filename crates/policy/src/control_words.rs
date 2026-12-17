@@ -144,7 +144,6 @@ pub struct AccountsWords {
   pub base_prompt: String,
   pub secret_needed: String,
   pub secret_name: String,
-  pub lend_owner: String,
   pub not_unit_owned: String,
   pub unit_owner: String,
   pub unit_named: String,
@@ -253,6 +252,7 @@ pub struct SupervisorsWords {
   pub not_generation: String,
   pub reference: String,
   pub brain: String,
+  pub loop_recall: String,
   pub tools: String,
   pub own_pairs: String,
   pub own_name: String,
@@ -315,6 +315,7 @@ pub struct RegistryWords {
   pub switches: String,
   pub keeps_research: String,
   pub most_runs: String,
+  pub reranker: String,
   pub unknown: String,
   pub key_text: String,
   pub role_files: String,
@@ -380,6 +381,7 @@ pub struct ProvidersWords {
   pub node_taken: String,
   pub owner_needed: String,
   pub one_owner: String,
+  pub headers: String,
   pub fields: String,
 }
 

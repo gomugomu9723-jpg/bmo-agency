@@ -19,9 +19,9 @@ use harness_providers::Machine;
 use harness_providers::claude_code::ClaudeCode;
 use serde_json::{Value, json};
 
-use crate::integration::common;
-use crate::integration::common::Scratch;
-use crate::integration::common::herdr::HerdrModel;
+use crate::support::common;
+use crate::support::common::Scratch;
+use crate::support::common::herdr::HerdrModel;
 use crate::support::grounds::{seeded, signed_in};
 use crate::support::rows::supervisor;
 
@@ -176,6 +176,7 @@ async fn a_supervisors_answered_turn_keeps_the_windows_its_reading_named_under_i
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
 
+  crate::support::grounds::standalone(&home.path().join("data"));
   seeded(scratch.db(), home.path()).await;
 
   // Two signed-in logins on this machine, as the accounts list holds them, the supervisor's owner's.

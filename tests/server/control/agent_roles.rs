@@ -2,8 +2,11 @@
 //! seeded roles with their agents and prompts, a role added, changed and removed, its agents added, changed
 //! and removed, and each refusal with nothing written.
 
+use agency_server::order::Entry;
+use agency_server::role_agents;
 use serde_json::{Value, json};
 
+use crate::support::access;
 use crate::support::scratch::Scratch;
 use crate::support::standing;
 
@@ -42,7 +45,7 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
   // prompt its file's text.
   let (status, listing) = ask(reqwest::Method::GET, port, "/roles", None).await;
   assert_eq!(status, 200, "{listing}");
-  assert_eq!(listing["roles"].as_array().unwrap().len(), 8, "{listing}");
+  assert_eq!(listing["roles"].as_array().unwrap().len(), 10, "{listing}");
   assert_eq!(role(&listing, "worker").unwrap()["followsSupervisor"], false);
   assert_eq!(role(&listing, "worker").unwrap()["maxConcurrent"], 3);
   // A seeded role's agents are as many as its declared count, each on the road it declares, in their order.
@@ -59,6 +62,18 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
       ("worker-03", "deepseek-flash")
     ]
   );
+  // The scout and the verifier stand seeded with one agent each, on no road, and with the text of their prompt
+  // files (docs/agent-roles.md, 「The scout and verifier roles」).
+  for name in ["scout", "verifier"] {
+    let seeded = role(&listing, name).unwrap_or_else(|| panic!("{name} is not seeded: {listing}"));
+    let prompt =
+      std::fs::read_to_string(format!("{}/prompts/roles/{name}.md", env!("CARGO_MANIFEST_DIR"))).unwrap();
+
+    assert_eq!(seeded["maxConcurrent"], 1, "{seeded}");
+    assert_eq!(seeded["agents"].as_array().unwrap().len(), 1, "{seeded}");
+    assert_eq!(seeded["followsSupervisor"], true, "{seeded}");
+    assert_eq!(seeded["prompt"], prompt, "{name}");
+  }
   // Whether a run keeps its session and the share its session is folded at are each agent's own, given by its
   // role's declaration and answered on no role.
   let settings = |name: &str, field: &str| -> Vec<Value> {
@@ -138,7 +153,7 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
     assert_eq!(status, 422, "{body}: {refused}");
     assert!(refused["error"].as_str().unwrap().ends_with('.'), "{refused}");
   }
-  assert_eq!(scratch.count(r#"SELECT count(*) FROM "roles""#, vec![]).await, 8);
+  assert_eq!(scratch.count(r#"SELECT count(*) FROM "roles""#, vec![]).await, 10);
 
   // A role added, its bundles once each: it holds no agent yet, so it carries no run.
   let (status, added) = ask(
@@ -171,11 +186,11 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
     .map(|role| role["name"].as_str().unwrap())
     .collect();
   assert_eq!(order[0], "reviewer", "{listed}");
-  assert_eq!(order.len(), 9);
+  assert_eq!(order.len(), 11);
   let (status, refused) =
-    ask(reqwest::Method::POST, port, "/roles/reviewer/move", Some(json!({ "to": 9 }))).await;
+    ask(reqwest::Method::POST, port, "/roles/reviewer/move", Some(json!({ "to": 11 }))).await;
   assert_eq!(status, 422, "{refused}");
-  assert!(refused["error"].as_str().unwrap().contains("0 to 8"), "{refused}");
+  assert!(refused["error"].as_str().unwrap().contains("0 to 10"), "{refused}");
 
   // A change names only what it changes.
   let (status, changed) = ask(
@@ -894,4 +909,245 @@ async fn a_supervisors_research_road_is_kept_and_answered_on_a_role_read_for_it(
   let wrong = json!({ "researchRoad": { "kind": "elsewhere" } });
   let (status, refused) = ask(reqwest::Method::PATCH, port, "/supervisors/a-supervisor", Some(wrong)).await;
   assert_eq!((status, refused["field"].as_str()), (400, Some("researchRoad")), "{refused}");
+}
+
+// A seat copied into a place is the whole of it under its own owner, made once (docs/role-agents.md, 「A seat copied
+// into a place」); a seat of another owner is not the caller's to copy, and a declaration is never copied.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_seat_is_copied_into_a_place_once_by_whoever_may_change_it() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (port, _stub) = access::granted(&scratch, home.path()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.label = Some("Mine".to_owned());
+  source.provider = Some("claude-code".to_owned());
+  source.model = Some("claude-opus-5".to_owned());
+  source.fallbacks = vec![Entry {
+    provider: "deepseek".to_owned(),
+    account: None,
+    model: "deepseek-flash".to_owned(),
+    effort: None,
+    thinking: None,
+    thinking_budget: None,
+    answer_tokens: None,
+    advisor: None,
+  }];
+  source.prompt = Some("Its own words.".to_owned());
+  source.bundles = Some(vec!["a-bundle".to_owned()]);
+  source.skills = Some(vec!["a-skill".to_owned()]);
+  source.place = Some("todo".to_owned());
+  source.rest = false;
+  role_agents::write(db, &source).await.unwrap();
+
+  let copy = |name: &'static str, key: Option<&'static str>, place: &'static str| {
+    let path = format!("/role-agents/{name}/copies");
+    let role = key.map(|_| "member");
+
+    async move { access::send(port, reqwest::Method::POST, &path, key, role, json!({ "place": place })).await }
+  };
+  let (status, refused) = copy("worker-seven", Some("8"), "project-3").await;
+
+  assert_eq!(status, 403, "{refused}");
+
+  let (status, made) = copy("worker-seven", Some("7"), "project-3").await;
+
+  assert_eq!(status, 201, "{made}");
+
+  let name = made["name"].as_str().unwrap().to_owned();
+  let held = role_agents::named(db, &name).await.unwrap().unwrap();
+
+  assert_ne!(name, "worker-seven");
+  assert_eq!(
+    held,
+    role_agents::RoleAgent {
+      name: name.clone(),
+      place: Some("project-3".to_owned()),
+      copied_from: Some("worker-seven".to_owned()),
+      added_at: held.added_at,
+      ..source.clone()
+    },
+    "the whole row and every road, under the same owner and label"
+  );
+  assert_eq!(made["copiedFrom"], json!("worker-seven"));
+  assert_eq!(made["roads"].as_array().unwrap().len(), 2, "{made}");
+
+  let (status, again) = copy("worker-seven", Some("7"), "project-3").await;
+
+  assert_eq!((status, again["name"].as_str()), (200, Some(name.as_str())), "{again}");
+
+  let (status, elsewhere) = copy("worker-seven", None, "project-4").await;
+
+  assert_eq!(status, 201, "{elsewhere}");
+  assert_ne!(elsewhere["name"], made["name"]);
+
+  scratch
+    .run(
+      r#"INSERT INTO "role_agents" ("name", "role", "declared") VALUES ('worker-declared', 'worker', 1)"#,
+      vec![],
+    )
+    .await;
+
+  let (status, refused) = copy("worker-declared", None, "project-3").await;
+
+  assert_eq!(status, 422, "{refused}");
+
+  let (status, refused) = copy("worker-seven", None, " ").await;
+
+  assert_eq!(status, 422, "{refused}");
+}
+
+// A seat's project use is on by default; off, it is copied into no project, its standing copies are switched off,
+// and a copy may not be switched on until it comes back on (docs/role-agents.md, 「A seat copied into a place」).
+#[tokio::test(flavor = "multi_thread")]
+async fn project_use_off_stops_copies_and_switches_the_standing_ones_with_it() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (port, _stub) = access::granted(&scratch, home.path()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.enabled = true;
+  source.place = Some("todo".to_owned());
+  source.project_use = true;
+  role_agents::write(db, &source).await.unwrap();
+
+  let copy = |place: &'static str| async move {
+    access::send(
+      port,
+      reqwest::Method::POST,
+      "/role-agents/worker-seven/copies",
+      Some("7"),
+      Some("member"),
+      json!({ "place": place }),
+    )
+    .await
+  };
+  let change = |path: String, body: Value| async move {
+    access::send(port, reqwest::Method::PATCH, &path, Some("7"), Some("member"), body).await
+  };
+
+  let (status, first) = copy("project-3").await;
+
+  assert_eq!(status, 201, "{first}");
+
+  let (status, second) = copy("project-4").await;
+
+  assert_eq!(status, 201, "{second}");
+  assert_eq!(first["projectUse"], json!(true), "project use is on by default");
+
+  let names = [first["name"].as_str().unwrap().to_owned(), second["name"].as_str().unwrap().to_owned()];
+  let enabled = |name: String| {
+    let db = db.clone();
+
+    async move { role_agents::named(&db, &name).await.unwrap().unwrap().enabled }
+  };
+
+  assert!(enabled(names[0].clone()).await);
+  assert!(enabled(names[1].clone()).await);
+
+  let (status, off) = change("/role-agents/worker-seven".to_owned(), json!({ "projectUse": false })).await;
+
+  assert_eq!(status, 200, "{off}");
+  assert_eq!(off["projectUse"], json!(false));
+  assert!(!enabled(names[0].clone()).await, "a standing copy is switched off");
+  assert!(!enabled(names[1].clone()).await, "every standing copy is switched off");
+
+  let (status, refused) = copy("project-5").await;
+
+  assert_eq!((status, refused["code"].as_str()), (409, Some("project-use-off")), "{refused}");
+  assert!(
+    role_agents::every(db)
+      .await
+      .unwrap()
+      .iter()
+      .all(|agent| agent.place.as_deref() != Some("project-5")),
+    "no copy is made into another project while project use is off"
+  );
+
+  let (status, refused) = change(format!("/role-agents/{}", names[0]), json!({ "enabled": true })).await;
+
+  assert_eq!((status, refused["code"].as_str()), (409, Some("project-use-off")), "{refused}");
+  assert!(!enabled(names[0].clone()).await, "the refused switch writes nothing");
+
+  let (status, back) = change("/role-agents/worker-seven".to_owned(), json!({ "projectUse": true })).await;
+
+  assert_eq!(status, 200, "{back}");
+  assert_eq!(back["projectUse"], json!(true));
+  assert!(enabled(names[0].clone()).await, "every copy comes back on");
+  assert!(enabled(names[1].clone()).await);
+}
+
+// A role's provider and its wait are judged on its seats' roads with each seat owner's logins, so a reader of no
+// account is told the road a run would go out on: a seat's first road before any seat's fallback, and where no
+// seat's road answers, why, seat by seat.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_roles_wait_is_judged_with_its_seat_owners_logins_whoever_reads_it() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let data = home.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+  crate::support::grounds::owned_machine_login(scratch.db(), home.path()).await;
+  crate::support::grounds::deepseek_road(home.path());
+  crate::support::rows::seats(scratch.db(), "producer", &[("claude-code", "claude-opus-5-5")]).await;
+  crate::support::grounds::deepseek_balance(
+    &crate::support::grounds::ground_on(scratch.db().clone(), home.path()),
+    5.0,
+  )
+  .await;
+
+  let server = standing::stand_server(home.path(), &data, &scratch.address(), TOKEN);
+  let port = server.port;
+  let read = async || {
+    let (status, read) = ask(reqwest::Method::GET, port, "/roles/producer", None).await;
+
+    assert_eq!(status, 200, "{read}");
+    (read["provider"].clone(), read["waitingFor"].clone())
+  };
+
+  assert_eq!(read().await, (json!("claude-code"), Value::Null));
+
+  // The login moved to another owner, the seat's owner holds none.
+  scratch
+    .run(
+      r#"UPDATE "claude_accounts" SET "owner_account" = $1"#,
+      vec![(crate::support::grounds::SEED_OWNER + 1).into()],
+    )
+    .await;
+
+  let (provider, waiting_for) = read().await;
+
+  assert_eq!(provider, Value::Null);
+  assert!(
+    waiting_for.as_str().is_some_and(|why| why.starts_with("producer-01: ")),
+    "{waiting_for}"
+  );
+
+  // A seat's fallback stands for the role while no seat's first road answers.
+  scratch
+    .run(
+      r#"UPDATE "role_agents" SET "fallbacks" = '[{"provider":"deepseek","model":"deepseek-flash"}]'
+         WHERE "name" = 'producer-01'"#,
+      vec![],
+    )
+    .await;
+  assert_eq!(read().await, (json!("deepseek"), Value::Null));
+
+  // Another seat's first road goes before that fallback.
+  scratch
+    .run(
+      r#"INSERT INTO "role_agents" ("name", "role", "provider", "model", "owner_account")
+         VALUES ('producer-02', 'producer', 'claude-code', 'claude-opus-5-5', $1)"#,
+      vec![(crate::support::grounds::SEED_OWNER + 1).into()],
+    )
+    .await;
+  assert_eq!(read().await, (json!("claude-code"), Value::Null));
 }

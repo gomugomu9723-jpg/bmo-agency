@@ -6,7 +6,7 @@ use sea_orm::{ConnectionTrait, QueryResult};
 use store::{Fault, all, one};
 
 use crate::order::{Entry, Order};
-use crate::role_agents::{self, RoleAgent};
+use crate::role_agents::{self, RoleAgent, Taker};
 
 /// One role as its row holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -108,20 +108,33 @@ impl AgentRole {
   }
 
   /// The role with its agents: how many of its runs go at once is the number of them switched on, and the
-  /// roads its runs go out on are theirs, each once, in the order a run looks for a free agent — the agents
-  /// that carry no run first, `carrying` naming the ones that do, so a run reading the role's roads finds
-  /// the first free agent's. A role whose agents name no road follows the supervisor that asks it.
+  /// roads its runs go out on are theirs, each provider, model and account once: every agent's first road
+  /// before any agent's second, and so on down the lists. Among the agents at work those that carry no run come
+  /// first, `carrying` naming the ones that do, and the lists of the agents at rest come after all of theirs,
+  /// since a seat at rest takes no new run. A role whose agents name no road follows the supervisor that asks it.
   pub fn seated(self, agents: Vec<RoleAgent>, carrying: &[String]) -> Self {
     let on: Vec<&RoleAgent> = agents.iter().filter(|agent| agent.enabled).collect();
+    let (working, resting): (Vec<&RoleAgent>, Vec<&RoleAgent>) =
+      on.iter().copied().partition(|agent| !agent.rest);
     let (free, busy): (Vec<&RoleAgent>, Vec<&RoleAgent>) =
-      on.iter().copied().partition(|agent| !carrying.contains(&agent.name));
+      working.iter().copied().partition(|agent| !carrying.contains(&agent.name));
     let mut entries: Vec<Entry> = vec![];
     let mut road_agents: Vec<String> = vec![];
 
-    for (agent, entry) in free.iter().chain(busy.iter()).filter_map(|agent| Some((agent, agent.entry()?))) {
-      if !entries.iter().any(|held| held.provider == entry.provider && held.model == entry.model) {
-        entries.push(entry);
-        road_agents.push(agent.name.clone());
+    for group in [[free, busy].concat(), resting] {
+      let lists: Vec<(&RoleAgent, Vec<Entry>)> =
+        group.into_iter().map(|agent| (agent, agent.roads())).collect();
+      let deepest = lists.iter().map(|(_, roads)| roads.len()).max().unwrap_or(0);
+
+      for (agent, entry) in (0..deepest)
+        .flat_map(|depth| lists.iter().filter_map(move |(agent, roads)| Some((agent, roads.get(depth)?))))
+      {
+        if !entries.iter().any(|held| {
+          (&held.provider, &held.model, &held.account) == (&entry.provider, &entry.model, &entry.account)
+        }) {
+          entries.push(entry.clone());
+          road_agents.push(agent.name.clone());
+        }
       }
     }
 
@@ -138,14 +151,15 @@ impl AgentRole {
   }
 
   /// The agent a run that holds no seat of the role goes out as on a road its order took: the one the road was
-  /// taken from, the first free agent standing on it, else the first busy one; none for a road no agent of it
-  /// stands on.
-  pub fn agent_of_road(&self, provider: &str, model: &str) -> Option<&RoleAgent> {
-    let at = self
-      .order
-      .entries
+  /// taken from, the first free agent standing on it, else the first busy one; on an account no agent names,
+  /// the one of its provider and model; none for a road no agent of it stands on.
+  pub fn agent_of_road(&self, provider: &str, model: &str, account: Option<&str>) -> Option<&RoleAgent> {
+    let on = |entry: &Entry| entry.provider == provider && entry.model == model;
+    let entries = &self.order.entries;
+    let at = entries
       .iter()
-      .position(|entry| entry.provider == provider && entry.model == model)?;
+      .position(|entry| on(entry) && entry.account.as_deref() == account)
+      .or_else(|| entries.iter().position(on))?;
 
     self.road_agents.get(at).and_then(|name| self.agent(name))
   }
@@ -153,6 +167,51 @@ impl AgentRole {
   /// The agent of this name among the role's, where it holds one.
   pub fn agent(&self, name: &str) -> Option<&RoleAgent> {
     self.agents.iter().find(|agent| agent.name == name)
+  }
+
+  /// The seats a run for `taker` may be let in on: switched on, of its account, standing on its node and open to its
+  /// place, so no other owner's seat is taken nor its login walked (docs/role-agents.md, 「Which agent a run takes」).
+  pub fn seats_for(&self, taker: &Taker) -> Vec<RoleAgent> {
+    let account = taker.account.as_deref();
+    self
+      .agents
+      .iter()
+      .filter(|seat| {
+        seat.enabled
+          && seat.may_take(account)
+          && seat.stands_on(taker.node.as_deref())
+          && seat.open_to_unnamed(&taker.place)
+      })
+      .cloned()
+      .collect()
+  }
+
+  /// The role's roads as a run for `taker` walks them: those of the seats it may be let in on, in the role's order,
+  /// each as the seat it is taken from holds it (docs/role-agents.md, 「An agent's roads」).
+  pub fn order_for(&self, taker: &Taker) -> Order {
+    let seats = self.seats_for(taker);
+    let entries = self
+      .order
+      .entries
+      .iter()
+      .enumerate()
+      .filter_map(|(at, entry)| {
+        let same = |road: &Entry| {
+          (&road.provider, &road.model, &road.account) == (&entry.provider, &entry.model, &entry.account)
+        };
+
+        if self.road_agents.get(at).is_some_and(|name| seats.iter().any(|seat| &seat.name == name)) {
+          return Some(entry.clone());
+        }
+
+        seats.iter().find_map(|seat| seat.roads().into_iter().find(same))
+      })
+      .collect();
+
+    Order {
+      entries,
+      forced: self.order.forced.clone(),
+    }
   }
 }
 

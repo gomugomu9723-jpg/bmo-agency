@@ -55,7 +55,25 @@ mod m20271215_000001_builtin_holds;
 mod m20271216_000001_owner_relations;
 mod m20271217_000001_custom_provider_owners;
 mod m20271218_000001_account_providers;
+mod m20271218_000001_custom_provider_headers;
+mod m20271219_000001_job_stage_seats;
 mod m20271219_000001_role_bundles_given;
+mod m20271220_000001_thinking_budget;
+mod m20271221_000001_job_review_parts;
+mod m20271222_000001_review_wait_clock;
+mod m20271223_000001_job_stage_taken;
+mod m20271224_000001_job_resumed_from;
+mod m20271225_000001_job_word_told;
+mod m20271226_000001_job_review_live_checks;
+mod m20271227_000001_supervisor_road_in_use;
+mod m20271228_000001_job_line_stage;
+mod m20271229_000001_agent_copied_from;
+mod m20271230_000001_supervisor_loop_recall;
+mod m20271231_000001_registered_model_reranker;
+mod m20280101_000001_job_review_nodes;
+mod m20280102_000001_declaration_declared_by;
+mod m20280103_000001_pipelines;
+mod m20280104_000001_agent_project_use;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -195,6 +213,42 @@ pub const BUILTIN_HOLDS: &str = m20271215_000001_builtin_holds::NAME;
 pub const OWNER_RELATIONS: &str = m20271216_000001_owner_relations::NAME;
 /// The migration that gives a custom provider its owner.
 pub const CUSTOM_PROVIDER_OWNERS: &str = m20271217_000001_custom_provider_owners::NAME;
+/// The migration that gives a custom provider the headers every request to its addresses carries.
+pub const CUSTOM_PROVIDER_HEADERS: &str = m20271218_000001_custom_provider_headers::NAME;
+/// The migration that keeps what each stage of a job's plan names for its seat.
+pub const JOB_STAGE_SEATS: &str = m20271219_000001_job_stage_seats::NAME;
+/// The migration that keeps the most tokens a road's thinking may spend.
+pub const THINKING_BUDGET: &str = m20271220_000001_thinking_budget::NAME;
+/// The migration that keeps the parts an investigation divided its work into and the report it stands on.
+pub const JOB_REVIEW_PARTS: &str = m20271221_000001_job_review_parts::NAME;
+/// The migration that keeps where each node of a job's pipeline stands.
+pub const JOB_REVIEW_NODES: &str = m20280101_000001_job_review_nodes::NAME;
+/// The migration that marks a declaration a service brought with the service's name.
+pub const DECLARATION_DECLARED_BY: &str = m20280102_000001_declaration_declared_by::NAME;
+/// The migration that keeps the pipelines a job may run and every version of each.
+pub const PIPELINES: &str = m20280103_000001_pipelines::NAME;
+/// The migration that keeps when a job's review wait began with no turn running, when its orderer was last told
+/// of it, and when it was raised to the owner's room.
+pub const REVIEW_WAIT_CLOCK: &str = m20271222_000001_review_wait_clock::NAME;
+/// The migration that keeps what each stage of a job's plan actually ran on.
+pub const JOB_STAGE_TAKEN: &str = m20271223_000001_job_stage_taken::NAME;
+pub const JOB_RESUMED_FROM: &str = m20271224_000001_job_resumed_from::NAME;
+/// The migration that keeps what a job's log last said became of each word kept for it.
+pub const JOB_WORD_TOLD: &str = m20271225_000001_job_word_told::NAME;
+/// The migration that keeps the checks owed once the change is live that the word running a stage on named.
+pub const JOB_REVIEW_LIVE_CHECKS: &str = m20271226_000001_job_review_live_checks::NAME;
+/// The migration that keeps, on a supervisor, the road of its list it runs on now.
+pub const SUPERVISOR_ROAD_IN_USE: &str = m20271227_000001_supervisor_road_in_use::NAME;
+/// The migration that keeps, on a job's log line, the stage of the item's work order it was written under.
+pub const JOB_LINE_STAGE: &str = m20271228_000001_job_line_stage::NAME;
+/// The migration that keeps, on an agent, the seat it was copied of.
+pub const AGENT_COPIED_FROM: &str = m20271229_000001_agent_copied_from::NAME;
+/// The migration that keeps, on an agent, whether it is used in projects.
+pub const AGENT_PROJECT_USE: &str = m20280104_000001_agent_project_use::NAME;
+/// The migration that keeps a supervisor's step recall switch.
+pub const SUPERVISOR_LOOP_RECALL: &str = m20271230_000001_supervisor_loop_recall::NAME;
+/// The migration that marks a registration a reranker.
+pub const REGISTERED_MODEL_RERANKER: &str = m20271231_000001_registered_model_reranker::NAME;
 
 /// The migration that gives every account the provider whose logins it is one of (`docs/store.md`,
 /// 「Its tables」).
@@ -210,7 +264,7 @@ pub const SUPERVISOR_RESEARCH_ROAD: &str = m20271209_000001_supervisor_research_
 
 /// Every table the store's migrations make, beside the record of what ran: what reads every table of the
 /// store reads these and no other service's beside them (docs/store.md, 「Its tables」).
-pub const OWN_TABLES: [&str; 78] = [
+pub const OWN_TABLES: [&str; 80] = [
   "supervisors",
   "roles",
   "role_seeded",
@@ -289,6 +343,8 @@ pub const OWN_TABLES: [&str; 78] = [
   "catalogue_github",
   "usage_sources",
   "relation_writes",
+  "pipelines",
+  "pipeline_versions",
 ];
 
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema is
@@ -464,6 +520,24 @@ impl MigratorTrait for Migrator {
       Box::new(m20271217_000001_custom_provider_owners::Migration),
       Box::new(m20271218_000001_account_providers::Migration),
       Box::new(m20271219_000001_role_bundles_given::Migration),
+      Box::new(m20271218_000001_custom_provider_headers::Migration),
+      Box::new(m20271219_000001_job_stage_seats::Migration),
+      Box::new(m20271220_000001_thinking_budget::Migration),
+      Box::new(m20271221_000001_job_review_parts::Migration),
+      Box::new(m20271222_000001_review_wait_clock::Migration),
+      Box::new(m20271223_000001_job_stage_taken::Migration),
+      Box::new(m20271224_000001_job_resumed_from::Migration),
+      Box::new(m20271225_000001_job_word_told::Migration),
+      Box::new(m20271226_000001_job_review_live_checks::Migration),
+      Box::new(m20271227_000001_supervisor_road_in_use::Migration),
+      Box::new(m20271228_000001_job_line_stage::Migration),
+      Box::new(m20271229_000001_agent_copied_from::Migration),
+      Box::new(m20271230_000001_supervisor_loop_recall::Migration),
+      Box::new(m20271231_000001_registered_model_reranker::Migration),
+      Box::new(m20280101_000001_job_review_nodes::Migration),
+      Box::new(m20280102_000001_declaration_declared_by::Migration),
+      Box::new(m20280103_000001_pipelines::Migration),
+      Box::new(m20280104_000001_agent_project_use::Migration),
     ]
   }
 

@@ -60,6 +60,11 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
     declares it as `ownerUnit`, and never both;
   - **whether it is a declaration,** `declared`, and for a declaration whether the people given an agent of it may
     change that agent, `editable`, on by default; an agent given of a declaration names it as `declaredFrom`;
+  - **the service that brought it,** `declaredBy`, none for a row of a person or a link: a declaration a service
+    brings, and the seats given of it, are that service's to make, change and remove (「The agents an account is
+    given」 below);
+  - **the seat it was copied of,** `copiedFrom`, none for an agent that is no copy (「A seat copied into a
+    place」 below);
   - **its name,** its key, kebab-case and fixed once the agent is added, which every reference names it by: an
     item's `agent=` label, a run's record, a session, a log; an agent added with no name is named after its role
     and a number, `coder-01`;
@@ -67,19 +72,22 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
     characters a person reads, a slash among them, up to 64, and is changed like any other field
     (`role-agent set <key> --set label=…`), so renaming an agent breaks no reference. An agent written with no
     label — added with none, or set to null — is given its role's label, numbered from 2 where another agent of
-    the same owner already reads so (`Coder`, `Coder 2`), so every agent stands by a name a person gave or its
-    role gave, never by its key alone. No two agents of one owner are shown alike: a label another agent of the
-    same owner is shown by, or that is another's key, and a key another agent is shown by, is refused, case
+    the same owner and place already reads so (`Coder`, `Coder 2`), so every agent stands by a name a person gave or its
+    role gave, never by its key alone. No two agents of one owner in one place are shown alike, a
+    seat of no place counted with the global place: a label another such agent is shown by, or that is another's key, and a key another agent is shown by, is refused, case
     aside, naming that agent and the step past it. A run names an agent by its key or by its label: an item's
-    `agent=` label naming no key is read as a label among the agents whose seats its launch may take, case aside
-    (「Which agent a run takes」); a label two of them read alike names neither and is refused;
+    `agent=` label naming no key is read as a label among the agents whose seats its launch may take, case aside,
+    those of the launch's own place before any other (「Which agent a run takes」); a label two of them read alike
+    names neither and is refused;
   - **its role,** one the store holds;
   - **its roads,** `roads`, an ordered list, each a road: `provider`, `account` where the provider holds logins,
-    `model`, `effort`, `thinking` (`on`, `off` or the provider's own), `answerTokens` and `advisor` (the model
+    `model`, `effort`, `thinking` (`on`, `off` or the provider's own), `thinkingBudget` (the most tokens its
+    thinking may spend where the provider's program reads a cap; `docs/provider-order.md`, 「Effort and
+    thinking」), `answerTokens` and `advisor` (the model
     its program may consult, or none; `docs/provider-order.md`, 「The advisor」), each where it is set; none where
     it follows its asker alone (「An agent's roads」 below). The first road's fields stand on the agent as
-    `provider`, `account`, `model`, `effort`, `thinking`, `answerTokens` and `advisor` for a reader that reads
-    one road;
+    `provider`, `account`, `model`, `effort`, `thinking`, `thinkingBudget`, `answerTokens` and `advisor` for a
+    reader that reads one road;
   - **whether it follows its asker,** `followsAsker`: true or false, or none where its role's setting stands
     (「An agent that follows its asker」 below);
   - **whether it is switched on,** `enabled`; an agent switched off takes no run and counts for nothing;
@@ -107,7 +115,8 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   supervisor asks goes out on that supervisor's own provider, model and effort as they stand when it is asked, as
   an agent that names no road does; the agent's own roads follow the asker's, and the run goes out on them where
   no supervisor asked, where the asking supervisor names no road, or where none of that supervisor's roads can
-  answer now. The asker's roads are taken first, and only a run they cannot take goes out on the agent's own. A
+  answer now. The asker's roads are taken first, and only a run they cannot take goes out on the agent's own; an
+  agent's road on another login of the asker's model is a road of its own and stays in the list. A
   run let in on the agent's own roads in place of its asker's is logged once as it is let in, naming the road it
   went out on and the asking supervisor, its roads and the sentences they answered.
 - **The setting is the role's, and each agent's own stands over it.** A role says whether its agents follow
@@ -147,11 +156,15 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
 - **Where it applies:** every run let in on the agent — a role's run and a job alike. A run of an agent that
   follows its asker asks the asker's roads, then the agent's. A run that names no agent asks every candidate
   agent's first road before any agent's second, and so on down the lists, so a later road is taken only where no
-  agent of the role can take the run on an earlier one. A supervisor holds a list the same way
+  agent of the role can take the run on an earlier one. Its candidates are the seats it may be let in on alone, of
+  its account, its node and its place, so it never walks another owner's seat or login. A supervisor holds a list the same way
   (`docs/supervisors.md`).
 - **A job whose item names a model goes out first on its own agent's road for that model,** its login with it,
   where its agent holds one: the role's road for that model is read off its first agent by name, whose login need
   not be the job's own agent's.
+- **A job whose stage names no agent takes as its fallbacks the roads of every seat of its role it may be let in
+  on,** every seat's first road before any seat's second; where its item names a model, it goes out first on the
+  first of those roads on that model.
 - **A job that went out on a road stays on it to its end,** turn after turn and through its review; the agent's
   next run asks its list from the top again. A job whose road can no longer answer for a clear reason when its
   next turn is due moves to the next road of the list that answers, on the same agent, seat, checkout and item,
@@ -174,7 +187,7 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   「role-agents」). A member's change of the roads of an agent given of a fixed declaration is refused 403
   `declared-fixed`, and a person's change of their own agent's roads needs the chain's `agency.road-choice`,
   refused 403 `road-choice-withheld` without it. A write of the agent's own `provider`, `account`, `model`, `effort`, `thinking`,
-  `answerTokens` or `advisor` changes the first road, and adds it where the list is empty. Each answers the agent
+  `thinkingBudget`, `answerTokens` or `advisor` changes the first road, and adds it where the list is empty. Each answers the agent
   as it stands, with `runningWork` `run-to-end`: a run already let in keeps the road it went out on, and the list
   holds from the next (`docs/change-branches.md`).
 
@@ -188,6 +201,8 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   active at the folder the run works in — a job's checkout, a worker ask's folder, a place — the newest
   where more than one stands there. A run that names no folder, a translation among them, takes the seat of
   its role's only active request. A run whose seat neither tells stands on its role's preset alone.
+- **Its supply:** a run on a person's seat chooses its source as it starts and keeps the choice under the seat's
+  name (`docs/supply.md`, 「Choosing a source as a run starts」); a job's run chose its own.
 - **Its prompt:** the agent's `prompt` stands in the place the role's prompt takes in the run's system
   prompt (`docs/agent-roles.md`, 「A role's prompt」). A system prompt is a word of the run's command, so an
   agent with a prompt of its own keeps a session of its own (`docs/sessions.md`, 「A role's session」).
@@ -224,19 +239,37 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
 
 - **One seat, one place.** A seat belongs to exactly one queue: the global one the supervisor's own chat works
   out of, `todo`, or one project's, `project-<number>` (`docs/agent-control.md`, 「A free seat asks for the top item
-  of its place」). Its work counts against that place's seats alone, and it is never a candidate for an item of
-  another: a seat held by two places would let one place's work make the other busy. Whoever wants one model in
-  two places seats two agents.
+  of its place」). A seat of a project's queue takes no run of any other.
+- **A queue is served by its own seats alone.** A run of a project's queue that names no agent takes that
+  project's seats; where the queue holds none of its role that the run's account may take, the run waits for one
+  and never takes a global seat.
 - **A seat of no place takes only the runs that name it.** It asks for nothing and is no launch's candidate; a
   start, a job or a turn naming it by its key is let in on it. That is what a personal seat, a supervisor's own
   coder, and every seat somebody keeps back are.
 - **Where the place comes from.** The store's own default for the column is the global place, so every seat written
   without one — added on the console, by the command or by a tool, or seeded for a role on an install — stands in
-  the global queue, and is moved to a project's by changing its `place`. A project's worker is made with that
-  project's place, which is what keeps a project's items to its own seats. A seat that takes no place says so itself
+  the global queue, and is moved to a project's by changing its `place`. A seat that takes no place says so itself
   by a null `place`: a declaration is seeded that way, and so is a seat somebody keeps back for the runs that name
   it. The place is a queue's name as the job service holds queues; agency keeps no queue of its own and asks nothing
   whether one stands.
+
+## A seat copied into a place
+
+- **A project works on copies of its members' global seats,** so its queue is served by seats of its own and
+  takes none of the global ones. `POST /role-agents/{agentName}/copies` copies a seat into a `place`: its whole
+  row and every road, under the same owner, with a name free for that owner and outside the numbers that owner's
+  own set is named by, and `copiedFrom` naming the seat.
+- **A copy is made once:** where a copy of that seat already stands in that place, the call answers it.
+- **A copy is a snapshot.** It follows no later change of its source, names no declaration, so no declaration
+  reaches it, and is changed like any other seat. It keeps its source's label, or takes its role's where an
+  agent of that place already reads so.
+- **A declaration is never copied,** and the caller may copy only a seat it may change.
+- **Whether a seat is used in projects,** `projectUse`, on by default: off, it is copied into no project, the copies
+  already standing are switched off, and a copy may not be switched on while its source's project use is off (409
+  `project-use-off`). Switching it on again switches its copies on again. A seat with project use off is still used
+  in its own global place.
+- **A seat of a project's place is none of a person's global set:** it is not listed among their own agents, not
+  counted against the most a role holds, and stands for no seat a declaration supplies.
 
 ## A seat at rest
 
@@ -244,6 +277,9 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   (`docs/agent-control.md`, 「A free seat asks for the top item of its place」). A job named for it is launched on it
   all the same, at once, and when that job ends the seat is resting again with its switch untouched: a one-off
   order for an urgent fix runs on a resting seat exactly as any other named launch.
+- **Its road comes last.** A role's roads are read with its seats at work first, the free before the busy, and its
+  seats at rest after them, so a run asking as the role goes out on a road a seat at work stands on wherever one
+  does, rather than on a resting seat's that no other seat stands on.
 - **Rest is per place, and is not `enabled`.** A seat's rest belongs to the place it stands in, so resting the
   global seat of a model rests no project's seat of it, and resting one project's rests nothing else. A seat
   switched off takes no run at all and counts for nothing, which is another thing: a project put away switches its
@@ -256,7 +292,7 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   could start on, and is never named busy: it carries no run, and the reason it waits is its own switch. Its own
   reason row says it rests, under the code `at-rest`, and an item whose every seat that could take it rests says so
   under `agents_resting`, which is no lack of room and never reaches the owner's notice of agents with nothing to
-  take (`docs/agent-control.md`, 「The queue's standing, and which notices carry it」; `docs/api.md`, 「queue」).
+  take (`docs/agent-control.md`, 「The queue's standing, and why each item waits」; `docs/api.md`, 「queue」).
 
 ## Which agent a run takes
 
@@ -280,8 +316,8 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   names, so a supervisor never launches as another and never on another's seats (`docs/api.md`, 「The harness
   plugin」).
 - **A job whose item names a model takes a free agent of its role on that model.** Its candidates are the
-  agents of the item's own place, of its role, that are switched on, on seats the launch may
-  take (above), and whose road runs that model. At the launch the agency takes the first candidate by name that is free (「When an agent is
+  agents of the item's place (「The place a seat belongs to」), of its role, that are switched on,
+  on seats the launch may take (above), and whose road runs that model. At the launch the agency takes the first candidate by name that is free (「When an agent is
   busy」), in the same step as it writes the job: every candidate's row is held while they are read and the job
   written, so two launches at once never take one agent. Where every candidate is busy the launch is refused,
   and where the role holds no candidate at all it is refused with the agents and roads the role holds; the job
@@ -290,41 +326,55 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   unit the launch may not take (`docs/repositories.md`, 「An agent an item names」).
 - **A run that names an agent takes that agent alone.** An ask naming an agent of the role by name is let in
   only on it, on one road of its list (「An agent's roads」), and waits for it however
-  long it is busy or none of its roads can answer; it is never let in on another agent of the role. Every job asks so, the agent its launch took for a model as
-  much as one its item names, and a job's launch is refused while its agent is busy (「Agency starts no job by
-  itself」 below).
+  long it is busy or none of its roads can answer; it is never let in on another agent of the role. Every job's
+  launch asks so, and so does every stage that names an agent or a model, the agent its launch took for a model
+  as much as one its item names; a job's launch is refused while its agent is busy (「Agency starts no job by
+  itself」 below). A stage that names neither asks for a free seat of its role instead, and is let in on the first
+  of them that is free and whose road answers now at its turn's start.
 - **A job that moves to another agent, model or session carries its handoff.** The session it leaves writes
   what is done, found, under way and left, and the next session, a relaunch of its item on another agent
   included, opens on it (`docs/sessions.md`, 「The handoff a job's session leaves」).
-- **A job keeps its agent from its first turn to its end.** The seat a job's first turn is let in on stays
-  the job's through every turn after it and every wait between them — its review, a stage passed and the next
-  handed over — and is given back only as the job ends, stopped, failed or done, or as its review pauses it
-  (`docs/job-review.md`, 「The owner's word」). Its next stage, asked by its supervisor's review, runs on that
-  seat at once, waiting for no other run of the role, though another job was let in on the agent while it
-  stood under review (`docs/role-slots.md`, 「The line」).
+- **A job keeps the agent of its stage from that stage's first turn to its pass.** The seat a stage's first
+  turn is let in on stays the job's through every turn of the stage and every wait between them, and is given
+  back only as the job ends, stopped, failed or done, as its review pauses it (`docs/job-review.md`, 「The
+  owner's word」), or as the next stage runs as another role or on another road; a job that asks the role it left
+  again goes back to that agent before the requests that waited longer (`docs/role-slots.md`, 「The line」). A stage naming no agent of its
+  own names none on the job either: as its turn begins the job asks the line for a free seat of the stage's role,
+  and the seat it is let in on, with the provider and model it goes out on, is written on the job for that stage.
+  The first of the role's seats that is free and whose road answers is given, so a stage is never held to one
+  seat while another of its role stands empty. The stage before gives its seat back where the role or the road
+  differs, and the turn opens a fresh session on the handoff, since the road it leaves is not the one it goes on
+  (`docs/sessions.md`, 「The handoff a job's session leaves」). An agent that names no road follows the road of
+  the supervisor that ordered the job, which asks the stage (`docs/repositories.md`, 「An agent an item names」).
+  The seats are fixed only until the owner moves one: on his word a supervisor's `move_job` (`POST /job-moves`)
+  changes the agent or model one stage names, a stage the job has not passed, judged as a launch judges a seat
+  and of the stage's own role, and that stage goes on at it: a stage under way has its turn cut at once and
+  carries on at the new seat from the words the turn went out with (`docs/job-review.md`, 「A stage moved to
+  another seat」), a stage to come is asked on it when it comes.
 - **Agency starts no job by itself.** A launch naming an agent that is busy, or naming a model whose every
   candidate is busy, is refused at once (`docs/repositories.md`, 「An agent an item names」), never queued to
   start later, and no turn of work goes out unless a supervisor's launch or review move asks for it now. When
   the agent, or one of the candidates, comes free its supervisor is told, and the supervisor launches
   (`docs/agent-control.md`, 「An item's change is told to its orderer」).
 - **A run that names no agent is let in on a free seat of its role that is switched on, that its account may
-  take, that stands in the place the run is for, and whose road can answer now,** taken by name where several
+  take, that stands in the run's place, and whose road can answer now,** taken by name where several
   are free; the agents hold no
   order of priority. A run a
   supervisor asks may take an agent that names no road, or one that follows its asker, on that supervisor's
-  road, and a run no supervisor asks passes the agents that hold no road over and takes one that follows its
-  asker on that agent's own roads.
+  road; a job's stage is asked by the supervisor that ordered the job, so it takes such an agent the same way.
+  A run no supervisor asks passes the agents that hold no road over and takes one that follows its asker on that
+  agent's own roads.
 - **One rule says which seats take a run that names no agent.** Every run is for one place: an item's launch,
   its review and each of its turns are for the place the item stands in, and every other run — a session
   started with no slot, a run that carries no item, a translation — is for the global place. A seat takes such
-  a run only where it belongs to that place, so a project's seat never answers a run of the global queue and a
-  global seat never answers one of a project's, and a seat of no place answers none (「The place a seat belongs
-  to」). The line's ask, a start naming no seat and the candidates an item's `model` label is read from all
-  judge it in that one rule, so no path lets an unnamed run reach another place's seat.
+  a run only where it belongs to the run's own place. So a seat never answers a run of another queue, and a seat
+  of no place answers none (「The place a seat belongs to」). The line's ask, a start naming no seat and the candidates an item's
+  `model` label is read from all judge it in that one rule.
 - **A run that names a road takes an agent of that road alone.** An ask naming a provider and a model, or a
   model alone, is let in only on an agent whose road is that one, and waits for such an agent however long
-  it takes; where no agent of the role stands on that road it is let in on an agent that names none, and
-  where the role holds no such agent either it is refused with the roads the role's agents hold.
+  it takes; where no agent of the role stands on that road it is let in on one that holds it as a fallback or
+  names no road, and where the role holds no such agent either it is refused with the roads the role's agents
+  stand on.
 - **A role's session started with no slot names its seat outright.** The seat is one of that role's agents,
   taken by its key and switched on, or the start is refused (`docs/api.md`, 「sessions」). The start is no
   launch: nothing asks whose seat it is and no candidate list is walked, so a seat of no place is taken here for
@@ -343,11 +393,11 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   first agent standing on it that carries no run, else the first that does (`docs/launch-lines.md`, 「Translate
   runner」). A second agent of the translator role on the same road as an earlier one is never the one a
   translation goes out as, so its effort and advisor reach no translation.
-- **A run waits where no agent of its role is free for it,** in its role's line, in the order asked
-  (`docs/role-slots.md`, 「The line」). Where the only agents free are ones whose provider cannot answer, the
+- **A run waits where no agent of its role is free for it,** in its role's line, in the order asked, a job's
+  request going back to the agent it left before the others (`docs/role-slots.md`, 「The line」). Where the only agents free are ones whose provider cannot answer, the
   request says why it waits, with the provider's own sentence.
 - **The slot request names its agent,** as its `seat`, from the moment it is let in, with the provider, model
-  and effort it goes out on, and keeps them to its end.
+  and effort it goes out on, and keeps them to its end; a job's stage writes that seat on the job's row.
 - **A reservation holds seats of a role by count,** not agents by name: a reserved seat is one fewer agent a
   run may be let in on, and the request that takes the reservation's place is let in on any agent then
   free.
@@ -359,8 +409,10 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   stands under review. A launch onto an agent that carries one is refused 409 `agent-busy` with a sentence naming
   the rule and what it carries, and the item waits for a free agent, so how many jobs run at once is the number
   of agents switched on.
-- **Two jobs hold no agent:** one whose review is parked, since what it waits for may need the agent, and one
-  whose item carries a close that merged its commit (its record entry at `waiting-batch`, no close of it
+- **Two jobs hold no agent:** one whose review is parked — while the owner's question waits past its due time,
+  or with no turn running past the review's park span (`docs/job-review.md`, 「The checks」) — since what it waits
+  for may need the agent, and one whose item carries a close that merged its commit (its record entry at
+  `waiting-batch`, no close of it
   testing), whose verifying, live checks and rework until its next close starts testing go on beside a new job.
   Their turns still count against their registration's most runs at once (`docs/own-llm.md`, 「What a
   registration holds」).
@@ -371,6 +423,9 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
 - **A run that holds no lease makes no agent busy.** A run started on its role's configuration with no slot leaves
   the agent free, and any number of them go out on one agent at once (`docs/api.md`, 「sessions」;
   `docs/role-slots.md`, 「The cap」).
+- **A seat carries a session started without a slot while that session stands,** whether or not a turn is going
+  in it, and it shows: the agent reads as carrying, its role counts it as running and `GET /slots` lists it. It
+  holds no lease, so it takes nothing off the cap and makes no agent busy.
 - **Which jobs wait is read, never assumed.** A job under review is read by its state. The machine's turn is
   read every few seconds (`policy/machine-turn.toml`): the runs resting on their own background work, as each
   round's watch names them, and the runs whose every open call is a shell command, as the turn's watch reads
@@ -420,7 +475,7 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   judges it; a field set to null is cleared, which for an override gives the role's own back. Renaming an
   agent is changing its `label`. A label taken is refused 409 `label-taken` on the add and the change alike.
 - **Every write of an agent row is checked and written as one step:** the check that its key is free on an
-  add, the check that no other agent of its owner reads alike with it, and the write itself run in one
+  add, the check that no other agent of its owner and place reads alike with it, and the write itself run in one
   transaction holding the store's lock on agent rows, so two adds or changes arriving at once never leave two
   agents under one key or shown alike; the second is refused 409 as it would be had it come after the first.
   An agent a person adds of their own, named by the agency, is refused 409 `agent-added-meanwhile` where
@@ -443,11 +498,14 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   given of it, and `locked`, whether it locks its role against the links below. The groups are `roads` (provider,
   credential, model, effort, thinking, answer ceiling, advisor, further roads, following the asker), `switch`,
   `instructions` (prompt), `extensions` (bundles, skills, `mcpOff`) and `settings` (cache, sessions, compaction); `editable` is true where none
-  is fixed, and setting it false fixes every group. An organisation holds no seat: it declares, and each of its people is given an agent of their own of each
-  declaration (「What an agent is」).
+  is fixed, and setting it false fixes every group. An organisation holds no seat: it declares. A declaration that
+  locks its role stands as a fixed supply — each of its people is given an agent of their own of it and kept in step
+  with it. A declaration that does not lock its role is the role's initial setting: it supplies no seat, makes no
+  agent and stands in no list, and its settings are what an agent the person adds of the role starts from (「What an
+  agent is」).
 - **What stands for a person, role by role:** the declarations of the topmost link of their path that locks the role,
   where one does; else those of the nearest link that declares any agent of the role, their units the nearest first
-  and the platform's last. Each declaration of that link gives one
+  and the platform's last. Each locked declaration of that link gives one
   agent; where none of that link's declarations of the role is switched on, the role stands off for the person, so a
   unit turns a role off for its people by declaring it with every declaration switched off. A role no link declares
   gives nothing.
@@ -455,21 +513,29 @@ holds is `docs/agent-roles.md`; how a run waits for its turn is `docs/role-slots
   call and a platform administrator's, a unit's by a head of that unit and by the platform's (`docs/api.md`, 「declarations」).
   A declaration takes no run and is taken by no launch, whatever its road. A unit's declaration of a role a link above
   it locks is refused 403 `declaration-locked`.
-- **A declaration reaches its people at once.** As one is made or changed, every person holding agents is given the
+- **A locked declaration reaches its people at once.** As one is made or changed, every person holding agents is given the
   seats that now stand for them: a missing seat is made, a seat given of a declaration that no longer stands for its
   role is laid on the one that does, keeping its place, rest and home, and a seat no declaration gives any more is
   switched off, marked `withdrawn`, and switched on again once its declaration gives it again; a seat its person
   switched off stays off. A declaration removed reaches them the same way: its seats are laid on what now stands for the role,
-  and those nothing gives stay their people's, on. A person's own agents, given of none, are left as they are.
+  and those nothing gives stay their people's, on. An unlocked declaration reaches no one: the agents an account holds
+  of it are its own, left as they are whatever the declaration does. A person's own agents, given of none, are left as they are.
 - **`POST /composed-agents/{ownerAccount}`**, the deployment's own call, makes them as the account is made ready (the
   web's `docs/web.md`, 「The join page」): for each role the person holds no agent of and that does not stand off, one
-  agent of each declaration that stands, named `<role>-u<user>` and then numbered in the declarations' order, each
+  agent of each locked declaration that stands, named `<role>-u<user>` and then numbered in the declarations' order, each
   carrying the declaration's settings and road and naming it as `declaredFrom`. Each stands in the global place, at
 rest, so an unnamed run of its role may be let in on it while it asks for no item of its own
 (「The place a seat belongs to」, 「A seat at rest」). A road the role's line refuses is said
   to the log and left out. It answers the agents made; asked again, it makes none twice.
+- **A declaration a service brings stands apart from every link's.** `POST /declarations` with `declaredBy` (the
+  platform's own call alone) makes one under the name the caller gives, every group fixed, no unit's and locking
+  nothing: it is read at `GET /declarations?declaredBy=`, never in a link's list, supplies no seat to anyone and is no
+  template. `POST /declarations/{declarationName}/seats` gives it a seat for an account, or for none, named
+  `<declaration>-u<account>` or `<declaration>-p`: a seat of no place, so it takes only a run that names it by its
+  key, which a change of the declaration reaches and which is no person's own agent (it is not counted among theirs and
+  stops no composition). Removing the declaration removes its seats, refused 409 while one carries a run.
 - **A role off for a person takes no agent of theirs:** a member's `POST /role-agents` for it is refused 403
-  `role-off`. Where the account service does not answer, the role stands on.
+  `role-off`. Where the account service does not answer, the call is refused 503 `access-unchecked`.
 - **An agent given of a declaration follows it in the groups it holds fixed:** the person's change of a field of a
   fixed group, its roads among them, is refused 403 `declared-fixed`, and each change of the declaration is laid on
   every agent given of it in those groups. The groups left free take the person's changes as「A person's own agents」
@@ -478,10 +544,11 @@ rest, so an unnamed run of its role may be let in on it while it asks for no ite
 ## A person's own agents
 
 - **The organisation supplies a person's agents, and the person lays their own changes over that set.** The set
-  supplied is what the declarations standing for the person give now (「The agents an account is given」): for each
-  role that does not stand off, one seat of each declaration, each `<role>-u<user>` and then numbered in the
-  declarations' order, on the declaration's road, or on none, which follows the asker. Each seat is supplied by the
-  link that declared it, and is editable or fixed as its declaration is. The person's own layer is everything else of their agents: an agent of their own added beside the
+  supplied is what the locked declarations standing for the person give now (「The agents an account is given」): for
+  each role that does not stand off, one seat of each locked declaration, each `<role>-u<user>` and then numbered in
+  the declarations' order, on the declaration's road, or on none, which follows the asker. Each seat is supplied by
+  the link that declared it, and is editable or fixed as its declaration is. An unlocked declaration supplies no
+  seat. The person's own layer is everything else of their agents: an agent of their own added beside the
   seats, a road chosen for an agent, a supplied agent switched off.
 - **Each change a person may make is a setting of the delegation chain,** a flag, `nearest`, allowed by default, held
   at the platform's link, a unit's and the person's, with rules for a person, a group or a unit, a head writing a

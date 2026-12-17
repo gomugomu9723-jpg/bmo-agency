@@ -164,7 +164,11 @@ impl GatewayModel {
 /// its thinking is read from, the folder it works in, the settings its place is given, whether a person's
 /// typed line is composed, whether its shell is guarded, and the sampling it asks the gateway for.
 pub struct OnGateway<'a> {
+  /// The agent the run is of: its supply, its account and the name its requests carry.
   pub agent: &'a str,
+  /// The key of the place the run's program stands in, which its settings, hooks and record files are written
+  /// under — the agent's name, or a room's own key for a room that keeps a program of its own.
+  pub place: &'a str,
   pub model: &'a str,
   pub effort: &'a str,
   pub cwd: &'a str,
@@ -178,6 +182,9 @@ pub struct OnGateway<'a> {
   pub card_terms: harness_machine::card_master::CardTerms,
   /// Whether the run thinks, where its caller knows it otherwise than by the effort word.
   pub thinking: Option<bool>,
+  /// The most tokens the run's thinking may spend, where its road names a budget; the gateway writes it into
+  /// the model request (docs/provider-order.md, 「Effort and thinking」).
+  pub thinking_budget: Option<i64>,
   /// The Claude Code effort word the run goes out with, where the provider's words differ from Claude
   /// Code's.
   pub claude_effort: Option<&'a str>,
@@ -215,7 +222,7 @@ pub async fn gateway_command(
   std::fs::create_dir_all(&home).map_err(|why| fault(format!("{}: {why}", home.display())))?;
   ready_config(config_file(&home), Some(on.cwd.to_owned())).await;
 
-  let place = Place::of(&trees.data, on.agent);
+  let place = Place::of(&trees.data, on.place);
   // The model's row in the program's picker, whose label the program shows at the top of its screen in
   // place of the name the run is sent under (docs/own-llm.md, 「Claude Code in the pane」): the run as it
   // is placed.
@@ -258,7 +265,9 @@ pub async fn gateway_command(
   // stands on its seat's owner's node, which is handed that account's call key and never the gateway's own.
   let run_agent =
     crate::apart_places::session_agent(&ground.roots.data, on.agent).unwrap_or_else(|| on.agent.to_owned());
-  let chosen = crate::supply::chosen_for(&ground.roots.data, &run_agent);
+  let chosen = crate::role_agents::composed_seat()
+    .and_then(|seat| crate::supply::chosen_for(&ground.roots.data, &seat))
+    .or_else(|| crate::supply::chosen_for(&ground.roots.data, &run_agent));
   let account = match &chosen {
     Some(chosen) => chosen.account,
     None => crate::supply::account_of(ground, on.agent).await?,
@@ -272,13 +281,18 @@ pub async fn gateway_command(
     _ => placed,
   };
   // Every account's run goes out on its own call key, the administrator's and a supervisor's serving the platform
-  // among them; the gateway reads whose supply each key reaches. A run of no account, and a run whose supply is the
-  // platform's own, reserved nowhere, goes out on the road's own key, being the deployment's own (docs/supply.md,
-  // 「The platform's supply by relation」).
+  // among them; the gateway reads whose supply each key reaches. A run of no account goes out on the road's own key,
+  // being the deployment's own (docs/supply.md, 「The sources」).
   let platform = chosen.as_ref().is_some_and(|chosen| chosen.source == crate::supply::Source::Deployment);
   let key_file = match account.filter(|_| !platform) {
     Some(account) => crate::call_keys::ensure(&ground.db, &ground.roots.data, account).await?,
-    None => Registered::key_file(machine),
+    // The road's own key is the platform's supply, read only where the unit's key holds it.
+    None => {
+      crate::platform_reads::Asker::Own
+        .holds(ground, "viewer", crate::platform_reads::SUPPLY)
+        .await?;
+      Registered::key_file(machine)
+    }
   };
   let claude_word = on.claude_effort.unwrap_or(if thinking { "medium" } else { "low" });
   let mut args = words(&name, claude_word, thinking, &settings)?;
@@ -289,7 +303,10 @@ pub async fn gateway_command(
     args[at + 1] = keyed_settings_at(&home, Some(&given), &key_file)?.to_string_lossy().into_owned();
   }
 
-  let mut headers = gateway_headers(on.sampling.as_deref(), ClaudeCode.long_tools(), on.role);
+  // A budget belongs to a run that thinks: the switch stands over it where the run thinks not.
+  let thinking_budget = on.thinking_budget.filter(|_| thinking);
+  let mut headers =
+    gateway_headers(on.sampling.as_deref(), ClaudeCode.long_tools(), on.role, thinking_budget);
 
   headers.push(format!("x-bmo-run: {run_agent}"));
 
@@ -459,9 +476,15 @@ pub(crate) fn keyed_settings_at(
 }
 
 /// The headers a request of a run on the gateway carries: the run's own sampling where it names any, the
-/// tools of its program whose calls wait long where it names any, and the role its prompt is where its work
-/// key names one (docs/own-llm.md, 「Role files」).
-pub fn gateway_headers(sampling: Option<&str>, long_tools: &[String], role: Option<&str>) -> Vec<String> {
+/// tools of its program whose calls wait long where it names any, the role its prompt is where its work
+/// key names one (docs/own-llm.md, 「Role files」), and the most its thinking may spend where its road names
+/// a budget (docs/provider-order.md, 「Effort and thinking」).
+pub fn gateway_headers(
+  sampling: Option<&str>,
+  long_tools: &[String],
+  role: Option<&str>,
+  thinking_budget: Option<i64>,
+) -> Vec<String> {
   let mut headers = Vec::new();
 
   if let Some(sampling) = sampling {
@@ -476,14 +499,11 @@ pub fn gateway_headers(sampling: Option<&str>, long_tools: &[String], role: Opti
     headers.push(format!("x-bmo-role: {role}"));
   }
 
-  headers
-}
+  if let Some(budget) = thinking_budget {
+    headers.push(format!("x-bmo-thinking-budget: {budget}"));
+  }
 
-/// The share of a registration's window, in percent, a run on it is told to fold its conversation at: what
-/// the answer ceiling leaves of the window, rounded down to a ten-thousandth, so a request at the fold
-/// still carries the whole ceiling (docs/own-llm.md, 「A turn at the input limit」).
-pub fn fold_share(window: i64, answer: i64) -> String {
-  percent(left_millionths(window, answer))
+  headers
 }
 
 /// The fold share lowered to the run's own compaction threshold where that comes first, and never raised by it: a

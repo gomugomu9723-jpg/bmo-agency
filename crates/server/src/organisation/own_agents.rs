@@ -111,16 +111,20 @@ pub struct RoleSupply {
 /// Every role as it stands for the person, with the seats supplied of it, as the declarations standing for them give.
 pub async fn supply(ground: &Ground, person: i64) -> Result<Vec<RoleSupply>, Refused> {
   let declarations = role_agents::declarations(&ground.db).await?;
-  let path = crate::supply::sources::path_for(ground, person).await;
+  let path = super::declared::path_of(ground, person).await?;
   let standing = super::declared::standing(&declarations, &path);
   let mut out = Vec::new();
 
   for role in agent_roles::every(&ground.db).await? {
     let said = standing.get(&role.name);
     let off = said.is_some_and(super::declared::Declared::off);
+    // Only a declaration that locks its role supplies a seat: an unlocked declaration is the role's initial setting,
+    // it gives no seat of its own, makes no agent and stands in no list (docs/role-agents.md, 「The agents an
+    // account is given」).
     let supplied: Vec<Supplied> = match said {
       Some(said) if !off => said
         .giving()
+        .filter(|declaration| declaration.locked)
         .enumerate()
         .map(|(index, declaration)| Supplied {
           role: role.name.clone(),
@@ -132,9 +136,11 @@ pub async fn supply(ground: &Ground, person: i64) -> Result<Vec<RoleSupply>, Ref
         .collect(),
       _ => Vec::new(),
     };
-    let template = supplied
-      .first()
-      .map(|seat| seat.declaration.clone())
+    // The settings an agent the person adds of the role carries: the first declaration that stands for them — an
+    // unlocked one standing as the role's initial setting — else the platform's.
+    let template = said
+      .and_then(|said| said.giving().next())
+      .cloned()
       .or_else(|| role_agents::declaration_of(&declarations, &role.name).cloned());
 
     out.push(RoleSupply {
@@ -149,13 +155,15 @@ pub async fn supply(ground: &Ground, person: i64) -> Result<Vec<RoleSupply>, Ref
   Ok(out)
 }
 
-/// The person's own agents, every role agent filed under their account.
+/// The person's own agents, every role agent filed under their account in the global place or in none: a project's
+/// seat is that project's.
 pub async fn held(ground: &Ground, person: i64) -> Result<Vec<RoleAgent>, Refused> {
   Ok(
     role_agents::every(&ground.db)
       .await?
       .into_iter()
-      .filter(|agent| agent.owner_account == Some(person))
+      .filter(|agent| agent.owner_account == Some(person) && agent.declared_by.is_none())
+      .filter(|agent| agent.counted_place() == crate::queue::GLOBAL_PLACE)
       .collect(),
   )
 }
@@ -213,7 +221,7 @@ fn given(mut agent: RoleAgent) -> RoleAgent {
   // A seat supplied to a person stands in the global place, at rest: an unnamed run of its role is let in on it
   // as it was before, and it asks for no item of its own until somebody places it or rests it off
   // (docs/role-agents.md, 「The place a seat belongs to」, 「A seat at rest」).
-  agent.place = Some(crate::queue::take::GLOBAL_PLACE.to_owned());
+  agent.place = Some(crate::queue::GLOBAL_PLACE.to_owned());
   agent.rest = true;
   agent
 }

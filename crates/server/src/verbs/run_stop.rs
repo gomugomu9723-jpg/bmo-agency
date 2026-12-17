@@ -10,15 +10,15 @@ use clap::Parser;
 use policy::fill_marks;
 use policy::verb_words::VERB_WORDS;
 use serde_json::Value;
-use store::one;
 
-use super::run_list::{self, JobRow, Picture};
-use super::{Answer, VerbError};
 use crate::now_ms;
 use crate::places::Ground;
 use crate::queue::cancels;
 use crate::queue::running::Running;
 use crate::queue::stops::Stops;
+use crate::verbs::run_list;
+use crate::verbs::run_list::{JobRow, Picture};
+use crate::verbs::{Answer, VerbError};
 
 /// How often a stop looks again whether what it asked is gone.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
@@ -244,8 +244,8 @@ fn jobs_of(picture: &Picture, item: i64) -> Vec<JobRow> {
 async fn stop_job(ground: &Ground, job: &JobRow, why: &str) -> Result<bool, VerbError> {
   let body = serde_json::json!({ "state": "stopped", "outcome": "stopped", "report": why });
 
-  if let Some(token) = super::control_token()
-    && super::control_call(&token, reqwest::Method::PATCH, &format!("/jobs/{}", job.id), Some(&body))
+  if let Some(token) = crate::verbs::control_token()
+    && crate::verbs::control_call(&token, reqwest::Method::PATCH, &format!("/jobs/{}", job.id), Some(&body))
       .await
       .is_ok_and(|(status, _)| (200..300).contains(&status))
   {
@@ -255,13 +255,7 @@ async fn stop_job(ground: &Ground, job: &JobRow, why: &str) -> Result<bool, Verb
   let stopped = job.state == "stopped";
 
   crate::queue::stops::mark_job_stopped(&ground.db, job.id, why).await?;
-  store::run(
-    &ground.db,
-    r#"UPDATE "jobs" SET "state" = 'stopped', "outcome" = COALESCE("outcome", 'stopped'), "ended_at" = $1
-       WHERE "id" = $2 AND "state" IN ('starting', 'running')"#,
-    vec![now_ms().into(), job.id.into()],
-  )
-  .await?;
+  crate::job_facts::stopped_by_hand(&ground.db, job.id, now_ms()).await?;
   store::run(
     &ground.db,
     r#"UPDATE "assignments" SET "state" = 'released', "changed_at" = $1
@@ -269,17 +263,23 @@ async fn stop_job(ground: &Ground, job: &JobRow, why: &str) -> Result<bool, Verb
     vec![now_ms().into(), job.id.into()],
   )
   .await?;
-  crate::job_end::slot_given_back(&ground.db, &ground.events, job.id, &format!("stopped: {why}")).await;
+  crate::order_run::dispatch::slot_given_back(
+    &ground.db,
+    &ground.events,
+    job.id,
+    &format!("stopped: {why}"),
+  )
+  .await;
 
   Ok(!stopped)
 }
 
 async fn item_stopped(db: &sea_orm::DatabaseConnection, id: i64) -> bool {
-  one(db, r#"SELECT "state" FROM "jobs" WHERE "id" = $1"#, vec![id.into()])
+  crate::job_facts::state_of(db, id)
     .await
     .ok()
     .flatten()
-    .is_some_and(|row| row.try_get::<String>("", "state").is_ok_and(|state| state == "stopped"))
+    .is_some_and(|state| state == "stopped")
 }
 
 /// One target asked to end, and whether anything was asked at all.
@@ -371,7 +371,7 @@ async fn stop_one(
 /// `bmo-agency run stop`, over the service the data root names.
 pub async fn run_stop(data_root: &Path, asked: &StopArgs) -> Result<Answer, VerbError> {
   let words = &VERB_WORDS.run_stop;
-  let ground = super::ground(data_root).await?;
+  let ground = crate::verbs::ground(data_root).await?;
   let picture = run_list::picture(&ground).await?;
   let (rows, left_out) = targets(&picture);
 

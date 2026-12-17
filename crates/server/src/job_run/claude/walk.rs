@@ -1,5 +1,5 @@
-//! The logins a Claude turn is carried by (docs/cache-fallback.md, 「The Claude Code road is a list of
-//! accounts」): the logins the run is offered, in order, for the user it is made for, each carrying the
+//! The logins a Claude turn is carried by (docs/cache-fallback.md, 「The accounts are registered; a road's
+//! logins carry a turn」): the logins the run is offered, in order, for the user it is made for, each carrying the
 //! turn on its own session; a login that cannot answer is never offered, and a run none of whose logins
 //! answers goes out on none. Where a turn fails on the login rather than on the work, the next login
 //! carries it, and the turn hears of every login passed over with the words the run came back with: a limit
@@ -387,7 +387,7 @@ async fn pass_over(
       .find(|one| one.id == account.id);
 
     if let Some(held) = &held {
-      logins::tell(db, &walking.ground.events, held, &walking.ground.roots.data, now)
+      logins::tell(db, &walking.ground.events, held, now)
         .await
         .map_err(|why| Failure::error(why.detail))?;
     }

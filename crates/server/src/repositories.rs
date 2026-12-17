@@ -69,6 +69,55 @@ pub fn named_by<'a>(labels: &'a serde_json::Value, key: &str) -> Option<&'a str>
   labels[key].as_str().map(str::trim).filter(|named| !named.is_empty() && *named != AUTO)
 }
 
+/// The key of a label naming the agent one stage of a job runs on: `agent-<stage>`, the stage's `key` in the
+/// policy (docs/repositories.md, 「An agent an item names」).
+pub fn stage_agent_label(stage: &str) -> String {
+  format!("{AGENT_LABEL}-{stage}")
+}
+
+/// The key of a label naming the model one stage of a job runs on: `model-<stage>`.
+pub fn stage_model_label(stage: &str) -> String {
+  format!("{MODEL_LABEL}-{stage}")
+}
+
+/// What one stage of a job's plan names for its seat: its own `agent-<stage>` or `model-<stage>` where the item
+/// names one, else, for the first stage alone, the item's own `agent` or `model`, an agent standing over a model;
+/// and the role the stage runs as.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StageSeat {
+  pub agent: Option<String>,
+  pub model: Option<String>,
+  pub role: Option<String>,
+}
+
+/// The seat an item's labels name for stage `stage` of the plan, the stage's own labels over the item's own: an
+/// agent over a model. The item's own `agent` and `model` name the first stage alone (`first`), since each stage
+/// after it runs as its role where the item names nothing of it (docs/repositories.md, 「An agent an item names」).
+/// `role` is the role the stage runs as.
+pub fn stage_seat(labels: &serde_json::Value, stage: &str, role: &str, first: bool) -> StageSeat {
+  let stage_agent = named_by(labels, &stage_agent_label(stage));
+  let stage_model = named_by(labels, &stage_model_label(stage));
+  let (agent, model) = if let Some(agent) = stage_agent {
+    (Some(agent), None)
+  } else if let Some(model) = stage_model {
+    (None, Some(model))
+  } else if first {
+    if let Some(agent) = named_by(labels, AGENT_LABEL) {
+      (Some(agent), None)
+    } else {
+      (None, named_by(labels, MODEL_LABEL))
+    }
+  } else {
+    (None, None)
+  };
+
+  StageSeat {
+    agent: agent.map(str::to_owned),
+    model: model.map(str::to_owned),
+    role: (!role.is_empty()).then(|| role.to_owned()),
+  }
+}
+
 /// One repository as its row holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repository {
@@ -172,12 +221,14 @@ pub async fn host<C: ConnectionTrait>(db: &C) -> Result<Option<Repository>, Faul
 }
 
 /// The repository host work goes to, added where no row holds the mark: a repository with no directory, its folder
-/// `worker-homes/<name>/` under the data root, named as the policy names it and marked, so an item naming no
-/// repository always goes to an empty workbench (docs/worker-slots.md, 「Host work」). None only where that name
-/// already stands on a row that is not marked, which is somebody's own repository and is never taken over.
+/// `worker-homes/<name>/` under the data root, named as the policy names it, marked and filed under the account whose
+/// work first needs it, so an item naming no repository always goes to an empty workbench (docs/worker-slots.md,
+/// 「Host work」). None only where that name already stands on a row that is not marked, which is somebody's own
+/// repository and is never taken over.
 pub async fn host_or_added<C: ConnectionTrait>(
   db: &C,
   data_root: &Path,
+  account: i64,
 ) -> Result<Option<Repository>, Fault> {
   if let Some(host) = host(db).await? {
     return Ok(Some(host));
@@ -193,10 +244,15 @@ pub async fn host_or_added<C: ConnectionTrait>(
 
   store::run(
     db,
-    r#"INSERT INTO "repositories" ("name", "path", "created_at", "updated_at", "host")
-       SELECT $1, $2, $3, $3, 1 WHERE NOT EXISTS (SELECT 1 FROM "repositories" WHERE "host" = 1)
+    r#"INSERT INTO "repositories" ("name", "path", "created_at", "updated_at", "host", "owner_account")
+       SELECT $1, $2, $3, $3, 1, $4 WHERE NOT EXISTS (SELECT 1 FROM "repositories" WHERE "host" = 1)
        ON CONFLICT DO NOTHING"#,
-    vec![name.clone().into(), folder.to_string_lossy().into_owned().into(), now.into()],
+    vec![
+      name.clone().into(),
+      folder.to_string_lossy().into_owned().into(),
+      now.into(),
+      account.into(),
+    ],
   )
   .await?;
 

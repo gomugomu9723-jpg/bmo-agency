@@ -4,6 +4,7 @@
 //! this process holds one, and with the job's session token otherwise, which is all a job's program is handed.
 
 use bmo_agency_client::{WorkDone, WorkDoneAsk};
+use policy::job_review::JOB_REVIEW;
 use reqwest::Method;
 
 use super::{CONTROL_TOKEN, VerbError, control_call, control_or_run_token};
@@ -16,9 +17,13 @@ fn refused(why: impl std::fmt::Display) -> VerbError {
   }
 }
 
-/// The lines saying the word was kept: for which job, where each checkout stood, and the checks owed once the change
-/// is live.
-pub async fn run(live_checks: Vec<String>) -> Result<Vec<String>, VerbError> {
+/// The lines saying the word was kept: for which job, where each checkout stood, the checks owed once the change is
+/// live, and the parts the investigation named.
+pub async fn run(
+  live_checks: Vec<String>,
+  parts: Vec<String>,
+  blocked: Option<String>,
+) -> Result<Vec<String>, VerbError> {
   // A standing program keeps no run's own variables: the run standing in its place names the job's.
   let Some(run_name) = super::turn_variable("BMO_RUN_NAME") else {
     return Err(refused("only a job says its work is done, and this is not run inside one"));
@@ -29,6 +34,8 @@ pub async fn run(live_checks: Vec<String>) -> Result<Vec<String>, VerbError> {
   let ask = WorkDoneAsk {
     run_name,
     live_checks,
+    parts,
+    blocked,
   };
   let body = serde_json::to_value(&ask).map_err(refused)?;
   let (status, answered) = control_call(&token, Method::POST, "/work-done", Some(&body))
@@ -44,10 +51,18 @@ pub async fn run(live_checks: Vec<String>) -> Result<Vec<String>, VerbError> {
   let said: WorkDone = answered
     .and_then(|said| serde_json::from_value(said).ok())
     .ok_or_else(|| refused(format!("agency's server answered {status} with no word kept")))?;
-  let mut lines = vec![format!(
-    "done: job {} said its work is done; the review takes it as this turn ends, unless a checkout moves before then.",
-    said.job_id
-  )];
+  let mut lines = vec![match &said.blocked {
+    Some(why) => format!(
+      "done: job {} said its work cannot pass by any change to its code; it goes to the supervisor as this turn \
+       ends, not back to its implementation: {why}",
+      said.job_id
+    ),
+    None => format!(
+      "done: job {} said its work is done; the review takes it as this turn ends, unless a checkout moves before \
+       then.",
+      said.job_id
+    ),
+  }];
 
   for (repository, head) in &said.heads {
     lines.push(format!("  {repository} at {head}"));
@@ -55,6 +70,22 @@ pub async fn run(live_checks: Vec<String>) -> Result<Vec<String>, VerbError> {
 
   for check in &said.live_checks {
     lines.push(format!("  owed once live: {check}"));
+  }
+
+  match said.parts.as_slice() {
+    [] => {}
+    [part] => lines.push(policy::fill_marks(&JOB_REVIEW.part_alone, &[("part", part)])),
+    parts => {
+      lines.push(format!(
+        "the work runs in {} parts, each with its own implementation, and one verification of the whole after the \
+         last:",
+        parts.len()
+      ));
+
+      for part in parts {
+        lines.push(format!("  - {part}"));
+      }
+    }
   }
 
   Ok(lines)

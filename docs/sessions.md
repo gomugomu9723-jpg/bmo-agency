@@ -17,6 +17,9 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
 
 ## A restart hands the session over
 
+- **A turn whose record or pane cannot be read is left as it stands.** The pickup reads a kept turn's place and the
+  liveness row of its own pane; where either cannot be read, the turn is neither lost nor launched again, and the
+  error naming the run is logged.
 - **A deployment waits for agency's own quiet before its flip** (`testbed.toml`, `quiet`; the testbed's
   `docs/deploy.md`): `bmo-agency quiet`, run from the release, asks the running server what it holds that
   the next server could not pick up (`docs/api.md`, 「health」), and answers 1 with a line for each piece of
@@ -156,7 +159,10 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
     failed. The program is the one in the turn's pane of its own where it has one, the process its liveness
     row names, whatever place the turn is read in: the place a job's hooks write into records no program of
     its own, so reading the program there would find every such turn's program gone at once; only a turn
-    with no pane of its own is read against its place's program;
+    with no pane of its own is read against its place's program. A cancellation of a picked-up job's turn
+    cuts it at once with the surface's interrupt and hands it back stopped without waiting on what the
+    program writes down, its place and pane ended then; a picked-up turn of no job is interrupted as its
+    own kind is and still waits on the record's end;
   - **a job's turn whose program did not outlive the restart is resumed in a new program.** A job's turn whose
     round is still open while the process its liveness row names no longer runs, whether its pane of its own
     or the place its hooks write into is read, is not ended: its kept turn is let go, its pane and rows
@@ -166,8 +172,8 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
     continues the job's session (`docs/job-review.md`, 「The turns the review asks for」). Its road, account and
     prefix are those of the session the job's last answered turn left where the job holds one, since that is
     the session the program resumed, and otherwise the provider, model and effort the dead turn's execution
-    row names. A session that cannot be continued opens a new one on the job's prompt and its run log's
-    handoff, as a review's turn does. A program that dies while the server attached to it waits is a death of
+    row names. A session that cannot be continued opens a new one on the job's prompt and the handoff
+    its record composes, as a review's turn does. A program that dies while the server attached to it waits is a death of
     a live turn and ends the turn failed;
   - **an attached turn no job holds is held to the bound of an adopted turn** (`policy/resident-turn.toml`):
     its caller went away with the process before, so nobody would ever cut it, and one that has not ended
@@ -195,7 +201,9 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
     call that stops making progress is cut and the failed result handed to the model, a call with no
     process of its own is cut by words put into the turn, a stop cuts a blocked call, and a turn past
     its bound is cut with its item marked stopped, so the item's lease is given back and its assignment
-    released; the turn's tool lines are kept in the run's log and the unit's own;
+    released; a cancellation of its job's turn cuts it at once with the surface's interrupt and hands it
+    back stopped without waiting on the record's end, its place and pane ended then, while a picked-up turn
+    of no job still waits on the record; the turn's tool lines are kept in the run's log and the unit's own;
   - a picked-up turn listens for words as a live one does, where its provider takes words mid-turn: a word
     offered to its run is typed into the program while it works, and while it rests on background work of the
     round's own that still goes, and is answered as taken; what its look cannot put in it answers at once as
@@ -409,7 +417,7 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
   - a session's is its row's threshold, read afresh as the session's state is read (`foldRatio`), so a
     change reaches the next turn of every session of that row;
   - a row is given its threshold as it is added: the one it names, else the default its first provider
-    declares — 0.5 for DeepSeek and OpenRouter — and 0.85 where that provider declares none;
+    declares — 0.5 for DeepSeek and OpenRouter — and the general share `policy/resident-turn.toml` names, `fold_ratio`, where that provider declares none;
   - **a session's state carries the context its last turn left,** `context` with `carried` and `window`,
     read off that turn's answer and held while agency's process stands, and let go as the session folds
     or ends; a fold that did not happen leaves it as it stood; a session no turn has ended on since then
@@ -557,6 +565,11 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
   below read that agent, and the run stands where the seat's home node stands (`docs/role-agents.md`, 「What a
   run reads off its agent」; `docs/api.md`, 「sessions」). The session is known by its role's name and not its
   seat's: an `agent` named on such a start says what the run goes out as, never what the session is called.
+- **A turn's parts are built in one place,** whichever caller sends it: the road the session went out on, the
+  folder, and what the turn names of its own. A caller that resolved its road itself — a job, whose road an
+  agent's list, an item's model or a repository's pin may give — hands the session that road's answer ceiling,
+  thinking, thinking cap and accounts, and each turn goes out on those rather than on what the role's order
+  holds; a turn run for a supervisor holds the data root and that supervisor's own variables.
 - **The path is the folder the run works in:** a repository's checkout for a job, a support worktree for a
   job there, the task's folder for a worker ask, a place for a co-work branch, the line's own
   directory for a search. A session is kept per folder by the program itself, so a folder that moved is a
@@ -664,25 +677,37 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
     carries;
   - **the job's road stops answering in the middle of a turn** and the turn goes out again on the next road
     (`docs/cache-fallback.md`): a road that stopped answering cannot be asked, so the handoff is written from
-    the last lines of the job's run log, and the turn on the next road opens with it ahead of its words;
-  - **the job is stopped:** the stop words its turn reads ask for the handoff as the turn ends, and the turn's
-    answer to them is the handoff. A stop that comes while the program rests on background work of its own
-    round has no turn reading it — the round's watch holds the turn, and the program is idle waiting on its
-    run — so the stop's words are put into the program for one turn of its own, which it ends with its handoff,
-    as a turn at work does. The handoff is read from that turn alone: an answer the round holds from before
-    those words went in is never the handoff, and neither are the words that stood in the run's offer queue
-    beside them, which are kept for the turn after. A turn that ends with no answer, a job stopped while no
-    turn carries it, and a stop whose words could not go in — the program gone, or the stop's bound passed
-    over the turn it opened — leave the handoff written from the last lines of its run log. The stop, and the
-    item moved to another coder, which stops the job the same way, are the only things that end a job's
-    session: a session's interrupt of a job still at work only cuts its working turn or is told to
-    a resting one, and ends nothing (`docs/agent-control.md`, 「An interrupt ends no job's session」);
+    the job's own record (below), and the turn on the next road opens with it ahead of its words;
+  - **the job is stopped:** the job's turn is cut at once with the surface's interrupt, working or resting, and
+    the job's handoff is written from its own record (`job_handoff::from_log`, below), whether or not a turn
+    carries it. The stop, and the item moved to another coder, are the only things that end a job's session: a
+    session's interrupt of a job still at work only cuts its working turn or is told to a resting one, and ends
+    nothing (`docs/agent-control.md`, 「An interrupt ends no job's session」);
+  - **the owner moves the seat of the stage under way** (`docs/job-review.md`, 「A stage moved to another
+    seat」): the turn is cut at once with the surface's interrupt and what it wrote is dropped; the job is not
+    stopped, no handoff is noted, and the same stage's turn opens a new session on the words the turn went out
+    with — the handoff last saved among them — on the stage's new seat;
   - **the job's session is handed over as the job ends:** the session is asked one more turn for its handoff
     before it is closed, as a review's moved session is.
-- **A session that cannot be asked leaves its run log instead:** an ask whose session's record is gone, whose
-  program does not start or dies, which answers nothing or the word `none`, or whose answer comes from a session
-  other than the one asked leaves a handoff written from the last lines the job's run logged, said to be that.
-  The ask goes out under the job's run, so a stop of the job ends it as it ends any turn of the job.
+- **A session that cannot be asked leaves its job's record instead:** an ask whose session's record is gone,
+  whose program does not start or dies, which answers nothing or the word `none`, or whose answer comes from a
+  session other than the one asked leaves a handoff written from what the job's row, its checkouts and its run log
+  hold, said to be that. One function composes it for every caller (`job_handoff::from_log`), and each part is
+  left out where the record holds nothing for it:
+  - where the job stood: stage n of m with its step, the round, and the check owed;
+  - what it waited on: the kind of its wait and since when, as the job's own read of its wait gives it
+    (`job_waits`), the question where its log has a confirmation line naming one the session did nothing after,
+    and the count of words kept from a turn that waited on a person's answer;
+  - what it left: for each checkout the job holds, the branch, the commits main lacks and the files no commit took,
+    the checkouts sharing a bound of their own so that the report after them is not cut away;
+  - its last report, and, once the plan is past its investigation, the finding the plan settled, unless it is the
+    report's own text again;
+  - last, the session's own text lines, repeats in a row told once with their count. The notes agency itself
+    writes into the log, a word's outcome or a road's change among them, are no part of it.
+
+  The whole is bounded as a session's own handoff is, 4,000 characters, the later parts cut first
+  (`policy/job-handoff.toml`). Where the record holds nothing, the handoff says so and points to the prompt and
+  the checkout. The ask goes out under the job's run, so a stop of the job ends it as it ends any turn of the job.
 - **A launch of the job's item opens on its handoff,** on whatever agent or model it goes out: the newest
   handoff note on the item stands under the item's title, after the preamble bundle and the checkouts lent to
   the job where the prompt carries them (`docs/worker-bench.md`, 「Preamble」), ahead of the rest of the job's

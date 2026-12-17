@@ -17,7 +17,6 @@ fn account(id: &str, credential: Credential) -> Account {
     owner_account: None,
     owner_unit: None,
     node: None,
-    lendable: false,
     base_prompt: None,
     node_token_gone: None,
   }
@@ -91,7 +90,7 @@ fn an_endpoint_login_hands_its_home_its_url_its_key_and_its_models_and_clears_ev
     ("ANTHROPIC_API_KEY".to_owned(), "sk-process".to_owned()),
     ("CLAUDE_CODE_OAUTH_TOKEN".to_owned(), "sk-ant-oat01-process".to_owned()),
   ]);
-  let program = command_env(&process, Some(&endpoint(&key)), &Runs::OwnLogin, true).unwrap();
+  let program = command_env(&process, Some(&endpoint(&key)), &Runs::OwnLogin, true, None).unwrap();
 
   assert_eq!(program["ANTHROPIC_API_KEY"], None);
   assert_eq!(program["CLAUDE_CODE_OAUTH_TOKEN"], None);
@@ -122,7 +121,7 @@ fn a_pane_on_an_endpoint_account_is_handed_its_url_its_key_and_its_models_by_nam
   let command = Command {
     args: vec![],
     cwd: "/w".into(),
-    env: command_env(&process, Some(&endpoint), &Runs::OwnLogin, true).unwrap(),
+    env: command_env(&process, Some(&endpoint), &Runs::OwnLogin, true, None).unwrap(),
   };
   let env = line_environment(&command, "bmo-job-41", Some(&endpoint));
 
@@ -189,13 +188,15 @@ fn the_pane_is_handed_the_lines_variables_by_name_and_never_the_launchers_whole_
     ("BMO_DATA_DIR".to_owned(), "/data".to_owned()),
     ("BMO_DEPLOY_DIR".to_owned(), "/srv/deploy-releases/0123456789ab".to_owned()),
     ("BMO_TASK_LOCKED".to_owned(), String::new()),
+    ("XDG_RUNTIME_DIR".to_owned(), "/run/user/1000".to_owned()),
+    ("DBUS_SESSION_BUS_ADDRESS".to_owned(), "unix:path=/run/user/1000/bus".to_owned()),
     ("CLAUDECODE".to_owned(), "1".to_owned()),
     ("HOME".to_owned(), "/fixture/home".to_owned()),
   ]);
   let command = Command {
     args: vec![],
     cwd: "/w".into(),
-    env: command_env(&process, None, &Runs::OwnLogin, false).unwrap(),
+    env: command_env(&process, None, &Runs::OwnLogin, false, None).unwrap(),
   };
   let env = line_environment(&command, "bmo-job-41", None);
 
@@ -203,6 +204,8 @@ fn the_pane_is_handed_the_lines_variables_by_name_and_never_the_launchers_whole_
   assert_eq!(env["BMO_DATA_DIR"], "/data");
   // The job's release reaches the pane, so its hooks and the scripts it calls read the same tree.
   assert_eq!(env["BMO_DEPLOY_DIR"], "/srv/deploy-releases/0123456789ab");
+  assert_eq!(env["XDG_RUNTIME_DIR"], "/run/user/1000");
+  assert_eq!(env["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/1000/bus");
   assert_eq!(env["BMO_RUN_NAME"], "bmo-job-41");
   assert_eq!(env["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"], "1");
   assert_eq!(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1", "the CLI's memory reaches no run");
@@ -224,10 +227,53 @@ fn the_pane_is_handed_the_lines_variables_by_name_and_never_the_launchers_whole_
   let thinking = Command {
     args: vec![],
     cwd: "/w".into(),
-    env: command_env(&process, None, &Runs::OwnLogin, true).unwrap(),
+    env: command_env(&process, None, &Runs::OwnLogin, true, None).unwrap(),
   };
 
   assert!(!line_environment(&thinking, "bmo-job-41", None).contains_key("MAX_THINKING_TOKENS"));
+
+  // A disabled bus and an empty runtime directory reach no pane.
+  let mut unbussed = process.clone();
+  unbussed.insert("XDG_RUNTIME_DIR".to_owned(), String::new());
+  unbussed.insert("DBUS_SESSION_BUS_ADDRESS".to_owned(), "disabled:".to_owned());
+  let without_bus = Command {
+    args: vec![],
+    cwd: "/w".into(),
+    env: command_env(&unbussed, None, &Runs::OwnLogin, true, None).unwrap(),
+  };
+  let env = line_environment(&without_bus, "bmo-job-41", None);
+
+  assert!(!env.contains_key("XDG_RUNTIME_DIR"));
+  assert!(!env.contains_key("DBUS_SESSION_BUS_ADDRESS"));
+
+  unbussed.insert("DBUS_SESSION_BUS_ADDRESS".to_owned(), String::new());
+  let empty_bus = Command {
+    args: vec![],
+    cwd: "/w".into(),
+    env: command_env(&unbussed, None, &Runs::OwnLogin, true, None).unwrap(),
+  };
+
+  assert!(!line_environment(&empty_bus, "bmo-job-41", None).contains_key("DBUS_SESSION_BUS_ADDRESS"));
+
+  // A road that names a budget caps the run's thinking there, over the process's own value.
+  let mut carrying = process.clone();
+  carrying.insert("MAX_THINKING_TOKENS".to_owned(), "64000".to_owned());
+  let capped = Command {
+    args: vec![],
+    cwd: "/w".into(),
+    env: command_env(&carrying, None, &Runs::OwnLogin, true, Some(32_000)).unwrap(),
+  };
+
+  assert_eq!(line_environment(&capped, "bmo-job-41", None)["MAX_THINKING_TOKENS"], "32000");
+
+  // A road that names none keeps the process's own value, as before.
+  let uncapped = Command {
+    args: vec![],
+    cwd: "/w".into(),
+    env: command_env(&carrying, None, &Runs::OwnLogin, true, None).unwrap(),
+  };
+
+  assert_eq!(line_environment(&uncapped, "bmo-job-41", None)["MAX_THINKING_TOKENS"], "64000");
 }
 
 #[test]
@@ -418,7 +464,7 @@ fn an_api_key_login_hands_its_home_and_its_key_and_clears_every_other_credential
     ("ANTHROPIC_AUTH_TOKEN".to_owned(), "sk-process".to_owned()),
     ("CLAUDE_CODE_OAUTH_TOKEN".to_owned(), "sk-ant-oat01-process".to_owned()),
   ]);
-  let env = command_env(&process, Some(&platform), &Runs::OwnLogin, true).unwrap();
+  let env = command_env(&process, Some(&platform), &Runs::OwnLogin, true, None).unwrap();
 
   assert_eq!(env["CLAUDE_CONFIG_DIR"].as_deref(), dir.path().join("home").to_str());
   assert_eq!(env["ANTHROPIC_API_KEY"].as_deref(), Some("sk-ant-api-test"));

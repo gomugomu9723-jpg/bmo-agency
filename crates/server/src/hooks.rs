@@ -8,11 +8,13 @@
 //! `env/`, and the server registers it again from them as it starts.
 
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 
+use credential::Credential;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -49,11 +51,46 @@ type Registered<H> =
 #[derive(Clone, Default)]
 pub struct Hooks {
   registered: Arc<RwLock<HashMap<TypeId, Box<dyn Any + Send + Sync>>>>,
+  // The points a consumer in this process answers: an address may not take one of them over, nor let it go.
+  held_here: Arc<RwLock<HashSet<TypeId>>>,
+  // The data root agency's own key is read from, where the server set one.
+  keyed: Arc<RwLock<Option<PathBuf>>>,
 }
 
 impl Hooks {
-  /// The consumer's answer at a point, standing in for any registered there before.
+  /// Every consumer standing on this machine asked under agency's key of `data_root` first, and once more under
+  /// the token it registered where it refuses the key 401 or 403; a consumer elsewhere is handed no key.
+  pub fn under_key(&self, data_root: &Path) {
+    *self.keyed.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(data_root.to_path_buf());
+  }
+
+  /// The answer of a consumer in this process at a point, standing in for any registered there before: from now on
+  /// no address registers there, nor takes it away.
   pub fn register<H, Answer, Answered>(&self, answer: Answer)
+  where
+    H: HookPoint,
+    Answer: Fn(H::Ask) -> Answered + Send + Sync + 'static,
+    Answered: Future<Output = H::Answer> + Send + 'static,
+  {
+    self
+      .held_here
+      .write()
+      .unwrap_or_else(|poisoned| poisoned.into_inner())
+      .insert(TypeId::of::<H>());
+    self.put::<H, _, _>(answer);
+  }
+
+  /// Whether a consumer in this process answers the point.
+  pub fn held_here<H: HookPoint>(&self) -> bool {
+    self
+      .held_here
+      .read()
+      .unwrap_or_else(|poisoned| poisoned.into_inner())
+      .contains(&TypeId::of::<H>())
+  }
+
+  // An answer put at a point, by whoever registers it.
+  fn put<H, Answer, Answered>(&self, answer: Answer)
   where
     H: HookPoint,
     Answer: Fn(H::Ask) -> Answered + Send + Sync + 'static,
@@ -70,6 +107,11 @@ impl Hooks {
 
   /// The point's registered answer taken away, so it answers its default again.
   pub fn unregister<H: HookPoint>(&self) {
+    self
+      .held_here
+      .write()
+      .unwrap_or_else(|poisoned| poisoned.into_inner())
+      .remove(&TypeId::of::<H>());
     self
       .registered
       .write()
@@ -103,8 +145,9 @@ impl Hooks {
   }
 }
 
-/// A consumer's answer at a point, reached at its address: each ask posted as `{ point, ask }`, under its
-/// token where it names one, and the answer read from the `answer` of what it answers.
+/// A consumer's answer at a point, reached at its address: each ask posted as `{ point, ask }`, under agency's
+/// key where the consumer stands on this machine (`Hooks::under_key`), with its token behind the key or alone
+/// where no key is sent, and the answer read from the `answer` of what it answers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remote {
   pub url: String,
@@ -115,10 +158,17 @@ pub struct Remote {
 pub struct Wired {
   pub name: &'static str,
   pub kept: bool,
-  pub register: fn(&Hooks, Remote),
+  /// Registers the address; refused where a consumer in this process answers the point.
+  pub register: fn(&Hooks, Remote) -> Result<(), HeldHere>,
   pub unregister: fn(&Hooks),
   pub registered: fn(&Hooks) -> bool,
+  /// Whether a consumer in this process answers the point, so no address takes it over or lets it go.
+  pub held_here: fn(&Hooks) -> bool,
 }
+
+/// An address refused at a point a consumer in this process answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldHere;
 
 inventory::collect!(Wired);
 
@@ -133,6 +183,7 @@ macro_rules! wired {
         register: $crate::hooks::register_remote::<$point>,
         unregister: $crate::hooks::Hooks::unregister::<$point>,
         registered: $crate::hooks::Hooks::registered::<$point>,
+        held_here: $crate::hooks::Hooks::held_here::<$point>,
       }
     }
   };
@@ -148,25 +199,36 @@ pub fn wired_named(name: &str) -> Option<&'static Wired> {
   wired().find(|point| point.name == name)
 }
 
-/// A consumer's address registered at a point: every ask there posted to it.
-pub fn register_remote<H>(hooks: &Hooks, remote: Remote)
+// How long an address is given to answer one ask before the point's unanswered answer stands.
+const REMOTE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A consumer's address registered at a point: every ask there posted to it. Refused where a consumer in this
+/// process answers the point.
+pub fn register_remote<H>(hooks: &Hooks, remote: Remote) -> Result<(), HeldHere>
 where
   H: HookPoint,
   H::Ask: Serialize,
   H::Answer: DeserializeOwned,
 {
-  let client = reqwest::Client::new();
-  let remote = Arc::new(remote);
+  if hooks.held_here::<H>() {
+    return Err(HeldHere);
+  }
 
-  hooks.register::<H, _, _>(move |ask: H::Ask| {
+  let client = reqwest::Client::builder().timeout(REMOTE_WAIT).build().unwrap_or_default();
+  let remote = Arc::new(remote);
+  // The cell alone, so the answer kept in the hooks does not hold the hooks.
+  let keyed = hooks.keyed.clone();
+
+  hooks.put::<H, _, _>(move |ask: H::Ask| {
     let (client, remote) = (client.clone(), remote.clone());
+    let keyed = keyed.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
 
     // The ask is written out before anything is awaited, and kept for the default.
     let body = serde_json::to_value(&ask).map(|ask| json!({ "point": H::NAME, "ask": ask }));
 
     async move {
       let answered = match body {
-        Ok(body) => asked::<H>(&client, &remote, &body).await,
+        Ok(body) => asked::<H>(&client, &remote, keyed, &body).await,
         Err(why) => Err(why.to_string()),
       };
 
@@ -183,24 +245,42 @@ where
       }
     }
   });
+
+  Ok(())
+}
+
+// Whether an address names this machine by its loopback, the one place agency's key is sent to.
+fn on_this_machine(address: &str) -> bool {
+  match reqwest::Url::parse(address).ok().as_ref().and_then(reqwest::Url::host) {
+    Some(url::Host::Domain(name)) => name == "localhost",
+    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+    None => false,
+  }
 }
 
 async fn asked<H>(
   client: &reqwest::Client,
   remote: &Remote,
+  keyed: Option<PathBuf>,
   body: &serde_json::Value,
 ) -> Result<H::Answer, String>
 where
   H: HookPoint,
   H::Answer: DeserializeOwned,
 {
-  let mut call = client.post(&remote.url).json(body);
+  const CONSUMER: &str = "consumer of a hook";
 
-  if let Some(token) = &remote.token {
-    call = call.bearer_auth(token);
-  }
-
-  let answer = call.send().await.map_err(|why| why.to_string())?;
+  let key = keyed
+    .filter(|_| on_this_machine(&remote.url))
+    .and_then(|root| tool_call::account_service::identity_key(&root));
+  let credential = match key {
+    Some(key) => Some(Credential::new(CONSUMER, key).or_old(remote.token.clone())),
+    None => remote.token.clone().map(|token| Credential::new(CONSUMER, token)),
+  };
+  let answer = credential::send(credential.as_ref(), client.post(&remote.url).json(body))
+    .await
+    .map_err(|why| why.to_string())?;
   let status = answer.status();
 
   if !status.is_success() {
@@ -287,9 +367,37 @@ pub async fn is_kept<C: sea_orm::ConnectionTrait>(db: &C, point: &str) -> Result
 
 /// Every kept registration registered again, as the server starts: how many were.
 pub async fn restore<C: sea_orm::ConnectionTrait>(hooks: &Hooks, db: &C) -> Result<usize, crate::Refusal> {
+  restored_of(hooks, db, wired().filter(|point| point.kept)).await
+}
+
+/// The kept registrations another process took or let go brought into these hooks, for a process beside the
+/// server: every point no consumer here answers is registered as the store keeps it, and let go where it keeps
+/// none. Answers how many stand.
+pub async fn follow_kept<C: sea_orm::ConnectionTrait>(
+  hooks: &Hooks,
+  db: &C,
+) -> Result<usize, crate::Refusal> {
+  let mut kept = vec![];
+
+  for point in wired().filter(|point| point.kept && !(point.held_here)(hooks)) {
+    if is_kept(db, point.name).await? {
+      kept.push(point);
+    } else {
+      (point.unregister)(hooks);
+    }
+  }
+
+  restored_of(hooks, db, kept.into_iter()).await
+}
+
+async fn restored_of<C: sea_orm::ConnectionTrait>(
+  hooks: &Hooks,
+  db: &C,
+  points: impl Iterator<Item = &'static Wired>,
+) -> Result<usize, crate::Refusal> {
   let mut restored = 0;
 
-  for point in wired().filter(|point| point.kept) {
+  for point in points {
     let Some(text) = crate::queue::settings::get(db, &format!("{KEPT_PREFIX}{}", point.name)).await? else {
       continue;
     };
@@ -304,13 +412,19 @@ pub async fn restore<C: sea_orm::ConnectionTrait>(hooks: &Hooks, db: &C) -> Resu
       .map(|token| token.trim().to_owned())
       .filter(|token| !token.is_empty());
 
-    (point.register)(
-      hooks,
-      Remote {
-        url: kept.url,
-        token,
-      },
-    );
+    let remote = Remote {
+      url: kept.url,
+      token,
+    };
+
+    if (point.register)(hooks, remote).is_err() {
+      println!(
+        "hook {}: a consumer in this process answers it; its kept address is not registered",
+        point.name
+      );
+      continue;
+    }
+
     restored += 1;
   }
 

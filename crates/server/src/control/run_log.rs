@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use store::{all, one};
 
-use super::{Call, Refused, Route, answer};
+use super::{Call, Refused, Route, answer, bad, read_body};
 use crate::door::tool_clock::ClockNote;
 use crate::run_ledger;
 use crate::run_log::lines::{LINE_STATES, Line};
@@ -34,7 +34,7 @@ const CALLED: &str = r#"COALESCE("detail", "text")"#;
 
 // One line as every log route reads it.
 const LINE_COLUMNS: &str = r#""id", "agent", "run", "chat_id", "at", "kind", "name", "parent", "ref",
-  "text", "job_id", "state", "truncated", "detail", "metadata""#;
+  "text", "job_id", "state", "truncated", "detail", "metadata", "stage""#;
 
 /// The agent names a member's log read keeps: a member's read carries the agents it reaches, and the
 /// platform's read carries none, which asks no reached-names condition of any query. The condition stands
@@ -128,6 +128,7 @@ async fn line_of(
     "round": ledger.as_ref().and_then(|ledger| ledger.round.clone()),
     "messageId": ledger.as_ref().and_then(|ledger| ledger.message_id),
     "jobId": number("job_id")?,
+    "stage": number("stage")?,
     "agentName": row.try_get::<String>("", "agent")?,
     "kind": kind,
     "text": words,
@@ -146,17 +147,13 @@ async fn line_of(
   }))
 }
 
-fn bad(error: impl Into<String>) -> Refused {
-  Refused::new(StatusCode::BAD_REQUEST, error)
-}
-
 // A query parameter read as a whole number, none where it is left out or reads as none.
 fn query_number(call: &Call, name: &str) -> Option<i64> {
   call.query(name).and_then(|value| value.parse::<i64>().ok())
 }
 
-/// Log lines across runs (docs/api.md, 「log-lines」): a run's, a job's or an agent's, of the kinds named, the
-/// page after an id or the page before one.
+/// Log lines across runs (docs/api.md, 「log-lines」): a run's, a job's or an agent's, of the kinds named and the
+/// stage named, the page after an id or the page before one.
 pub struct RunLogLines;
 
 impl Route for RunLogLines {
@@ -183,6 +180,7 @@ impl Route for RunLogLines {
       .unwrap_or_default();
     let after = query_number(&call, "after");
     let before = query_number(&call, "before");
+    let stage = query_number(&call, "stage");
     let limit = query_number(&call, "limit").unwrap_or(PAGE).clamp(1, PAGE);
 
     if run.is_none() && job.is_none() && agent.is_none() {
@@ -199,7 +197,7 @@ impl Route for RunLogLines {
     // stand inside the query itself, so a page keeps its cursors whole (docs/api.md, 「Who a caller acts for」).
     let acting = crate::access::Acting::of(&call).await?;
     let reached = match acting {
-      crate::access::Acting::Platform => Reached::whole(),
+      crate::access::Acting::Service => Reached::whole(),
       crate::access::Acting::Person(_) => {
         let chain = crate::organisation::resources::chain(call.ground());
         let mut reach = crate::organisation::resources::Reach::new(call.ground(), &chain, acting);
@@ -231,7 +229,7 @@ impl Route for RunLogLines {
         reached
       }
     };
-    let reached_sql = reached.appended(9);
+    let reached_sql = reached.appended(10);
     // Before a cursor with none after it, the nearest lines are the newest of the older ones, so they are read
     // downward and turned back to stand oldest first.
     let downward = before.is_some() && after.is_none();
@@ -244,6 +242,7 @@ impl Route for RunLogLines {
       after.unwrap_or(0).into(),
       before.into(),
       (limit + 1).into(),
+      stage.into(),
     ];
 
     reached.push(&mut params);
@@ -257,7 +256,8 @@ impl Route for RunLogLines {
              AND ($4::text IS NULL OR "agent" = $4)
              AND ($5::jsonb = '[]'::jsonb OR "kind" IN (SELECT jsonb_array_elements_text($5::jsonb)))
              AND "id" > $6
-             AND ($7::bigint IS NULL OR "id" < $7){reached_sql}
+             AND ($7::bigint IS NULL OR "id" < $7)
+             AND ($9::bigint IS NULL OR "stage" = $9){reached_sql}
            ORDER BY "id" {} LIMIT $8"#,
         if downward { "DESC" } else { "ASC" }
       ),
@@ -359,7 +359,7 @@ impl Route for AgentLogLines {
     // agents they reach, and those names alone go into the queries (docs/api.md, 「Who a caller acts for」).
     let acting = crate::access::Acting::of(&call).await?;
     let reached = match acting {
-      crate::access::Acting::Platform => Reached::whole(),
+      crate::access::Acting::Service => Reached::whole(),
       crate::access::Acting::Person(_) => {
         let chain = crate::organisation::resources::chain(call.ground());
         let mut reach = crate::organisation::resources::Reach::new(call.ground(), &chain, acting);
@@ -546,10 +546,6 @@ fn job_of(call: &Call) -> Result<i64, Refused> {
     .ok_or_else(|| bad("a job's id is a whole number"))
 }
 
-async fn read_body<T: DeserializeOwned>(call: &mut Call, what: &str) -> Result<T, Refused> {
-  serde_json::from_value(call.body().await?).map_err(|error| bad(format!("{what}: {error}")))
-}
-
 // The agents whose lines a member reaches among those the job wrote, as the reached-names read a job's
 // queries carry (docs/api.md, 「Who a caller acts for」).
 async fn job_reached(
@@ -559,7 +555,7 @@ async fn job_reached(
   job: i64,
 ) -> Result<Reached, Refused> {
   match acting {
-    crate::access::Acting::Platform => Ok(Reached::whole()),
+    crate::access::Acting::Service => Ok(Reached::whole()),
     crate::access::Acting::Person(_) => {
       let chain = crate::organisation::resources::chain(ground);
       let mut reach = crate::organisation::resources::Reach::new(ground, &chain, acting);
@@ -774,7 +770,7 @@ impl Route for WriteNote {
     // the deployment's own call stands (docs/api.md, 「Who a caller acts for」).
     let acting = crate::access::Acting::of(&call).await?;
 
-    if acting != crate::access::Acting::Platform {
+    if acting != crate::access::Acting::Service {
       let chain = crate::organisation::resources::chain(call.ground());
       let mut reach = crate::organisation::resources::Reach::new(call.ground(), &chain, acting);
 

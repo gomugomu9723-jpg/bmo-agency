@@ -20,6 +20,7 @@ use tool_call::secret_space;
 
 use super::fault;
 use crate::Refusal;
+use crate::control::supervisor_settings::Settings;
 use crate::person_nodes::{Caller, acting_for};
 use crate::places::Ground;
 
@@ -67,9 +68,13 @@ fn issuer_token(ground: &Ground) -> Option<String> {
     .filter(|token| !token.is_empty())
 }
 
-// The client the issuer's token reaches the host with, where the token stands.
-fn pocket(ground: &Ground, token: String) -> Pocket {
-  Pocket::at(host_socket(ground), token)
+// The client the host is asked with, where the issuer's token stands: under agency's key where the data root holds
+// one, and under the issuer's token where the host refuses the key.
+fn pocket(ground: &Ground, issuer: String) -> Pocket {
+  match tool_call::account_service::identity_key(&ground.roots.data) {
+    Some(key) => Pocket::at(host_socket(ground), key).with_fallback(Some(issuer)),
+    None => Pocket::at(host_socket(ground), issuer),
+  }
 }
 
 /// What a namespace's owner says of it beside its tools, as the tool host keeps it, or none where it says
@@ -381,6 +386,31 @@ async fn base_off(ground: &Ground, person: Option<&str>, variables: &mut BTreeMa
   }
 }
 
+/// The variable a record turns the step recall off by for its brain tools (docs/supervisors.md, 「Its settings」).
+pub const BRAIN_LOOP_RECALL: &str = "BMO_BRAIN_LOOP_RECALL";
+
+// The record's variables told to turn the step recall off where the supervisor whose brain its tools read, the
+// one `BRAIN_AGENT` names or else the turn's agent, has the switch off.
+async fn loop_recall_off(
+  ground: &Ground,
+  agent: &str,
+  variables: &mut BTreeMap<String, String>,
+) -> Result<(), Refusal> {
+  let supervisor = variables
+    .get(BRAIN_AGENT)
+    .or_else(|| variables.get("BMO_TURN_AGENT"))
+    .map_or(agent, String::as_str);
+  let settings = Settings::of(&ground.db, supervisor).await.map_err(|refused| {
+    Refusal::failed(format!("{supervisor}'s settings could not be read: {}", refused.error))
+  })?;
+
+  if !settings.loop_recall_on {
+    variables.insert(BRAIN_LOOP_RECALL.to_owned(), "off".to_owned());
+  }
+
+  Ok(())
+}
+
 // The record named the file its withheld apps stand in, written first, where it acts for an account: a person's
 // by the chain, and a supervisor's serving the platform with the MCP servers its holder is not attached to alone
 // (docs/tools.md, 「The apps a person reaches」).
@@ -431,7 +461,7 @@ async fn issued_for(
 // personal tools for; the administrator's on this machine, under this deployment's node link, until such a link
 // stands; and any other account on a shared PC or with no PC is named no runner. The secret space is the
 // one 「Whose secret space」 answers, named under the `secrets` label as well; a record of the deployment's own names
-// none, its space being the platform's.
+// none, and agency reads no platform space for it.
 async fn owned(ground: &Ground, request: &mut SessionRequest, caller: Caller<'_>) -> Result<(), Refusal> {
   let acting = acting_for(&ground.db, &ground.roots.data, caller, None).await?;
   let account = acting.account;
@@ -440,15 +470,14 @@ async fn owned(ground: &Ground, request: &mut SessionRequest, caller: Caller<'_>
   // The space is agency's to name: a label the request came with never stands in for it.
   request.labels.remove(secret_space::LABEL);
 
-  if acting.unit.is_none() && account.is_none() {
-    return Ok(());
-  }
-
+  // A caller no account and no unit owns is named no space: agency reads none of the platform's for it.
   let space = match (acting.unit, &account) {
+    (Some(unit), _) => crate::secret_spaces::of_unit(unit),
     (None, Some(account)) => {
       crate::secret_spaces::named(&crate::secret_spaces::of_person(ground, account).await)
+        .ok_or_else(|| Refusal::failed("the person has no secret space"))?
     }
-    (unit, _) => crate::secret_spaces::of_unit(unit),
+    (None, None) => return Ok(()),
   };
 
   request.labels.insert(secret_space::LABEL.to_owned(), json!(space.to_string()));
@@ -563,6 +592,7 @@ pub async fn issue_screen_session(
     runner: Some(runner),
     secret_space: Some(
       crate::secret_spaces::named(&crate::secret_spaces::of_person(ground, account).await)
+        .ok_or_else(|| Refusal::failed("the person has no secret space"))?
         .folder(&ground.roots.data),
     ),
     labels,
@@ -646,6 +676,7 @@ pub async fn issue(
 
   reads_label(ground, road, standing, &mut labels).await;
   base_off(ground, apps.as_ref().and_then(crate::apps::AppsOf::person), &mut variables).await;
+  loop_recall_off(ground, agent, &mut variables).await?;
 
   let mut request = record(agent, reach, grants, variables, labels, None);
   let issued = issued_for(ground, line, agent, role.as_deref(), &folder).await;
@@ -836,6 +867,7 @@ pub async fn issue_for_run(
 
   reads_label(ground, road, standing, &mut labels).await;
   base_off(ground, apps.as_ref().and_then(crate::apps::AppsOf::person), &mut variables).await;
+  loop_recall_off(ground, &agent, &mut variables).await?;
 
   let now = u64::try_from(crate::now_ms()).unwrap_or_default();
   let place = given("BMO_AGENT_PLACE");
@@ -937,10 +969,10 @@ pub async fn let_go(ground: &Ground, token: &str, look: Duration) {
   let Some(issuer) = issuer_token(ground) else {
     return;
   };
-  let socket = host_socket(ground);
+  let host = pocket(ground, issuer);
 
-  if calls_running(&socket, &issuer, token).await == 0 {
-    let _ = Pocket::at(&socket, issuer).revoke(token).await;
+  if calls_running(&host, token).await == 0 {
+    let _ = host.revoke(token).await;
     return;
   }
 
@@ -950,8 +982,8 @@ pub async fn let_go(ground: &Ground, token: &str, look: Duration) {
     loop {
       tokio::time::sleep(look).await;
 
-      if calls_running(&socket, &issuer, &token).await == 0 {
-        let _ = Pocket::at(&socket, issuer).revoke(&token).await;
+      if calls_running(&host, &token).await == 0 {
+        let _ = host.revoke(&token).await;
         return;
       }
     }
@@ -960,16 +992,9 @@ pub async fn let_go(ground: &Ground, token: &str, look: Duration) {
 
 /// How many asynchronous calls asked under the record `token` names the tool host keeps running; none where the
 /// host does not answer the read, which leaves nothing to wait for.
-async fn calls_running(socket: &Path, issuer: &str, token: &str) -> usize {
+async fn calls_running(host: &Pocket, token: &str) -> usize {
   let record = hex::encode(Sha256::digest(token.as_bytes()));
-  let read = bmo_pocket_client::transport::request(
-    socket,
-    reqwest::Method::GET,
-    "/uses?state=running",
-    Some(issuer),
-    None,
-  )
-  .await;
+  let read = host.ask(reqwest::Method::GET, "/uses?state=running", None).await;
   let page = read.ok().filter(|reply| reply.status.is_success()).and_then(|reply| reply.json());
   let calls = page.as_ref().and_then(|page| page["items"].as_array());
 
@@ -1018,7 +1043,7 @@ pub async fn brain_supervisor(
 /// asks for the top item of its place」). A job whose item names no orderer stands as its holder, which for such a
 /// launch is that seat; a seat keeps no brain, so an orderer the store holds no supervisor of is none here.
 async fn job_orderer(ground: &Ground, run: &str) -> Result<Option<String>, Refusal> {
-  let orderer = crate::job_words::ORDERER_SQL;
+  let orderer = crate::job_facts::ORDERER_SQL;
   let row = store::one(
     &ground.db,
     &format!(

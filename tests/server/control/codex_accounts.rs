@@ -438,7 +438,7 @@ async fn a_codex_login_that_met_a_limit_rests_as_its_road_is_left_and_the_next_a
 // logins」).
 #[tokio::test]
 async fn the_last_account_is_held_for_the_provider_that_carries_no_run_without_one() {
-  use agency_server::control::claude_account_changes::{remove, set_order, update};
+  use agency_server::control::claude_account_changes::{remove, update};
 
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
@@ -461,18 +461,6 @@ async fn the_last_account_is_held_for_the_provider_that_carries_no_run_without_o
     "the last Claude login that is on stays on, whatever stands under another provider"
   );
   assert!(remove(db, &seeded_claude.id).await.is_err(), "and the last one is not removed");
-
-  // The order the owner saves is judged the same way, provider by provider: it may leave every Codex account
-  // off, and never the one Claude login.
-  let order = |codex_on: bool, claude_on: bool| {
-    vec![(codex.clone(), codex_on), (seeded_claude.id.clone(), claude_on)]
-  };
-
-  assert!(set_order(db, &order(false, true)).await.is_ok());
-  assert!(
-    set_order(db, &order(true, false)).await.is_err(),
-    "an order leaving no Claude login on is refused, whatever stands under another provider"
-  );
 
   // Codex falls back to the login the machine itself holds, so its last account may go both ways.
   assert!(update(db, &codex, None, None, Some(false), BasePromptGiven::Keep).await.is_ok());

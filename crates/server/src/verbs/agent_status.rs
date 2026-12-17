@@ -1,4 +1,4 @@
-//! The status-line command and the four hooks of an agent's resident program (docs/agent-control.md, 「What
+//! The status-line command and the hooks of an agent's resident program (docs/agent-control.md, 「What
 //! a resident turn reads」). Claude Code runs it with what it has to say on standard input: the status
 //! line's running totals, or a hook's word that a prompt was submitted, a turn ended or failed, or a
 //! session started. Each is written into the agent's place with the moment it came, and the status line is
@@ -23,7 +23,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{CONTROL_PORT, CONTROL_TOKEN, control_port, control_token};
+use super::{CONTROL_PORT, CONTROL_TOKEN, control_port};
 use crate::command_reading::alongside;
 use crate::command_reading::job_guard::{
   FILE_WRITERS, JobGround, edit_refusal, file_refusal, job_refusal, supervisor_refusal,
@@ -38,10 +38,11 @@ use crate::door::place_run::{
 use crate::door::record::{Notices, background_going, read_turn, turns_owed};
 use crate::door::turn::program_login;
 use crate::door::written_call::text_tool_call;
-use crate::lines::place::{FAILURE_KIND, SHELL_KIND, TOOL_KIND};
+use crate::lines::place::{FAILURE_KIND, RECALL_KIND, SHELL_KIND, TOOL_KIND};
 use crate::wording::{banned_terms_in, banned_terms_line, read_glossary};
 
-const KINDS: [&str; 7] = ["status", "stop", FAILURE_KIND, "submit", "start", SHELL_KIND, TOOL_KIND];
+const KINDS: [&str; 8] =
+  ["status", "stop", FAILURE_KIND, "submit", "start", SHELL_KIND, TOOL_KIND, RECALL_KIND];
 
 /// What one call of the hook is asked: the kind of call, the place, and what its line asks of it.
 #[derive(Clone, Debug, Default)]
@@ -72,7 +73,7 @@ pub struct Ground<'a> {
 /// The usage line, said on the error stream where the hook was started without a kind it knows or a place.
 pub const USAGE: &str = concat!(
   "usage: bmo-agency agent-status <status|stop|failure|submit|start> --place <dir>, ",
-  "or shell [--refuse-claude] [--guard-job], or tool --place <dir>"
+  "or shell [--refuse-claude] [--guard-job], or <tool|recall> --place <dir>"
 );
 
 // The session record's lines written since a moment, or none where it cannot be read.
@@ -206,63 +207,94 @@ fn wording_hold(place: &Path, payload: &Value, code_tree: &Path) -> Option<Strin
   Some(said.join(" "))
 }
 
-fn missing(why: &str) -> String {
-  format!(
-    "The owner typed this turn's line straight into this program. The round of the owner's private chat it would go with could not be composed ({why}), so it goes on as typed."
+// A typed line as the chat page reads it where the service could not compose it: the line, marked as the owner's own
+// typing, with why it goes on as typed kept on the hook's error stream.
+fn missing(text: &str, why: &str) -> String {
+  eprintln!("agent-status: the typed line was not composed: {why}");
+
+  policy::fill_marks(
+    &policy::door_words::DOOR_WORDS.chat.typed,
+    &[("time", &crate::door::turn::line_time(crate::now_ms())), ("words", text.trim())],
   )
 }
 
 /// What the submit hook prints for a typed line: the composition the service answers with, as the program's
 /// added context; or, where the service cannot be asked, refuses the connection or answers an error, a
 /// line saying the composition is missing and why. Either way the line goes on. The service's answer is
-/// waited for however long the composing takes.
-pub async fn typed_hook_output(text: &str, session: &str, port: u16, token: Option<&str>) -> String {
+/// waited for however long the composing takes. `run` is the session token of the run the program works in,
+/// where its environment names one (「server_credential」).
+pub async fn typed_hook_output(
+  text: &str,
+  session: &str,
+  port: u16,
+  token: Option<&str>,
+  run: Option<&str>,
+  data_root: &Path,
+) -> String {
   let context = match token {
-    None => missing(&format!("the program has no {CONTROL_TOKEN} to ask agency with")),
+    None => missing(text, &format!("the program has no {CONTROL_TOKEN} to ask agency with")),
     Some(token) => {
-      let asked = reqwest::Client::new()
+      let request = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{port}/turn-contexts"))
-        .bearer_auth(token)
-        .json(&json!({ "text": text, "sessionId": session }))
-        .send()
-        .await;
+        .json(&json!({ "text": text, "sessionId": session }));
+      let asked = super::server_credential_beside(token, run, data_root).send(request).await;
 
       match asked {
-        Err(why) => missing(&why.to_string()),
+        Err(why) => missing(text, &why.to_string()),
         Ok(answer) => {
           let status = answer.status();
           let body: Value = answer.json().await.unwrap_or(Value::Null);
 
           match body.get("context").and_then(Value::as_str) {
             Some(context) if status.is_success() => context.to_owned(),
-            _ => missing(&format!(
-              "agency answered {}{}",
-              status.as_u16(),
-              body
-                .get("error")
-                .and_then(Value::as_str)
-                .map(|error| format!(": {error}"))
-                .unwrap_or_default()
-            )),
+            _ => missing(
+              text,
+              &format!(
+                "agency answered {}{}",
+                status.as_u16(),
+                body
+                  .get("error")
+                  .and_then(Value::as_str)
+                  .map(|error| format!(": {error}"))
+                  .unwrap_or_default()
+              ),
+            ),
           }
         }
       }
     }
   };
 
+  submit_output(&context)
+}
+
+// The submit hook's answer adding `context` to the turn.
+fn submit_output(context: &str) -> String {
   json!({ "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": context } })
     .to_string()
+}
+
+/// The submit hook's one answer with `more` behind the context it already adds: the program reads one JSON
+/// object of a hook.
+pub fn add_context(printed: &mut Vec<String>, more: &str) {
+  let added = printed.pop().and_then(|said| {
+    let said = serde_json::from_str::<Value>(&said).ok()?;
+
+    said.pointer("/hookSpecificOutput/additionalContext")?.as_str().map(str::to_owned)
+  });
+  let context = match added {
+    Some(added) => format!("{added}\n\n{more}"),
+    None => more.to_owned(),
+  };
+
+  printed.push(submit_output(&context));
 }
 
 /// What the submit hook prints for a background task's notice the program hands itself: added context marking
 /// it as the harness's word that background work ended, never a new instruction (docs/agent-control.md, 「A
 /// notice's submit is marked as the program's own」).
 pub fn notice_mark_output() -> String {
-  json!({ "hookSpecificOutput": {
-    "hookEventName": "UserPromptSubmit",
-    "additionalContext": policy::background_work::BACKGROUND_WORK.words.notice_mark,
-  } })
-  .to_string()
+  submit_output(&policy::background_work::BACKGROUND_WORK.words.notice_mark)
 }
 
 /// The line put ahead of every shell command, so the shell's own standard input is empty for everything the
@@ -318,8 +350,8 @@ pub async fn shell_hook(input: &str, refuses: Refuses, home: &str, job: &impl Jo
     }
   }
 
-  // A supervisor's program, which refuses Claude Code and holds no job, writes in no code checkout
-  // (docs/live-claude-guard.md, 「A supervisor writes in no code repository」).
+  // A supervisor's program, which refuses Claude Code and holds no job, never writes into a deploy tree
+  // (docs/live-claude-guard.md, 「A supervisor never writes into a deploy tree」).
   if refuses.claude
     && !refuses.job
     && let Ok(read) = hook_input(input)
@@ -371,6 +403,14 @@ pub fn shell_refusal(command: &str) -> Option<String> {
   None
 }
 
+/// Whether a program's environment names its own configuration home, so its status reading needs none of
+/// the machine's (`program_login`).
+pub fn names_config_dir(env: &BTreeMap<String, String>) -> bool {
+  [node_link::bridge::NODE_CONFIG_DIR, "CLAUDE_CONFIG_DIR"]
+    .iter()
+    .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()))
+}
+
 /// One call of the hook: what it writes into the place, and the lines it prints — the status line, a block,
 /// or a typed line's composition. What goes wrong is said on the error stream and never ends the call with
 /// a fault.
@@ -395,6 +435,13 @@ pub async fn agent_status(asked: &Asked, input: &str, ground: &Ground<'_>) -> Ve
 
     return super::tool_brief::brief(place, &payload).await.into_iter().collect();
   }
+
+  if kind == RECALL_KIND {
+    let payload = serde_json::from_str::<Value>(input).unwrap_or(Value::Null);
+
+    return super::step_recall::after_call(place, &payload, ground.env).await.into_iter().collect();
+  }
+
   // What was handed over is kept as it came where it is not the JSON the program promises.
   let payload = serde_json::from_str::<Value>(input).unwrap_or_else(|_| Value::String(input.to_owned()));
   // A person's line, on a line that composes typed lines: asked before the submit is recorded, since
@@ -408,7 +455,10 @@ pub async fn agent_status(asked: &Asked, input: &str, ground: &Ground<'_>) -> Ve
       eprintln!("agent-status: {why}");
     }
 
-    return vec![notice_mark_output()];
+    // The notice's words reach the chat as the line `[agency]` tells; only what they call up is added here.
+    let memories = super::step_recall::at_prompt(place, &payload, ground.env).await;
+
+    return memories.map(|memories| submit_output(&memories)).into_iter().collect();
   }
 
   if kind == "stop"
@@ -473,18 +523,30 @@ pub async fn agent_status(asked: &Asked, input: &str, ground: &Ground<'_>) -> Ve
   }
 
   if let Some((text, session)) = typed {
-    let port = ground
-      .env
-      .get(CONTROL_PORT)
-      .and_then(|port| port.trim().parse().ok())
-      .unwrap_or_else(control_port);
+    let port = match ground.env.get(CONTROL_PORT).filter(|port| !port.trim().is_empty()) {
+      Some(port) => port
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| format!("{CONTROL_PORT} names {port}, which is no port")),
+      None => control_port(),
+    };
     let token = crate::places::token_or_file(
       ground.env.get(CONTROL_TOKEN).cloned(),
       ground.env.get(&crate::places::file_variable(CONTROL_TOKEN)).cloned(),
-    )
-    .or_else(control_token);
+    );
+    let run = ground.env.get(crate::lines::token::TOKEN_VARIABLE).map(String::as_str);
+    let root = super::data_root_in(|name| ground.env.get(name).map(std::ffi::OsString::from));
 
-    printed.push(typed_hook_output(&text, &session, port, token.as_deref()).await);
+    printed.push(match port.and_then(|port| Ok((port, root?))) {
+      Ok((port, root)) => typed_hook_output(&text, &session, port, token.as_deref(), run, &root).await,
+      Err(why) => missing(&text, &why),
+    });
+  }
+
+  if kind == "submit"
+    && let Some(memories) = super::step_recall::at_prompt(place, &payload, ground.env).await
+  {
+    add_context(&mut printed, &memories);
   }
 
   printed

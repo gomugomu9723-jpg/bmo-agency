@@ -65,9 +65,6 @@ pub struct SupervisorTurn<'a> {
   pub model: &'a str,
   pub system: &'a str,
   pub prompt: &'a str,
-  /// Whether every new message the turn answers is the owner's, or no person's message opened it, which
-  /// the tool host's grant lock reads as the deployment's turns'.
-  pub privileged: bool,
   /// The harness session the turn goes on in, and the place it stands on; none opens a new one.
   pub resume: Option<(&'a str, Option<&'a str>)>,
   /// The session a turn that resumes none opens, where its caller chose it before the turn, so the card it holds
@@ -414,7 +411,6 @@ pub async fn compose(
       "BMO_TURN_MESSAGES",
       turn.answers.iter().map(i64::to_string).collect::<Vec<_>>().join(","),
     ),
-    ("BMO_TURN_PRIVILEGED", if turn.privileged { "1" } else { "0" }.to_owned()),
     ("BMO_TURN_BEGAN", turn.began.to_string()),
   ];
 
@@ -456,7 +452,8 @@ pub async fn compose(
       mcp: Some(&mcp),
       compact_at,
     };
-    let command = super::chat::inbox_command(ground, machine, turn.provider, turn.agent, &laid, &env)?;
+    let command =
+      super::chat::inbox_command(ground, machine, turn.provider, turn.place, turn.agent, &laid, &env)?;
 
     return Ok(ComposedTurn {
       system_path: system,
@@ -599,8 +596,13 @@ pub async fn compose(
     let place = Place::of(&trees.data, turn.place);
     let settings =
       write_place_settings(&place.path, serde_json::Map::new(), &status_root(ground), holds())?;
-    let mut env =
-      command_env(ground.env(), login.as_ref(), &Runs::of_place(&trees.data, &place.path), thinking)?;
+    let mut env = command_env(
+      ground.env(),
+      login.as_ref(),
+      &Runs::of_place(&trees.data, &place.path),
+      thinking,
+      road.as_ref().and_then(|road| road.thinking_budget),
+    )?;
 
     env.extend(own.into_iter().map(|(name, value)| (name, Some(value))));
     env.extend(variables.map(|(name, value)| (name.to_owned(), Some(value))));
@@ -671,6 +673,7 @@ pub async fn compose(
   });
   let on = OnGateway {
     agent: turn.agent,
+    place: turn.place,
     model: turn.model,
     effort: &effort,
     cwd: &cwd,
@@ -683,6 +686,7 @@ pub async fn compose(
       pool: None,
     },
     thinking: model.road.map(|_| member_thinking),
+    thinking_budget: road.as_ref().and_then(|road| road.thinking_budget),
     claude_effort,
     backend_effort: model.road.map(|_| effort.as_str()),
     compact_at: None,

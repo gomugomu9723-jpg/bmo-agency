@@ -7,7 +7,7 @@ use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Call, Refused, Route, answer};
+use super::{Call, Refused, Route, answer, bad};
 use crate::relays::{self, HANDED, OPENED, Verdict};
 
 #[derive(Deserialize)]
@@ -28,10 +28,6 @@ struct Line {
   to: String,
   room: i64,
   text: String,
-}
-
-fn bad(error: impl Into<String>) -> Refused {
-  Refused::new(StatusCode::BAD_REQUEST, error)
 }
 
 fn named(value: &str, field: &str) -> Result<String, Refused> {
@@ -147,13 +143,6 @@ async fn carry(call: Call, ask: Ask, kind: &str) -> Result<Response, Refused> {
         Verdict::Delivered => {
           Ok(answer(StatusCode::CREATED, json!({ "relay": record, "answer": end.answer })))
         }
-        Verdict::Refused => Err(
-          Refused::new(
-            StatusCode::CONFLICT,
-            format!("{} refused the line: the receiving BMO would not take it", line.to),
-          )
-          .with_code("relay-refused"),
-        ),
         Verdict::Failed(reason) => Err(
           Refused::new(
             StatusCode::UNPROCESSABLE_ENTITY,

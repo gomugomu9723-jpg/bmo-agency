@@ -12,13 +12,9 @@ use super::claude_accounts::Judging;
 use super::custom_providers::{self, Custom};
 use super::fault::Fault;
 use super::harness::{self, named, provider_enabled, set_provider_enabled};
-use super::{Call, Refused, Route, answer, registry};
+use super::{Call, Refused, Route, answer, bad, registry};
 use crate::places::Ground;
 use crate::queue::pins::pin_choice;
-
-fn bad(error: impl Into<String>) -> Refused {
-  Refused::new(StatusCode::BAD_REQUEST, error)
-}
 
 /// One provider as the routes answer it: its switch, its declaration, why it cannot answer now and what it has
 /// left as an order reads it.
@@ -42,7 +38,7 @@ async fn provider_view(ground: &Ground, name: &str) -> Result<Value, Refused> {
     "quota": quota,
     "reason": missing.as_ref().map(|missing| missing.text.clone()),
     "reasonCode": missing.as_ref().map(|missing| missing.code.clone()),
-    "foldRatioDefault": declared.fold_ratio.unwrap_or(crate::order::DEFAULT_FOLD_RATIO),
+    "foldRatioDefault": declared.fold_ratio.unwrap_or_else(crate::order::general_fold_ratio),
     "keyFile": provider.key_file(),
     // The workspace its requests are spent in, where it takes one: none for the key's default
     // (docs/provider-presence.md, 「A provider's workspace」).
@@ -276,7 +272,9 @@ impl Route for ChangeProvider {
         .cloned()
     }) {
       return Err(match field.as_str() {
-        "label" | "protocol" | "keyFile" | "addresses" | "models" => custom_providers::built_in(&name),
+        "label" | "protocol" | "keyFile" | "addresses" | "models" | "headers" => {
+          custom_providers::built_in(&name)
+        }
         _ => Refused::new(
           StatusCode::BAD_REQUEST,
           policy::control_words::CONTROL_WORDS.providers.fields.as_str(),

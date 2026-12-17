@@ -40,6 +40,12 @@ pub const TOOL_KIND: &str = "tool";
 // The calls the tool brief is read before: every MCP tool.
 const MCP_CALLS: &str = "mcp__.*";
 
+/// The hook kind that recalls memories after a tool call (docs/agent-control.md, 「The step recall」).
+pub const RECALL_KIND: &str = "recall";
+
+// The calls the step recall follows: every one.
+const EVERY_CALL: &str = "*";
+
 // The words the stop hook is started with where its line holds a turn's end while its background work
 // runs, and while its final answer uses a banned word; the word the submit hook is started with where
 // its line composes a person's typed line, and how long the program gives that hook.
@@ -235,10 +241,10 @@ const NODE_LINK_HOME: &str = "home";
 const BRIDGE_VERBS: &str = "bin/bmo";
 
 /// The settings a resident program is started with: the status-line command and the four hooks, each the
-/// tree's `bmo agent status` told which place to write into, and the shell hook, which closes every shell
-/// command's standard input and refuses one that starts Claude Code where the line asks for it, merged into
-/// the settings the line already hands its program so a hook the line had keeps standing beside these.
-/// Written into the place and named back.
+/// tree's `bmo agent status` told which place to write into, the hooks around a tool call, and the shell hook,
+/// which closes every shell command's standard input and refuses one that starts Claude Code where the line
+/// asks for it, merged into the settings the line already hands its program so a hook the line had keeps
+/// standing beside these. Written into the place and named back.
 pub fn write_place_settings(
   place: &Path,
   mut settings: Map<String, Value>,
@@ -312,6 +318,14 @@ pub fn write_place_settings(
 
   own.push(shell_hook(&shell_calls, call(SHELL_KIND, &shell_flags)));
   own.push(shell_hook(MCP_CALLS, call(TOOL_KIND, &[])));
+
+  // A call that failed fires its own event in place of the one after a call.
+  for event in ["PostToolUse", "PostToolUseFailure"] {
+    let recall = json!({ "type": "command", "command": call(RECALL_KIND, &[]) });
+
+    own.push((event, json!({ "matcher": EVERY_CALL, "hooks": [recall] })));
+  }
+
   settings.insert("statusLine".to_owned(), json!({ "type": "command", "command": call("status", &[]) }));
   merge_hooks(&mut settings, own);
   // The program runs with permissions bypassed, so its warning dialog would hold a fresh program at its
@@ -326,6 +340,17 @@ pub fn write_place_settings(
   }
 
   settings.insert("enabledPlugins".to_owned(), Value::Object(plugins));
+
+  // A job's limits stand over any value the given settings hold for them.
+  if holds.job_guard {
+    let mut env = settings.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
+
+    for (name, value) in &policy::providers::claude_code::CLAUDE_CODE.launch.job_variables {
+      env.insert(name.clone(), Value::String(value.clone()));
+    }
+
+    settings.insert("env".to_owned(), Value::Object(env));
+  }
 
   let path = place.join("settings.json");
   let text = serde_json::to_string_pretty(&settings).map_err(|why| fault(why.to_string()))?;
@@ -393,9 +418,9 @@ pub fn is_turn_variable(name: &str) -> bool {
 
 /// The identity of a command a program was started on: its words, where it stands, what it is handed,
 /// and the status command the settings file it is handed names now, with every guard the place's own verb
-/// stands before a tool call, in a fixed order. Two commands with one digest start the same program; a
-/// program keeps the status line and hooks it started with, so one whose settings came to call another
-/// command, or to guard its tools otherwise, is another program.
+/// stands before a tool call and the env that file sets, in a fixed order. Two commands with one digest start
+/// the same program; a program keeps the status line, hooks and env it started with, so one whose settings
+/// came to call another command, to guard its tools otherwise, or to set another env, is another program.
 pub fn command_digest(command: &ResidentCommand) -> String {
   #[derive(Serialize)]
   struct Hashed<'a> {
@@ -424,7 +449,9 @@ pub fn command_digest(command: &ResidentCommand) -> String {
             .filter_map(|hook| hook["command"].as_str().map(str::to_owned))
             .filter(|command| command.contains(STATUS_VERB));
 
-          Some(std::iter::once(status).chain(guards).collect::<Vec<_>>().join("\n"))
+          let env = settings.get("env").map(Value::to_string);
+
+          Some(std::iter::once(status).chain(guards).chain(env).collect::<Vec<_>>().join("\n"))
         })
         .unwrap_or_default()
     })

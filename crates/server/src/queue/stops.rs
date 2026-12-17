@@ -23,6 +23,7 @@ use store::one;
 
 use super::running::{EXECUTION_CANCEL_PREFIX, Running};
 use super::{cancels, settings};
+use crate::deployed::read_json;
 use crate::places::Ground;
 use crate::{Refusal, now_ms};
 
@@ -57,6 +58,54 @@ pub async fn clear_job_stop(db: &DatabaseConnection, job_id: i64) -> Result<(), 
   settings::forget(db, &job_stop_key(job_id)).await
 }
 
+// The settings key a job's move mark stands under.
+fn job_move_key(job_id: i64) -> String {
+  format!("job_move:{job_id}")
+}
+
+/// A job marked moved with the sentence that says where its stage goes, before its turn is asked to end: whoever
+/// closes that turn hands the same stage back on its new seat instead of ending the job (docs/api.md,
+/// 「assignments and jobs」, a job's move mark).
+pub async fn mark_job_moved(db: &DatabaseConnection, job_id: i64, why: &str) -> Result<(), Refusal> {
+  println!("job {job_id}: move queued: {}", why.trim());
+
+  settings::set(db, &job_move_key(job_id), why).await
+}
+
+/// The sentence a job was marked moved with, where it was.
+pub async fn job_move_reason(db: &DatabaseConnection, job_id: i64) -> Result<Option<String>, Refusal> {
+  settings::get(db, &job_move_key(job_id)).await
+}
+
+/// A job's move mark taken away with the turn it ended.
+pub async fn clear_job_move(db: &DatabaseConnection, job_id: i64) -> Result<(), Refusal> {
+  settings::forget(db, &job_move_key(job_id)).await
+}
+
+// The settings key the mark of a job's turn that went out on words of its own stands under.
+fn job_whole_key(job_id: i64) -> String {
+  format!("job_turn_whole:{job_id}")
+}
+
+/// A job's turn marked as gone out on words that open a session of their own, or as one that went on in its stage's
+/// session or on the record of it: a move of the stage hands the same stage back opened accordingly.
+pub async fn mark_turn_whole(db: &DatabaseConnection, job_id: i64, whole: bool) -> Result<(), Refusal> {
+  match whole {
+    true => settings::set(db, &job_whole_key(job_id), "1").await,
+    false => settings::forget(db, &job_whole_key(job_id)).await,
+  }
+}
+
+/// Whether a job's turn went out on words that open a session of their own.
+pub async fn turn_was_whole(db: &DatabaseConnection, job_id: i64) -> Result<bool, Refusal> {
+  Ok(settings::get(db, &job_whole_key(job_id)).await?.is_some())
+}
+
+/// A job's mark of its turn's words taken away with the turn it ended.
+pub async fn clear_turn_whole(db: &DatabaseConnection, job_id: i64) -> Result<(), Refusal> {
+  settings::forget(db, &job_whole_key(job_id)).await
+}
+
 // The settings key a turn's cut stands under while its door has not read it.
 fn turn_cut_key(run: &str) -> String {
   format!("turn_cut:{run}")
@@ -67,7 +116,8 @@ fn turn_cut_key(run: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterruptReach {
   /// A stop stands over the turn's run, as before: a run that is no job's, a job that has ended, or one
-  /// whose stop mark stands — the job's stop and its item moved to another coder both write that mark.
+  /// whose stop mark or move mark stands — the job's stop and its item moved to another coder write the one,
+  /// the move of its stage's seat the other.
   Stop,
   /// The turn of a job still at work, no stop marked on it: only a working turn is cut, and a program
   /// resting on its round is told and left resting, its session kept.
@@ -76,18 +126,14 @@ pub enum InterruptReach {
 
 /// What an interrupt of the turn carried under this run reaches, read off the job the run is of.
 pub async fn interrupt_reach(db: &DatabaseConnection, run: &str) -> Result<InterruptReach, Refusal> {
-  let job = one(
-    db,
-    r#"SELECT "id", "state" FROM "jobs" WHERE "run_name" = $1 ORDER BY "id" DESC LIMIT 1"#,
-    vec![run.into()],
-  )
-  .await?;
-  let Some(job) = job else { return Ok(InterruptReach::Stop) };
-  let id: i64 = job.try_get("", "id")?;
-  let state: String = job.try_get("", "state")?;
+  let Some(crate::job_facts::InRun { id, state, .. }) = crate::job_facts::latest_in_run(db, run).await?
+  else {
+    return Ok(InterruptReach::Stop);
+  };
 
   if !matches!(state.as_str(), "starting" | "running" | "reviewing")
     || job_stop_reason(db, id).await?.is_some()
+    || job_move_reason(db, id).await?.is_some()
   {
     return Ok(InterruptReach::Stop);
   }
@@ -155,10 +201,6 @@ fn gone(identity: &Value) -> bool {
   let Ok(pid) = i32::try_from(pid) else { return false };
 
   pid > 1 && agent_host::identity::process_birth(pid).as_deref() != Some(birth)
-}
-
-fn read_json(path: &Path) -> Option<Value> {
-  serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 impl Stops {

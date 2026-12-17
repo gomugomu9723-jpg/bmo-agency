@@ -14,19 +14,32 @@ use agency_server::door::record_secrets;
 use agency_server::lines::place::SHELL_KIND;
 use agency_server::mcp::AgencyServer;
 use agency_server::run_groups;
-use agency_server::verbs::agents::{self, AgentsArgs};
-use agency_server::verbs::claude_batch::{self, ClaudeBatch};
-use agency_server::verbs::dev_servers::{self, DevAction};
-use agency_server::verbs::models::{self, ModelsArgs};
-use agency_server::verbs::overtime::{self, OvertimeAsked};
-use agency_server::verbs::person_node::{self, PersonNodeVerb};
-use agency_server::verbs::process_memory::{self, MemoryArgs};
-use agency_server::verbs::reload::{self, TreeRedeploy};
-use agency_server::verbs::run_list::{self, ListArgs};
-use agency_server::verbs::run_say::{self, SayArgs};
-use agency_server::verbs::run_stop::{self, StopArgs};
-use agency_server::verbs::supervisor_reset::{self, ResetArgs};
-use agency_server::verbs::work_node::{self, WorkNodeVerb};
+use agency_server::verbs::agents;
+use agency_server::verbs::agents::AgentsArgs;
+use agency_server::verbs::claude_batch;
+use agency_server::verbs::claude_batch::ClaudeBatch;
+use agency_server::verbs::dev_servers;
+use agency_server::verbs::dev_servers::DevAction;
+use agency_server::verbs::models;
+use agency_server::verbs::models::ModelsArgs;
+use agency_server::verbs::overtime;
+use agency_server::verbs::overtime::OvertimeAsked;
+use agency_server::verbs::person_node;
+use agency_server::verbs::person_node::PersonNodeVerb;
+use agency_server::verbs::process_memory;
+use agency_server::verbs::process_memory::MemoryArgs;
+use agency_server::verbs::reload;
+use agency_server::verbs::reload::TreeRedeploy;
+use agency_server::verbs::run_list;
+use agency_server::verbs::run_list::ListArgs;
+use agency_server::verbs::run_say;
+use agency_server::verbs::run_say::SayArgs;
+use agency_server::verbs::run_stop;
+use agency_server::verbs::run_stop::StopArgs;
+use agency_server::verbs::supervisor_reset;
+use agency_server::verbs::supervisor_reset::ResetArgs;
+use agency_server::verbs::work_node;
+use agency_server::verbs::work_node::WorkNodeVerb;
 use agency_server::verbs::{
   Answer, VerbError, agent_status, borrow, claude_token, code_tree, crud, deploy_link, job_done, job_guard,
   live_claude, node_pane, repository, supervisor_follow, turns,
@@ -109,7 +122,7 @@ enum Verb {
   /// its shell hook, which closes a shell command's standard input, refuses one that starts Claude Code, and
   /// refuses what the job guard refuses of a job's.
   AgentStatus {
-    /// status, stop, failure, submit, start, shell or tool.
+    /// status, stop, failure, submit, start, shell, tool or recall.
     kind: Option<String>,
     #[arg(long, allow_hyphen_values = true)]
     place: Option<String>,
@@ -278,13 +291,9 @@ enum Verb {
     /// The agency's bearer token.
     #[arg(long, env = "AGENCY_CONTROL_TOKEN", hide_env_values = true)]
     token: Option<String>,
-    /// The agent whose turns the server files items for, which its line names.
+    /// The agent whose items the server files, which its line names.
     #[arg(long)]
     agent: Option<String>,
-    /// The key of the place a room's own program stands in, whose turn the server's calls answer for; left out,
-    /// the agent's main program.
-    #[arg(long)]
-    place: Option<String>,
   },
   /// Prints the OpenAPI document.
   Openapi,
@@ -305,12 +314,21 @@ enum JobVerb {
     /// A check owed once the change is live, in a sentence; given once for each.
     #[arg(long = "live-check", value_name = "what", allow_hyphen_values = true)]
     live_checks: Vec<String>,
+    /// A part an investigation divides its work into, in a sentence; given once for each, and two or more run
+    /// each part's own implementation, the whole verified once after the last.
+    #[arg(long = "part", value_name = "what", allow_hyphen_values = true)]
+    parts: Vec<String>,
+    /// A verification's word that the work cannot pass by any change to its code, in a sentence naming what stands
+    /// outside the code in its way: the work goes to the supervisor at once instead of back to its implementation.
+    #[arg(long = "blocked", value_name = "what", allow_hyphen_values = true)]
+    blocked: Option<String>,
   },
 }
 
 #[derive(Subcommand)]
 enum RepositoryVerb {
-  /// Add a repository's registration, refused where its name is taken.
+  /// Add a repository's registration, refused where its name is taken. A supervisor's session adds one for its
+  /// account, at a path on that account's own ground.
   Add {
     name: String,
     /// The base checkout the repository works in.
@@ -666,7 +684,13 @@ fn standing_input() -> String {
 }
 
 async fn run(verb: Verb) -> ExitCode {
-  let data_root = agency_server::verbs::data_root();
+  let data_root = match agency_server::verbs::data_root() {
+    Ok(data_root) => data_root,
+    Err(why) => {
+      eprintln!("bmo-agency: {why}");
+      return ExitCode::FAILURE;
+    }
+  };
 
   match verb {
     Verb::Nouns => unreachable!("the nouns are printed before the machine is read"),
@@ -740,10 +764,21 @@ async fn run(verb: Verb) -> ExitCode {
       }
       record_secrets::install(&data_root);
 
+      // The machine's configuration home is read only for a status reading whose program names no home of its
+      // own; that reading is refused where the machine names none either.
+      let machine_config_dir =
+        match agency_server::control::claude_accounts::named_machine_config_dir(&machine) {
+          Ok(dir) => dir,
+          Err(why) if asked.kind == "status" && !agent_status::names_config_dir(&env) => {
+            eprintln!("bmo-agency agent-status: {why}");
+            return ExitCode::FAILURE;
+          }
+          Err(_) => PathBuf::new(),
+        };
       let ground = agent_status::Ground {
         env: &env,
         code_tree: &code_tree(),
-        machine_config_dir: &agency_server::control::claude_accounts::machine_config_dir(&machine),
+        machine_config_dir: &machine_config_dir,
         now_ms: agency_server::now_ms(),
       };
 
@@ -754,8 +789,12 @@ async fn run(verb: Verb) -> ExitCode {
       what: JobVerb::Borrow { repository, wait },
     } => ended(borrow::run(&repository, wait).await.map(Answer::from)),
     Verb::Job {
-      what: JobVerb::Done { live_checks },
-    } => ended(job_done::run(live_checks).await.map(Answer::from)),
+      what: JobVerb::Done {
+        live_checks,
+        parts,
+        blocked,
+      },
+    } => ended(job_done::run(live_checks, parts, blocked).await.map(Answer::from)),
     Verb::Repository { what } => match what {
       RepositoryVerb::Add {
         name,
@@ -863,12 +902,7 @@ async fn run(verb: Verb) -> ExitCode {
       request,
       data_root: named,
     } => ended(turns::host_run(&named.unwrap_or(data_root), &request).await),
-    Verb::Mcp {
-      url,
-      token,
-      agent,
-      place,
-    } => mcp(url, token, agent, place).await,
+    Verb::Mcp { url, token, agent } => mcp(url, token, agent).await,
     Verb::Openapi => {
       print!("{}", agency_server::openapi::openapi_json());
       ExitCode::SUCCESS
@@ -876,29 +910,37 @@ async fn run(verb: Verb) -> ExitCode {
   }
 }
 
-async fn mcp(
-  url: Option<String>,
-  token: Option<String>,
-  agent: Option<String>,
-  place: Option<String>,
-) -> ExitCode {
-  let port = std::env::var("AGENCY_CONTROL_PORT")
-    .ok()
-    .and_then(|port| port.trim().parse::<u16>().ok())
-    .unwrap_or(agency_server::verbs::DEFAULT_CONTROL_PORT);
-  let url = url.unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
+async fn mcp(url: Option<String>, token: Option<String>, agent: Option<String>) -> ExitCode {
+  let url = match url {
+    Some(url) => url,
+    None => match agency_server::verbs::control_port() {
+      Ok(port) => format!("http://127.0.0.1:{port}"),
+      Err(why) => {
+        eprintln!("bmo-agency mcp: {why}");
+        return ExitCode::FAILURE;
+      }
+    },
+  };
   let token = token
     .filter(|token| !token.is_empty())
     .or_else(agency_server::verbs::control_token)
     .unwrap_or_default();
-  let client = match AgencyClient::new(&url, token) {
-    Ok(client) => client,
+  let data_root = match agency_server::verbs::data_root() {
+    Ok(root) => root,
     Err(why) => {
       eprintln!("bmo-agency mcp: {why}");
       return ExitCode::FAILURE;
     }
   };
-  let server = AgencyServer::new(client, agent.as_deref(), place.as_deref());
+  let credential = agency_server::verbs::server_credential(&token, &data_root);
+  let client = match AgencyClient::new(&url, credential.token()) {
+    Ok(client) => client.with_old_token(credential.old().map(str::to_owned)),
+    Err(why) => {
+      eprintln!("bmo-agency mcp: {why}");
+      return ExitCode::FAILURE;
+    }
+  };
+  let server = AgencyServer::new(client, agent.as_deref());
   match server.serve(stdio()).await {
     Ok(service) => {
       let _ = service.waiting().await;

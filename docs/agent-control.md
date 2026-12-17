@@ -379,8 +379,8 @@ surface in the pane its run opens. The surface answers, in the provider's own te
   `UserPromptSubmit` and `SessionStart` hooks, and a `PreToolUse` hook on the shell that closes every
   command's standard input (`docs/live-claude-guard.md`, 「Agency's shell hook closes every command's
   standard input」) and, on a supervisor's program, refuses a command starting Claude Code
-  (`docs/agents.md`, 「No print mode」) and, with the file tools' writes given to it too, a write in a code checkout
-  (`docs/live-claude-guard.md`, 「A supervisor writes in no code repository」); on a line that carries its background apart, its stop and submit hooks
+  (`docs/agents.md`, 「No print mode」) and, with the file tools' writes given to it too, a write into a deploy tree
+  (`docs/live-claude-guard.md`, 「A supervisor never writes into a deploy tree」); on a line that carries its background apart, its stop and submit hooks
   also write the place's background record (「Background work on a line that carries it apart」).
   The settings also name a `PreToolUse` hook on every MCP tool, the tool brief: the first time a session calls a
   tool, it hands the program that tool's manual, as the tool host's toolbook describes it to the session, its
@@ -494,9 +494,9 @@ surface in the pane its run opens. The surface answers, in the provider's own te
       only with its next turn.
     - A stop standing over the run — the interrupt of a run that is no job's at work (`docs/api.md`,
       「sessions」; 「An interrupt ends no job's session」) or `bmo-agency run stop` — ends this wait: the turn ends `stopped` and its run is closed as cancelled, so the session takes its
-      next turn. It is not read as the end of a round still waiting on background work the round left: there
-      the stop's own words go into the program for a turn of its own first, which is what a job's handoff is
-      written from (「The handoff a job's session leaves」 in `docs/sessions.md`).
+      next turn. It is not read as the end of a round still waiting on background work the round left: there a
+      job's stop cuts the turn at once instead, and the job's handoff is written from its own record
+      (「The handoff a job's session leaves」 in `docs/sessions.md`).
     - The split by model is the `cost-state` line, which the program writes when its session
       changes or the program ends — at `/clear`, at `/exit`, on SIGTERM and as a pane closed — and
       never at `/cost`, at `/compact` or on an Escape that interrupts a turn (measured). It settles
@@ -880,14 +880,14 @@ surface in the pane its run opens. The surface answers, in the provider's own te
 - **A run** in a supervisor's resident pane is one turn the bot put in — a round, a keepalive, a
   fold — and a run of a role is the turn its own pane carries. **A session** is the program's own
   conversation, which runs across many of them.
-- **Where a run starts.** The first line of every prompt the bot puts in names the run: its run
-  name, what it is — the room, the job and its item, a keepalive — and the time it went in. On a
-  Claude Code program that line is typed with `pane.send_text`, and the turn's words are pasted after
-  it (「The order for putting in one turn and waiting for it to end」). A job's, an upkeep turn's and a
-  run apart's words are pasted behind a typed lead that vouches for them; a room's round is pasted
-  behind the head line alone, with no lead. The transcript holds it at the head of that turn, and the
-  screen draws the whole prompt, first line included, rather than a paste marker (measured, a 42-line
-  prompt).
+- **Where a run starts.** The first line of every prompt the bot puts in a resident program for a job, an
+  upkeep turn or a run apart names the run: its run name, what it is — the job and its item, a keepalive — and
+  the time it went in. On a Claude Code program that line is typed with `pane.send_text`, and the turn's words
+  are pasted after it (「The order for putting in one turn and waiting for it to end」). Those words are pasted
+  behind a typed lead that vouches for them. A room's round has neither line nor lead: nothing is typed before
+  it, and each of its lines opens with its own tag, which the chat's page reads (`prompts/agents/chat/system.md`).
+  The transcript holds the prompt at the head of the turn, and the screen draws the whole prompt rather than a
+  paste marker (measured, a 42-line prompt).
 - **Where a run ends** is the program's own end of the turn on its screen, and the status line
   turning to rest. A run that spans more than one turn of the program — a word handed over after
   the model's last tool call opens a turn of its own — ends with the last of them: the end of a turn
@@ -1016,13 +1016,12 @@ surface in the pane its run opens. The surface answers, in the provider's own te
 - **The run goes out on the worker role's active provider** (`docs/provider-order.md`, 「Whether a road can answer」), on the session kept for the worker role at that folder on that provider and model where
   one is valid (`docs/sessions.md`, 「A role's session」).
 - **The folder** is the asking supervisor's scratch workspace under the data root where none is named,
-  made on first use. A repository's checkout may be named only in the owner's turn, and the run is then
-  handed that repository's own (`docs/repositories.md`, 「What a run in a repository is handed」).
+  made on first use. A run in a repository's checkout is handed that repository's own
+  (`docs/repositories.md`, 「What a run in a repository is handed」).
 - **A busy role or checkout is waited for.** The ask takes a slot of the worker role, as the source `ask`,
   and a repository's checkout where it names one, and waits for both however long it takes; it is never
   refused for either being taken (`docs/role-slots.md`, 「The line」).
-- **A folder on no machine the worker role can run on** is refused, as is a checkout named outside the
-  owner's turn.
+- **A folder on no machine the worker role can run on** is refused.
 - **The exchange is a run of the worker role,** written to its run log like any other, so the console
   shows it. No item, lease or report is written. A task worth keeping and reviewing is filed as an item.
 
@@ -1085,11 +1084,9 @@ The owner's words:
   pushed into a working round」).
 - **The round's answer is judged once.** The output gates read the one answer
   the round sends, at its end; nothing a turn wrote before a push is judged on its own.
-- **A push never widens what the turn was told.** A round's prompt declares its standing —
-  privileged when every carried message is the owner's, restricted otherwise — and whether tools are
-  enabled in the room, and the turn acts under that declaration from its first step. A batch goes in
-  only when it keeps both: into a privileged round, only a batch whose every message is the owner's.
-  Any other batch stays in the buffer for the next round, which declares its own standing.
+- **A push brings any words the room has.** Whatever the room sends while the round works goes into
+  its working turn. The round's prompt still declares whether tools are enabled in the room, and the
+  turn acts under that declaration from its first step.
 - **Only the round's own room.** A batch for another room waits for that room's own round. A round's
   prompt carries its room's switch block and its answer goes to that room alone
   (`unified-bmo.md`), so another room's words pushed into it would be answered in the wrong
@@ -1103,8 +1100,8 @@ The owner's words:
     — a program that is blocked, a turn that has ended — leaves them in the buffer, unmarked, for the
     next round.
   - Everything the round decides from its carried set is decided at its end over the grown set: the
-    read position and the last consumed message, whether every carried message is the owner's, the
-    output gates' judgement of the answer, and the reply target.
+    read position and the last consumed message, the output gates' judgement of the answer, and the
+    reply target.
   - The reply target is the room's newest carried message, with the exceptions it has on every
     round: none where that message came through the reader, and none on a road that cannot pin an
     answer to a message.
@@ -1198,10 +1195,11 @@ The owner's words:
     down, until the round ends on a turn with no background work of its left going. This holds for a program
     in a pane of its own as for a standing one: handed nothing past its prompt, it owes no turn on words, but
     its pane is not closed while background work it left still goes, and the notice's turn is read into the
-    round like a standing program's. A notice is matched to its launch by the call it names, or by its task where
-    it names the task alone, as a subagent's notices do once it was resumed or stopped with work of its own: the
-    launch's answer names that task. A subagent's notice saying it waits on its own background work leaves it
-    going until a later notice of its task says it finished. A helper it no
+    round like a standing program's. A notice is matched to its launch by its task, which the launch's answer
+    names, and by the call it names where the record holds no launch of that task: a resumed subagent's notice
+    names the call that resumed it, and one stopped with work of its own may name no call. A subagent's notice
+    saying it waits on its own background work leaves it going until a later notice of its task says it
+    finished. A helper it no
     longer needs — a dev server, a stand-in — is stopped before the turn ends, since the round waits on a shell
     for as long as it runs.
   - **A stop is no end of the turn while a turn the round owes is still coming**, read with notices joined: a
@@ -1340,11 +1338,12 @@ turn reads」 says, the job's turn among them, unchanged.
   only what that round asks, since the notice reaches its own room as below.
 - **A notice's submit is no person's line.** A submit whose prompt opens on `<task-notification>` opens no
   person's turn in the place, and on a line that composes typed lines it is handed no composition.
-- **A notice's submit is marked as the program's own,** on every line: the submit hook answers it with added
-  context saying it is the harness's word that background work the agent started has ended, not a new
-  instruction nor a person's line, so the agent reads its result and goes on with the work already in hand
-  (`policy/background-work.toml`, `notice_mark`). A notice taken up inside a working turn comes with no
-  submit, so it carries no mark.
+- **A notice's submit is marked as the program's own,** on every line that carries its background in the
+  turn: the submit hook answers it with added context saying it is the harness's word that background work the
+  agent started has ended, not a new instruction nor a person's line, so the agent reads its result and goes on
+  with the work already in hand (`policy/background-work.toml`, `notice_mark`). On the chat line, which carries
+  its background apart, the hook is recorded and answers nothing: the chat's page says once what a
+  `<task-notification>` is. A notice taken up inside a working turn comes with no submit, so it carries no mark.
 - **The launch is written down with its room.** On a line that carries its background apart, the stop hook
   appends to the place's background record, `background.jsonl`, each task its stop names running that the
   record does not hold yet, under the run standing in the place: the task's id, kind and description, its
@@ -1442,7 +1441,9 @@ takes them, however the job stands when they arrive.
   events (「An item's change is told to its orderer」 below) reads `note.created` too, and a note on the item of a
   job that runs is handed to that job behind a paragraph naming it a note of the item, with who added it
   (`policy/worker-words.toml`, `[job]`), which says what a note does not do: it widens no step of the plan the job
-  runs in, and the stage under way stands as it is. A note the job's own turn wrote — its worker's or its agent's
+  runs in, and the stage under way stands as it is. While the job's turn settles the plan, a stage that is not
+  examined, the paragraph says the note is no new instruction and that none of the work it asks is done now: it is
+  named in the plan for the stages after it. A note the job's own turn wrote — its worker's or its agent's
   name as the note's actor — and the job service's own record are not handed back to it, nor is a note the item
   held before the job launched: a job is launched on its item's goal, and words written on
   the item earlier are its orderer's record, not a word for that work; and nor is a handoff note,
@@ -1471,8 +1472,13 @@ takes them, however the job stands when they arrive.
   each time it is offered or carried, or goes in as said under a mark where no translation came back in time
   (`docs/worker-language.md`, 「What agency translates on the way in」).
 - **The record and the report.** Each word stands in the job's log as said, a `prompt` line named `word`, with a
-  `note` line saying whether a turn took it or it was kept, and a line as a later turn takes what was kept; the
-  job's report ends with them (「Words that arrive while a turn is working」 above).
+  `note` line saying whether a turn took it, it waits on a person's answer or it was kept, and a line as a later
+  turn takes what was kept; the job's report ends with them (「Words that arrive while a turn is working」
+  above).
+- **A word's outcome is written once while it stands.** The minute pass offers what stayed kept again and again,
+  so a `note` line is written for a word only where its outcome — taken, waiting or kept — differs from the one
+  last written for it. The last one is kept on the word's row (`job_words.told`), so a restart writes no repeat,
+  and the same rule holds for the word said now and for each earlier word the same offer reached.
 
 ### Words said to a worker
 
@@ -1504,11 +1510,12 @@ takes them, however the job stands when they arrive.
   execution id, and the reach is the surface's interrupt.
   - Claude Code's is Escape: the turn stops within seconds and the session stays usable (measured),
     and the reader closes the row as a stop.
-  - A job's stop asks and waits: the words to commit, write the handoff and exit go in, and the turn is
-    left to end on them; its answer to them is the job's handoff (`docs/sessions.md`, 「The handoff a job's
-    session leaves」). A tool call that has stopped making progress is stopped on the stop, so the words are
-    read at the next boundary; a turn that has not ended within its stop bound is interrupted and ends
-    stopped. A chat round has no work of its own to wind down and is interrupted at once.
+  - A job's stop, and its item moved to another coder, cut its turn at once with the surface's interrupt,
+    working or resting: Escape goes into the program and the turn ends stopped, with no stop's words put in;
+    a stopped job's handoff is written from its own record (`docs/sessions.md`, 「The handoff a job's session
+    leaves」). A tool call that has stopped making progress is stopped on the stop; a turn that has not ended
+    within its stop bound is likewise cut. A chat round has no work of its own to wind down and is interrupted
+    at once.
   - A surface with no measured interrupt ends the program, and the loop starts it again on the same
     session.
   - A stop never closes a supervisor's resident pane; a run's own pane closes once its run has ended.
@@ -1743,8 +1750,9 @@ it names a job.
   own, so the log's reads hand such a line the same `toolClock` read back out of its words, with no
   `call`, and with `pid` and `elapsedMs` null where its sentence never said them.
 - **A stop cuts a blocked call.** A call that has burned no processor time for the stop's stall is
-  stopped when the stop is read, so the stop words — commit, write the handoff, exit — are read at the next
-  boundary. A turn that has not ended within the stop's bound is ended by the surface's interrupt as a
+  stopped when the stop is read, so the stop reaches the turn without waiting on the call; a turn asked to
+  end reads the stop words — commit, write the handoff, exit — at the next boundary, and a job's turn is cut at
+  once. A turn that has not ended within the stop's bound is likewise ended by the surface's interrupt as a
   stop, so the item and the queue behind it are not held by a turn that will not end.
 - **A job's turn has a hard bound.** A job's turn past its bound is cut and its item released: the door
   writes the job's stop mark with the bound's reason and interrupts the turn, the turn ends stopped, and
@@ -1810,9 +1818,13 @@ it names a job.
   bound. A blocked call is cut there as it is in the door, a silent and idle call is asked about and
   its verdict carried out the same way, a call with no process of its own is cut by the same words put
   into the turn, and a turn past its bound is marked stopped and cut, so its item and
-  assignment are released and the queue behind it moves. A role session's turn and a supervisor's turn
-  picked up are held to the call clock and the stop the same way, with no ask and no bound, as their live
-  turns are.
+  assignment are released and the queue behind it moves. A picked-up job's turn is cut at once when its job
+  is stopped or moved, with the surface's interrupt, and handed back stopped without waiting on what its
+  program writes down, its place and pane ended then; a picked-up turn of no job still waits on the record.
+  A role session's turn and a supervisor's turn picked up are held to the call clock and the stop the same
+  way, with no ask and no bound, as their live turns are. The words put into a room's turn picked up — a cut
+  call's, an alike call's, a resting command's cut or failing — are the chat's one lines (「The order for putting in one turn and waiting for it to end」, a chat's words
+  are lines), a job's and a role's keep their sentences.
 
 ### A command the round rests on is held to the same clock
 
@@ -1828,6 +1840,10 @@ and a turn picked up across a restart.
   goes, and that record, read beside the turn's on the same looks, is what says the round has moved. A place
   standing on a node runs its commands there, out of this machine's process tree: nothing of them is read here,
   and nothing is asked about.
+- **What a person is told the round rests on.** Each look keeps the commands as the record names them — task,
+  command line, the words its program gave it and the moment it moved into the background — beside the moment the
+  round began to rest, whether or not the look reads a log yet; the job's `jobWaiting` of kind `background-work`
+  is made of these (`docs/api.md`, 「assignments and jobs」), for any job whatever its item.
 - **Which log it is told by.** The file a program keeps for a background task is rarely what its run writes: a
   runner put under the testbed writes a log of its own and leaves the task's file with the few bytes its wrapper
   echoed. So the reading takes the file the command's own tree holds open for writing that holds the most, which is
@@ -1891,6 +1907,40 @@ and a turn picked up across a restart.
 - **The lines are kept.** A command first read at rest writes its start line with its pid, its age as the record
   named it and its command, and every ask, keep, cut and verdict line follows as the call clock writes them; the
   command's end is its notice's own line of the record, not a line of this clock.
+
+### A check run again over a checkout that did not change
+
+A turn can hold its seat for hours over one check failing the same way: the call clock reads output that grows, a
+resting run that burns processor time and a record that moves, and none of them asks whether the files the check
+reads have changed. So each finished check of a job is kept (bmo-pipeline, `crates/jobs`).
+
+- **What is kept.** Every shell command of a job's turn that ends — one run in the turn, whose record answers it, or
+  one the round rested on, whose call retires — and that is a check: its runner counted cases in its output, or its
+  command line holds a word `policy/job-checks.toml` names. Kept are its command, what it came to — the runner's
+  counts, else whether its program counted it an error — and the state of every checkout the job holds, its own and
+  those lent to it: the head, the time of the head's commit, and the files that differ from it or stand untracked
+  with their sizes and times. A checkout git cannot answer about leaves the run uncounted, never counted as
+  unchanged. A resting command carries no exit status the clock reads, so its outcome is what its log counted, read
+  once more as the command retires: a runner prints its summary as it ends, after the last look found its
+  processes standing, which is why a rested run's failures went unread while it ran. A command sent to the
+  background is answered at once with its launch, which ends nothing: that answer is no run and no pass, and the run
+  is kept once, when the round no longer rests on it. The round hands its finished commands over at every look —
+  also where the program has woken on the command's notice or nothing of the round is going — and once more as the
+  round ends, so a run is kept when it ends, not at some later rest.
+- **The same check** is the command line before its first pipe, read the way the shell splits it, so a tail or a
+  filter put behind a run is no other check, while another test file or another flag is.
+- **When a job is marked.** Failed runs of one check count while the checkouts stay as they were; a checkout that
+  changed begins every count again. At `looping_runs` failed runs spread over at least `looping_minutes` minutes the
+  job is marked once: its item's orderer is told the standing notice `job-looping` with the command, how many runs,
+  how many cases the last one failed, when the first began, when a checkout last changed and the checkouts as they
+  stood; the turn is put the same facts where its provider takes words mid-turn; and the job's log keeps a line. The
+  job is never stopped for it.
+- **What clears it.** A checkout that changed, the marked check passing, or the turn ending. The notice is
+  withdrawn with the mark. What the job kept of its checks stands in its settings row, so a restart of agency does
+  not lose the count, and goes with the turn.
+- **Where it is answered.** `jobLooping` (the command, `runs`, `failed`, `since` and `changedAt`) and `jobStalled`
+  (`since`, the moment the turn's progress stopped, which is the `job-stalled` notice's mark) stand beside
+  `jobWaiting` on every read of a live job and on the item's state, each null where none stands.
 
 ### What standing costs
 
@@ -2302,10 +2352,10 @@ running in its own background, and a session ended there leaves that notice nowh
 nobody. So a session's interrupt (`docs/api.md`, 「sessions」) never ends the session of a job that is still at
 work.
 
-- **Two things end a job's session: the job's stop and its item moved to another coder.** The stop wakes a resting
-  program for one turn of its own, reads its handoff from that turn and only then ends the session
-  (「The handoff a job's session leaves」 in `docs/sessions.md`). An item moved to another coder is stopped the same
-  way, and both write the job's stop mark before its run is cancelled.
+- **Two things end a job's session: the job's stop and its item moved to another coder.** Both cut the job's
+  turn at once with the surface's interrupt, working or resting; a stopped job's handoff is written from its own
+  record (「The handoff a job's session leaves」 in `docs/sessions.md`). Both write the job's stop mark before its
+  run is cancelled.
 - **The interrupt reads the job before it reaches the turn.** The turn of a run that is no job's, of a job that has
   ended, or of a job whose stop mark stands gets a stop over its run, as before. The turn of a job still at work with
   no stop marked gets a cut in its place, and no cancellation is written for it.
@@ -2590,32 +2640,26 @@ Two calls do it. What launches into which workspace is set by "What goes where" 
   - **A runner and a job** each stand in a unit of their own, and the id is that unit's name. A
     run in a host is ended through the cancellation markers its execution records lead to, and its host
     signals its group and waits for its leader to end; a unit whose run is a turn of a resident program
-    is asked over the channel to stop and left to end its turn on the stop words, the program and its
-    pane staying; a run in a pane of its own is asked the same way and waited on until it has ended,
-    its pane never closed under it; a unit still standing once its run has ended is stopped as its own
-    unit.
-  - **A resident turn is wound down by its own collector.** The collector reads the cancellation,
-    puts the stop words in where a job gets them and waits for the turn to end on them, or interrupts
-    a chat turn's program at once, so the unit whose coordinator holds that collector is not stopped
-    under it: the coordinator ends on its own once the turn has. Behind the collector the stop keeps a
-    reach of its own for one event: where the collector is gone while the turn's row is still open, the
-    stop interrupts a chat turn's program itself by its surface's interrupt, and leaves a job's turn to
-    end on the stop words already in — its blocked call cut, and the turn ended by the interrupt at the
-    stop's bound — the reconciliation closing its row on the program's record. The row a resident turn
-    opens says it is one, and names the program's record and the process the program was, which
-    is what its collector and the reconciliation both close it on.
+    is asked over the channel to stop and left to end its turn (a job's turn cut at once with the surface's
+    interrupt, a role session's ended on the stop words), the program and its pane staying; a run in a
+    pane of its own is asked the same way and waited on until it has ended, its pane never closed under it;
+    a unit still standing once its run has ended is stopped as its own unit.
+  - **A resident turn is wound down by its own collector.** The collector reads the cancellation and
+    interrupts a job's or chat turn's program at once, or puts the stop words in for a role session's turn and
+    waits for it to end on them, so the unit whose coordinator holds that collector is not stopped under it: the
+    coordinator ends on its own once the turn has. Behind the collector the stop keeps a reach of its own for one
+    event: where the collector is gone while the turn's row is still open, the stop interrupts a chat turn's
+    program itself by its surface's interrupt, and leaves a job's turn to the reconciliation closing its row on
+    the program's record. The row a resident turn opens says it is one, and names the program's record and the
+    process the program was, which is what its collector and the reconciliation both close it on.
   - **A job stopped through agency's routes** — `PATCH /jobs/{jobId}`, and the supervisor's `stop_job`
-    on the owner's word (`docs/api.md`, 「assignments and jobs」) — is the same cancellation of the job's
-    run, read by the door carrying its turn or by the pass that picked the turn up across a restart, each
-    of which puts the stop words in and waits for the turn to end on them, a blocked call cut and the
-    turn ended by the interrupt at the stop's bound. A job whose program has come to rest while its round
-    waits on background work of its own has no turn there to read those words, so the door carrying its turn
-    wakes it for one turn of its own and reads its handoff from that turn alone, leaving out what the round
-    answered before them. The pass that picked the turn up after a restart asks the same way: its stop road
-    puts those words into the program's pane, or into the program of each row the run left open, and the
-    answer it reads is the round whole, whose handoff the job's road finds inside it. The route answers once
-    the turn has ended, so the job's checkout reads free, and takes the next launch, only when its run's
-    program no longer carries the turn.
+    as its own call (`docs/api.md`, 「assignments and jobs」) — is the same cancellation of the job's
+    run, read by the door carrying its turn or by the pass that picked the turn up across a restart: both cut
+    the turn at once with the surface's interrupt, working or resting, a blocked call cut, with no stop's
+    words put in. A job whose program has come to rest while its round waits on background work of its own is
+    not woken: the door ends the turn stopped there at once. The route answers once the turn has ended, so the
+    job's checkout reads free, and takes the next launch, only when its run's program no longer carries the
+    turn.
   - **A work order** is named by its item, and the item's stop is its stop (the job unit's
     `work-orders.md`, 「The owner stops an item now」): it reaches every run the order holds, each by the reach that run's own kind
     has. A skipped or folded branch is stopped the same way.
@@ -3056,10 +3100,10 @@ The measured, fixed order.
      ask it to (measured: a job's prompt put in by paste alone was read and answered with a question
      back). A job's, an upkeep turn's and a run apart's words carry a typed lead that names whose they
      are; the harness opening, `prompts/harness.md`, says such words are read and acted on, and a line on
-     a base prompt has it from the worker's standing rules. A room's round carries none: its typed line
-     is the head line naming the run, and the program's own instructions say how a round is read.
-     Measured with the lead gone, a round pasted behind the head line alone was still acted on: the
-     program ran the shell command the round gave and answered as it asked.
+     a base prompt has it from the worker's standing rules. A room's round carries none, and no head line
+     either: its lines are pasted alone, each opening with its own tag, and the chat's system page says how
+     they are read. Measured with the lead gone, a round pasted behind a head line alone was still acted on:
+     the program ran the shell command the round gave and answered as it asked.
    - **Why the paste.** Typed text is cut: 37,548 characters sent with `pane.send_text` reached the
      program as their last 430 (measured). The same text pasted after a typed lead reached it whole,
      38,929 characters with the lead, and was acted on. A 10,582-character prompt pastes in about 415ms.
@@ -3071,11 +3115,23 @@ The measured, fixed order.
    - Every word the bot puts into a Claude Code program goes in this way — a job's stop request and
      the words handed in mid-turn included — except a command of the program's own, such as the fold
      word, which is read as a command only when it stands alone.
+   - **A chat's words are lines.** What the door puts into a chat's working turn — the compaction, a stop, a refusal
+     of a command, a call the clock cut, an alike call repeated, background work unread or failing — goes in as one
+     line `[session][whisper][time:MM-DD HH:MM]: <words>` from the chat keys of `policy/door-words.toml` and
+     `policy/tool-clock.toml`, a person's typed line the hook cannot compose as `[typed][time:…]: <line>`, and
+     another BMO's word as `[bmo:<sender>][time:…]: <words>`; the chat's page says what each calls for. Words that
+     stand on several lines are joined into one, so each word is exactly one line, and none carries a lead, a
+     sentence of a job's turn or a `<<` marker. The moment is the deployment's fixed clock, UTC+9, whatever the
+     machine's zone. A turn picked up across a restart is told the same: a room's turn is held to the chat's call
+     clock and its words are worded from the chat keys, and the Bun side of the door tells a chat's turn the
+     refusal it owes as the same line. The words offered to a working turn from outside are typed as their speaker
+     composed them, a room's lines among them, and are never wrapped again. A job's
+     turn keeps its sentences. A task's finished notice the chat line carries apart is told as the line
+     `[agency]` and is marked with nothing: the page says once what a `<task-notification>` is.
    - **What the lead grants follows whose words they are.** A job's and an upkeep turn's lead says the
      paste is the owner's own words. A run apart's lead says the paste is the run's task. A room's round
      has no lead at all: a round is not the owner's, it grants nothing, and what a round is and how it is
-     answered stand in the program's own instructions. Nothing is typed before a round but the head line
-     naming the run.
+     answered stand in the chat's system page. Nothing is typed before a round.
 3. See that the prompt was submitted, not only pasted. A prompt `agent.prompt` accepted can still stand in
    the input box unsent, and a program at rest with words in its box looks exactly like one that finished,
    so without this look the turn would wait on a program that was never told anything. Submitted is the
@@ -3279,8 +3335,8 @@ altogether.
 - **A prompt refused twice is never a question.** The second refusal ends the round as `unsubmitted`
   — its words never became a turn — and never as waiting on a person: nothing on the screen asks
   anybody anything, and an item held for an answer nobody is asked for stays held. A resident
-  program is started again with its box empty on the way out, since the typed line — a lead, or a
-  round's head line — is still in it.
+  program is started again with its box empty on the way out, since the typed line — a lead or
+  a job's head line — is still in it.
   The note on the run's log names what the call answered, so the cause is read there rather than
   guessed from the screen.
 - **One reset and one retry per round, never a loop.** The same wedge met again after the reset is the
@@ -3442,7 +3498,7 @@ agent's character.
   looking for.
   - **A run that opens its own pane** is labelled with what the run is, its role and its model.
   - **A run whose turns go into the place of its own session** is labelled with the job it works: the item it
-    works, the seat agent that does its work and the run's own name last (`#721 · coder-01 · job-814206`), so a
+    works, the seat agent that does its work and the run's own name last (`Job#721 · coder-01 · job-814206`), so a
     person reading the list finds the item first. The item is left out where the job holds none and the agent
     where the job has none yet, and the rest keeps its order; a run that works for
     no job, and one whose job cannot be read, is labelled with that place's own name. The name a place is
@@ -3675,7 +3731,8 @@ enters the prefix.
   takes one (`docs/api.md`, 「The control port」). A resident program is not handed it:
   herdr lays its own on, and the program's identity stays the same whichever side composed it.
 - **The environment passed to the resident program is only what is given by name** — `PATH`, `BMO_*` but
-  the store's address (`docs/store.md`, 「Connecting」), the agent's name, and the variables the line sets
+  the store's address (`docs/store.md`, 「Connecting」), the agent's name, the runtime directory and the
+  session bus of the user's service manager (a `disabled:` bus left out), and the variables the line sets
   for its part (the variable removing git status from the prompt is one), with the agent's place named
   beside them. A program's environment is fixed when it starts, so what belongs to one run is not in it — the run's name, the job runner's marker, whether
   the run is a middle step of a work order, and every variable under the turn prefix `BMO_TURN_`, where
@@ -3817,13 +3874,16 @@ them run a browser, and whose a place is.
   browsers run and the largest processes.
 - **The jobs, by agency:** every job at work on this machine — a job's run open in the executions, and a job
   whose own row stands starting, running or under a review that keeps its checkout, each checkout counted once,
-  whose repository's row names no work node. A job the queue launched runs as an execution that names no agent,
-  so its own row is what counts it. A job of a repository placed on a work node is that node's and is not counted
-  here.
+  whose repository's row names no work node. Only a run whose agent names a checkout of this machine is such a
+  run: a run that names its own place — a job's thrown-away turn and its native child, a room's daemon, a role's
+  agent's run — counts nothing, and the job such a turn belongs to is counted once by its own row. A job the
+  queue launched runs as an execution that names no agent, so its own row is what counts it. A job of a
+  repository placed on a work node is that node's and is not counted here.
 - **The jobs in progress, by agency:** of the jobs at work, those going on now. A checkout whose open jobs all rest
   is left out: a job held waiting for a road (its hold of kind `road`, as a provider answering 502 leaves it),
-  one standing under review, one whose turn is its close, and one whose item's close merged its commit. A wait of
-  any other kind still counts the job. The job-count limit is judged on this count alone.
+  one held waiting for a seat of its stage's role before that turn goes out (its hold of kind `seat`), one
+  standing under review, one whose turn is its close, and one whose item's close merged its commit. A wait of any
+  other kind still counts the job. The job-count limit is judged on this count alone.
 - **The jobs with a browser:** those whose place holds a browser in the node service's standing.
 - **Whose a place is:** a place a job's run stands in is that run's, and its job and item are the ones
   the run's turn named (`docs/api.md`, 「sessions」, a turn's context); any other place is that agent's
@@ -3904,21 +3964,47 @@ them run a browser, and whose a place is.
 
 ### A free seat asks for the top item of its place
 
-- **The queue's order is its priority.** A seat of a place takes the top open item of that place it could
-  take, the order being the job service's own: the highest priority, then the earliest place, then the lowest
-  number. Nothing is launched because a seat is free: the seat asks first, and the supervisor answers.
+- **The queue's order is its priority.** A seat of a place takes the top open item its place serves that it
+  could take, the order being the job service's own: the lowest priority (a negative one first of all), then the
+  earliest place, then the lowest number. Nothing is launched because a seat is free: the seat asks first, and the
+  supervisor answers.
 - **A seat asks where all of these hold.** The machine has room for a launch (「A launch waits for room」 above); it
-  is switched on, a seat of the account an open item is for, which that item's launch, made for that account,
-  may take, and its road names a provider and a model; it can be used now
+  is switched on, and for an item it would ask about it is a seat of the account that item is for, which the
+  item's launch, made for that account, may take, and its road names a provider and a model; it can be used now
   (「An agent that cannot be used now」 below) and is not held back by its engine serving all of its runs at once
   (「A seat whose engine is full asks for nothing」); it is free, carrying no run at work, read as the launch
   reads it (`docs/role-agents.md`, 「When an agent is busy」); it belongs to a place and is not at rest
   (`docs/role-agents.md`, 「The place a seat belongs to」 and 「A seat at rest」); and it holds no ask already. An
   item it could take stands open (approved, or raised with an unattended label), its queue is open and holds
-  nothing, and it is the seat's: the item's place is the seat's place, and its
+  nothing, and it is the seat's: the seat's place serves the item (below), and its
   `agent`, `role` and `model` labels admit the seat (`docs/repositories.md`, 「An agent an item names」). What a
   job of agency's is at work on, what its close merged and only waits to go live, and what has its notices
   switched off are no items to ask for.
+- **A seat's place serves its own items alone.** An item is served by its queue's seats
+  (`docs/role-agents.md`, 「The place a seat belongs to」), so a global seat never asks over a project's item, and
+  the queue's standing, its reasons and the items no agent runs are read by the same rule. An ask is taken back,
+  and a `start` answer not carried out, where the seat serves the item no longer, as once the item has moved to
+  another queue.
+- **A stage waiting for a seat is asked about before the top item.** A job's stage that names no agent waits
+  with a `stage_seat_wait:<job>:<key>` settings row naming its item, stage key, role, model, place, account and
+  checkout node (`docs/job-review.md`, 「Stages」). A free seat that may take it — of the same place and role, on
+  the model the stage names where it names one, a seat the wait's account may take, and standing where the job's
+  checkout stands — asks the supervisor about that stage before asking about any item: the oldest wait it can
+  take first. The wait's account offers the account's seats whether or not any open item is for that account, so
+  a seat asks about the waiting stage even when no open item stands. The question names the item's number, the
+  stage key and the role, and carries the two answers
+  `start` and `wait` as an item's ask does. `start` gives the stage that seat's agent through the move a
+  supervisor makes, records the ask as `seated`, and forgets the wait; a move refused is refused as any answer
+  that could not be taken is. `wait` closes the ask `waiting`, records when it was given and leaves the stage
+  waiting, writing no label on the item, and the stage is asked about again once `ask_again_seconds` has passed.
+  A stage ask whose wait is gone or whose seat no longer serves it is taken back. Waits of ended jobs are
+  forgotten. One seat holds one ask and one item stands one ask, so a job's stage and its item never hold two open
+  asks at once.
+- **A seat promised to a moved stage asks for nothing.** A live job whose current stage names an agent that holds
+  no active slot request of the job's own promises that seat; until the job is let in on it the queue's take asks
+  no item and no other job's stage of that seat, whatever its place or role. The promise is read from the job's
+  kept stage seats and active request, so it holds across a restart of agency (`docs/job-review.md`, 「A stage
+  moved to another seat」).
 - **The ask is a question of the job service, put in the seat's name.** `askerName` is the seat, `itemId` the
   item, `addressee` the supervisor and `supervisorOnly` true, so it never stands before a person; it carries
   the two choices `start` and `wait`, and no recommendation, because whether the work may start is the
@@ -3926,11 +4012,12 @@ them run a browser, and whose a place is.
   the failure and close the question `unsent`. One seat holds one ask and one item stands one ask, so an item is
   asked about once however many seats could take it; the seat asks nothing else while its ask stands open, and
   the next seat asks when that one closes.
-- **The ask goes out under the supervisors' own caller, and nothing else of the take does.** The caller is
-  `BMO_JOB_CHAT_TOKEN`, or the file `BMO_JOB_CHAT_TOKEN_FILE` names, the one the service's settings mark as
-  supervising the work: it takes a question the supervisor alone answers from that caller alone and answers any
-  other 403 `not-the-addressee`. Every other road the take works goes under the deployment's own token, which the
-  service answers alike on them: the question's withdrawal and its `unsent` close, which move its state and name no
+- **The ask goes out under the supervisors' own caller, and nothing else of the take does.** The caller is one
+  the service marks as supervising the work: agency's key, whose unit the service's relations make a member of its
+  supervisors, with the token `BMO_JOB_CHAT_TOKEN`, or the file `BMO_JOB_CHAT_TOKEN_FILE` names, behind it. The
+  service takes a question the supervisor alone answers from that caller alone and answers any
+  other 403 `not-the-addressee`. Every other road the take works goes under agency's key with the deployment's own
+  token behind it, which the service answers alike on them: the question's withdrawal and its `unsent` close, which move its state and name no
   addressee; the readings the ask is worded from, of items, queues, notes and work orders; the two roads that write
   an item's labels; and the lease, whose holder it reads only for an item a caller raises from another. The answer
   is not read at all, but comes on the service's event, and neither the reminder nor the refusal told back is a
@@ -3952,11 +4039,11 @@ them run a browser, and whose a place is.
   one after another are thus one notice of the room, and the room is woken once for each ask the orderer must answer and
   no more: where the notice of the seat's earlier ask has still to reach a turn there, the next ask takes that
   notice's place in it, and where the earlier one was carried, the next ask says only the item now asked for and
-  what has moved in the standing since it (「The queue's standing, and which notices carry it」).
+  what has moved in the standing since it (「The queue's standing, and why each item waits」).
 - **A seat's run of asks stands under the answer already given it.** While the seat works down the queue it holds no
-  job of its own, and each ask it puts is told with the `wait` answer the orderer gave the ask before it — the item
-  waited and the reason it gave — which holds for the whole run, so the orderer reads one continuing stretch of work
-  down the queue rather than a fresh question out of nowhere per item. A `start` that put a job on the seat, or a job
+  job of its own, and each ask it puts is told with the `wait` answer the orderer gave the ask before it, whatever
+  queue its item waits in — the item waited and the reason it gave — which holds for the whole run, so the orderer
+  reads one continuing stretch of work down the queue rather than a fresh question out of nowhere per item. A `start` that put a job on the seat, or a job
   of it started by hand, ends the run, and an ask taken back with no answer carries nothing onward. So does time: an
   answer older than `run_answer_seconds` (`policy/queue-idle.toml`, thirty minutes) is carried no further, and the
   seat's next ask is a fresh question, since a wait given for what stood then — a login at its limit, a job running
@@ -3965,7 +4052,7 @@ them run a browser, and whose a place is.
   not answered, the job service's question wait returns the question to the same supervisor and tells
   `question.due`; the notice is put again only past `ask_again_seconds` (`policy/queue-idle.toml`, ten minutes), in
   place of the one not yet read, so a supervisor inside one long turn is told once and not every minute. An ask whose
-  item was taken, changed state or was put on hold, or whose seat no longer belongs to that place, is taken back: its
+  item was taken, changed state or was put on hold, or whose seat serves it no longer, is taken back: its
   question is withdrawn, its seat's notice with it, and the seat asks the next item.
 - **`start` is carried out by the agency's queue, on the same pass that reads the job service's events.** The
   event of an answer reaches that pass within its `check_seconds`, so an answered ask is worked out by the next
@@ -4028,6 +4115,10 @@ them run a browser, and whose a place is.
   has already moved the item. The item is read again before its question is asked, and one no longer open, no
   longer in that place, or set to wait is asked about no more; the next look reads the order afresh. One answer
   never meets two questions.
+- **Two looks that ask at once put one ask.** The take's own clock and the minute pass each run a look, so two may
+  ask for one item, or on one seat, at the same moment. The store's write decides: the ask written first stands,
+  and the other look closes its own question `unsent`, keeps no failure, and holds the item as asked for by the ask
+  that stands.
 - **Judgement is not in the code.** Which seat may take which item, how the seats of an engine that serves two at
   once are shared, and what work is never given to which seat are the supervisor's, applied in the answer. The
   code knows the order, the conditions above, and nothing else.
@@ -4211,7 +4302,9 @@ nothing recommends a launch on a seat by leaving out the work that seat holds.
   names the reason as `server-concurrency`, and a screen has fixed words of its own for that code (the console's
   `WORDING.md`).
 - **A job already going that meets the ceiling waits, and keeps everything.** It is not failed, not sent back and
-  not moved to another model: one job never changes the road it was launched on. It holds its lease, its
+  not moved to another model: no wait of its own changes the road it was launched on. Only the owner's word does,
+  a supervisor's `move_job` (`docs/api.md`, 「assignments and jobs」), which changes the seat of a stage that is
+  still to run or under way, never the road a turn already went out on. It holds its lease, its
   checkout, its assignment and its session, and its `heldFor` carries the server's concurrency as its reason; the
   one that has waited longest goes first when a slot frees, and the gateway's own queue keeps the order of the
   requests it holds past the ceiling. Where the engine refuses a call itself, a refusal read as the runs at once
@@ -4222,14 +4315,17 @@ nothing recommends a launch on a seat by leaving out the work that seat holds.
 
 ### A label agency does not hold is refused as it is set
 
-- **Agency publishes what an item's `model`, `role` and `agent` labels may name to the job service,** which
-  refuses an item filed, or a label changed, naming anything else, with a sentence naming the value and the
-  values it may take (the job service's API document, 「Label values」). So the supervisor, the owner on the
-  console and every tool that files or changes an item hear of a name agency does not hold as they set it.
-- **The values are agency's own:** for `role` every role the store holds; for `agent` every agent the store
-  holds, switched on or off, by its key and by its label; for `model` every model an agent's road names, by its model's name and as
-  `<provider>/<model>`; and `auto` under each, which names none (`docs/repositories.md`, 「An agent an item
-  names」). An empty label is never refused.
+- **Agency publishes what an item's `model`, `role` and `agent` labels, and each stage's `agent-<stage>` and
+  `model-<stage>`, may name to the job service,** which refuses an item filed, or a label changed, naming
+  anything else, with a sentence naming the value and the values it may take (the job service's API document,
+  「Label values」). So the supervisor, the owner on the console and every tool that files or changes an item
+  hear of a name agency does not hold as they set it.
+- **The values are agency's own:** for `role` every role the store holds, though the label no longer chooses a
+  stage's role, which the plan's stages give (`policy/job-review.toml`); for `agent` and each `agent-<stage>`
+  every agent the store holds, switched on or off, by its key and by its label; for `model` and each
+  `model-<stage>` every model an agent's road names, by its model's name and as `<provider>/<model>`; and `auto`
+  under each, which names none (`docs/repositories.md`, 「An agent an item names」). An empty label is never
+  refused.
 - **They are published as they change.** Agency publishes them at once after the owner adds, changes or removes
   a role or an agent, and in every minute pass, the first a minute after its server starts, where they differ
   from what it last published, so a job service that did not answer is brought up to date at the next pass. A deployment that
@@ -4241,92 +4337,51 @@ nothing recommends a launch on a seat by leaving out the work that seat holds.
   `item-no-candidate`). A pair the values cannot hold, a role and a model each held but no agent of that role
   on that model, is told as `item-no-candidate` from the next minute pass after the item is filed.
 
-### Every queue notice says its next step
+### Every queue notice is one line
 
-- **Every queue notice's order says the next step its kind calls for,** in one line under the order, from the
-  policy's line for its event (`policy/job-notices.toml`, `[next]`): a seat's ask says to answer it in the same turn,
-  `start` to let that seat take the item or `wait` to name why it waits and what it waits for, an answer that could
-  not be carried out says nothing is to be launched for it now, a draft's to approve it on the supervisor's own judgement or say
-  why it waits for the owner, a job's end to relay its end and close its item once nothing of it waits to go live, a failed deployment's to name the commit that broke it, and every other kind
-  its own. The next step is the whole of how the kind is judged: who decides, what may and may not be done and what
-  is said where, so no procedure document stands behind it. A notice carries the change's data and its next step,
-  and the queue's standing under those where its kind carries one (below); how a step is carried out with the
-  queue's tools is their manuals', handed with a tool's first call (「The tool brief」).
+- **A notice's order is one line of data,** made from the policy's line for its event (`policy/job-notices.toml`,
+  `queue-idle.toml`, `job-review.toml`): the item by its number, what changed and the figures the reader needs, and
+  nothing a number can be read back from: no title, no goal, no report, no journal and no list of the queue. What a
+  kind calls for is the chat's system page (`prompts/agents/chat/system.md`), which holds a row for each tag and
+  verb; the notice does not repeat it. The wording of the line names the item by `Job#<number>`.
+- **Whether the room is told anything is the notice's `whisper` flag.** A kind the session handles and says
+  nothing of in the room carries `"whisper": true` in its body (`policy/job-notices.toml`, `[tags] whisper`); the
+  receiver shows it as `[whisper]` on the line. `[tags.publisher]` names the tag of a kind whose tag is not the
+  first word of its kind. Every body is made through `job_notices::tagged`, so no producer states either.
+- **A wait is told as its reason, as short as it can be.** A job waiting for a road says each closed provider and its
+  reason, a seat's slot says `<role> slot`, a checkout `<repository> checkout`; what reopens a road and what a
+  person does about it are read from the road's own view and are none of the line.
+- **Where every waiting item shares one reason, the idle agents' line ends on it** (`agents-unused`), so what keeps
+  the agents from the queue is said once.
 - **A notice about work going in the background says to check that work, not to note that it lives.** The kinds
-  told while a job waits on a run of its own — `job-stalled`, `job-woken` and `job-run-failing`, and the overtime
-  ask on a command its round rests on — each carry the same step: open the run's own log, see whether results
-  still come and how many fail, whether the failures share one cause, and whether what the run waits for can
-  still come at all; then let the run go on, tell the job what is wrong, or stop it. A run whose log grows and
-  whose processes burn processor time can be failing every case it runs, so the run being alive answers nothing
-  (「A command the round rests on is held to the same clock」). Two roads carry that step to whoever is told: the
-  notice's own next step, and agency's standing line in every agent's brain (`deploy/brain-holder.toml`), which
-  is what reaches a supervisor told of such a wait by the queue's standing rather than by a notice of its own.
-  `skills/bmo-agency/SKILL.md` states the same rule for whoever reads the supervisor's manual, and is none of
-  what a session is handed (`docs/supervisors.md`, 「What a turn is given」).
+  told while a job waits on a run of its own, `job-stalled`, `job-woken` and `job-run-failing`, and the overtime
+  ask on a command its round rests on, carry the run's figures; the rule for reading its log, whether results still
+  come, whether the failures share one cause and whether what the run waits for can still come, is the page's, and
+  agency's standing line in every agent's brain (`deploy/brain-holder.toml`) carries the same
+  (「A command the round rests on is held to the same clock」). `skills/bmo-agency/SKILL.md` states the same rule
+  for whoever reads the supervisor's manual, and is none of what a session is handed (`docs/supervisors.md`,
+  「What a turn is given」).
 
-### The queue's standing, and which notices carry it
+### The queue's standing, and why each item waits
 
-The queue's standing is the read of what is idle, what waits and why each waits, taken by the queue's minute pass
-and set under a notice's order. It is the dearest part of a notice and the part an orderer can usually read
-elsewhere, so it goes only where reading it is the point of the notice.
+The queue's standing is the read of what is idle, what waits and why each waits, taken by the queue's minute pass.
+No notice carries it as text: it is read from the store and `GET /queue/standing`.
 
-- **Only a notice that asks the orderer something about the queue carries it.** Its kinds stand in
-  `policy/job-notices.toml` (`[catalogue] carries`): a seat's ask (`queue-ask`), the idle agents with nothing to
-  take (`agents-unused`), an item whose queue gives no lease (`item-queue-paused`) and the items whose launch
-  cannot go out (`item-unlaunchable`, `item-agent-refused`, `item-role-unknown`, `item-no-candidate`,
-  `item-waits-for-room`). Every other notice carries its order and its next step alone — a machine's room, a job's
-  start, wait, stall, end or failure, a question, a review's check, a deployment, a registration's or a node's
-  change, an item's own move or close, a take that cannot work its items. A kind the policy names nothing carries
-  nothing, which is the safe reading of a new kind: the standing answers 「what starts next, and why not the
-  rest?」, and a notice that asks neither spends the orderer's tokens on a list they cannot act on.
-- **What it lists is what the orderer can act on,** as the minute pass last read it: the agents idle now, each with
-  its role and model; the free agents holding a job of their own that stands in the machine's turn, each named
-  with that job, its item and what it waits on (「When an agent is idle with a job of its own resting」); the free
-  agents that cannot be used now, each with its reason (「An agent that cannot be used
-  now」); and the waiting items the orderer could move, in the queue's order, the items of a queue giving no lease
-  after them, each with why it does not start — a look could not work it, one seat's open ask stands on it waiting
-  for the answer, a kept answer waits for the machine's room or a work node's checkout to free, an answer could not be taken, its
-  queue gives no lease, no checkout agency holds is of its
-  assignee, its role is none agency holds, its `agent` label
-  takes no launch, no agent of its role switched on runs its model, the machine has no room for a launch, the work
-  node checkout it must go to is not free, every seat that could take it cannot be used now (naming each with its reason),
-  every seat that could take it is at rest (naming them, and met before the busy ones, since a resting seat carries
-  no run: `docs/role-agents.md`, 「A seat at rest」), every seat that could take it is busy (naming them: the agents
-  of its role its account's launch may take, switched on, held for no named run and carrying a run at work as
-  the launch reads it, none of them a seat at rest), or it can start now on the idle agents naming them. The reasons
-  are read in that order, the first that holds being the one its line says. An idle agent and the item it could take
-  are never seen apart.
-- **An item its own orderer let wait is counted, never listed.** Where the reason is the orderer's own word — the
-  item's `waiting-why` label, said with the job service's `todo_wait`, by answering a seat's ask `wait`, or by a
-  kept wait of their own — the standing gives it no line of its own: reading that back to the one who wrote it
-  costs tokens and tells them nothing. Every such item stands counted in one line under the listed ones. The most
-  an orderer sets, agency's setting `standingMostItems`, cuts the listed items only, and the line counting what that
-  cut leaves out counts those alone. The two counts stand apart, and neither line stands where it would count
-  nothing.
-- **A notice of a kind that room has already been told says the change alone.** The standing a room is told for a
-  kind is what it has not been told yet: the first notice of a kind in a room carries it whole, and every later one
-  of that same kind in that room, while the room's run of that kind holds, carries only the lines it did not carry
-  there before — an agent that came to be idle, an item that joined the standing or moved to another reason — under
-  its own heading, or one line saying nothing moved. The run holds for `run_seconds`
-  (`policy/job-notices.toml`, `[catalogue]`) from the notice that last carried a standing to that room under that
-  kind; past it a notice carries the standing whole again, so an orderer waking after a long silence reads the queue
-  and not a trail of half-lines. A notice carrying the change alone is a shorter order, not an empty one: its own
-  data and its next step stand as ever, and a notice that carries no standing at all is untouched by this.
-- **The standing is the minute pass's,** read once each minute and carried while it is no older than its
-  freshness, agency's setting `standingFreshSeconds` (`docs/api.md`, 「settings」; five minutes unless the owner
-  sets another); a notice owed before any pass has read the queue, or once the standing is older, carries its order
-  alone. Both settings are read from the store at every minute pass and again as `PATCH /settings` changes them, so
-  a change holds from the next notice with no restart and no deployment.
-- **The reasons are kept as records,** not only said, and a record stands for every waiting item, listed or
-  counted: every minute pass writes the store's `queue_reasons` whole
-  (`docs/store.md`): one row for each waiting item and each free agent, idle or not, its reason as the standing
-  says it — an idle agent's the items it could take, one that cannot be used its reason, one at rest that it rests,
-  and one that could take no open item that it has nothing to take —, whose it is (`system`, or `orderer` for a `waiting-why` label), and since when that same reason has
-  held; a row whose subject or reason moved on is replaced. A job's own wait stands on the job as its `heldFor`.
+- **The reasons are kept as records,** and a record stands for every waiting item: every minute pass writes the
+  store's `queue_reasons` whole (`docs/store.md`): one row for each waiting item and each free agent, idle or not,
+  its reason (`policy/job-notices.toml`, `[reasons.why]`) — an idle agent's the items it could take, one that cannot
+  be used its reason, one at rest that it rests, and one that could take no open item that it has nothing to take
+  —, whose it is (`system`, or `orderer` for a `waiting-why` label), and since when that same reason has held; a
+  row whose subject or reason moved on is replaced. A job's own wait stands on the job as its `heldFor`.
   `GET /queue/standing` (`docs/api.md`, 「queue」) answers those rows as the last pass wrote them, each with its
-  reason, its source and its since. A hold a
-  person or a supervisor puts on an item takes its reason as it is set: the job service refuses a move to `held`
-  without one.
+  reason, its source and its since. A hold a person or a supervisor puts on an item takes its reason as it is set:
+  the job service refuses a move to `held` without one.
+- **An item its own orderer let wait is none the idle agents' line shares a reason with.** Where the reason is the
+  orderer's own word — the item's `waiting-why` label, said with the job service's `todo_wait`, by answering a
+  seat's ask `wait`, or by a kept wait of their own — reading it back to the one who wrote it tells them nothing.
+- **The idle agents' line ends on one reason where the waiting items share it.** The waiting items an orderer could
+  move are read in the queue's order with each reason; where they all stand under one, the line of `agents-unused`
+  ends on it (`; <reason>`), and where they differ it says none.
 
 ### An item's change is told to its orderer
 
@@ -4366,11 +4421,11 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
   question's or the agent's name, so a newer notice of the same kind replaces one still pending there, and,
   for a row of an item or a question, one event of its row, `<event>:#<number>`. The data of every order
   stands in `policy/job-notices.toml`, beside the owner's unused-agents' and the draft's orders of
-  `policy/queue-idle.toml`: an order carries that data, a short marker and the one-line next step its kind calls
-  for (「Every queue notice says its next step」), and how the queue's tools are called is the job service's and
-  agency's skills, handed with a tool's first call (「The tool brief」). The one order
-  that says how it is acted on is a job review's, whose words stand in `policy/job-review.toml`: it closes by
-  saying that its verdict is the `review_job` call alone and that nothing is written in the room's reply for it
+  `policy/queue-idle.toml`: an order is one line carrying that data (「Every queue notice is one line」), and what
+  each kind calls for, and how the queue's tools are called, is the chat's system page and the job service's and
+  agency's skills, handed with a tool's first call (「The tool brief」). The body also carries `whisper` where the
+  kind is handled without a word in the room, and `publisher` where its tag is not its kind's first word. A job
+  review's line names the check due, and its verdict is the `review_job` call alone
   (`docs/job-review.md`, 「What the orderer may do」).
 - **Every notice is owed before it is told.** A notice is first written as a row of agency's outbox, the
   store's `notices` table (`docs/store.md`), keyed by its kind, or by its kind and its room where one kind is
@@ -4386,8 +4441,8 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
   one still owed.
 - **A change written before its notice's row stays owed in the store.** Three changes are written before their
   notice's row can be, since the orderer is read between the two: a job's end, a check of a job's review coming
-  due, and a job's wait beginning. The job keeps beside them whether its end's notice is owed yet, the words its
-  due check is told with and when it came due, and when the wait it has not yet owed began (`docs/store.md`).
+  due, and a job's wait beginning. The job keeps beside them whether its end's notice is owed yet, what its
+  due check is told of and when it came due, and when the wait it has not yet owed began (`docs/store.md`).
   The sender, before each pass, owes the end of every job ended at least `noticeOweGraceSeconds` ago
   (agency's setting, two minutes unless the owner sets another) whose notice is not owed yet, the check of every job standing under review with a
   check due, none owed for its item, that came due at least that long ago, and the wait of every job still
@@ -4432,7 +4487,7 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
   transition it tells. A job's stall is owed by its turn's own watch, not by the minute pass, and its row is its
   mark: one standing for the item is not owed again.
 - **The job service's events.** In the same minute pass agency reads the job service's events as a page
-  (`GET /events` with `Accept: application/json`, `kinds` `item.created`, `item.changed`, `note.created`,
+  (`GET /events` with `Accept: application/json`, `kinds` `item.created`, `item.changed`, `item.wait-ended`, `note.created`,
   `question.created`, `question.due` and `reply.created`, past its cursor), keeping the last event's number as the settings row
   `job_events_after`. A pass with no cursor, or one the job service answers 410 because the cursor left its
   window, reads to the end and keeps the last number, telling nothing of what it passed but a commit waiting to
@@ -4456,13 +4511,13 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
 |---|---|---|---|
 | An open item a free seat of its place asks its supervisor to launch (「A free seat asks for the top item of its place」) | the orderer | instruction, kept while the ask stands open, owed again once `ask_again_seconds` passes with no answer, withdrawn once the ask is answered, lapses or the item leaves the open state | `queue-ask:<item>@<seat>` |
 | An answer to such an ask that could not be carried out, for a reason that neither the machine's room nor a checkout freeing will pass by itself (「A kept answer is carried out when the block has passed」) | the orderer | instruction, told once for each answer that fails, replacing any copy of the same ask still pending | `queue-ask:<item>@<seat>` |
-| An open item whose `model` label names a model no agent of its role, switched on, runs, or, as its launch is refused, none its launch may take, each such agent named with why | the orderer | instruction, from the minute pass, at once as the owner changes an agent, and as a launch is refused; once until the item gains a candidate or names another role or model | `item-no-candidate:<item>`, `item-no-candidate:#<item>` |
+| An open item whose `model` label names a model no agent of its role in its queue, switched on, runs, or, as its launch is refused, none its launch may take, each such agent named with why | the orderer | instruction, from the minute pass, at once as the owner changes an agent, and as a launch is refused; once until the item gains a candidate or names another role or model | `item-no-candidate:<item>`, `item-no-candidate:#<item>` |
 | An open item in a queue paused or under a hold | the orderer | instruction | `item-queue-paused:<item>`, `item-queue-paused:#<item>` |
 | An open item whose assignee is no checkout and no repository agency holds, so no launch ever takes it | the orderer | instruction | `item-unlaunchable:<item>`, `item-unlaunchable:#<item>` |
 | An open item whose `agent` label names no agent agency registers, one switched off, or one that names no road | the orderer | instruction, from the minute pass, at once as the owner changes an agent, and as a launch is refused; once for each label | `item-agent-refused:<item>`, `item-agent-refused:#<item>` |
 | An open item whose `role` label names no role agency holds | the orderer | instruction, from the minute pass, at once as the owner changes a role, and as a launch is refused; once for each label | `item-role-unknown:<item>`, `item-role-unknown:#<item>` |
 | A draft awaiting approval | the orderer | instruction | `item-awaits-approval:<item>`, `item-awaits-approval:#<item>` |
-| A held item whose `follows` or `waiting-on` label names items that have all ended: `done`, or merged and waiting only for their repositories' batch deployment | the orderer | instruction | `item-wait-ended:<item>`, `item-wait-ended:#<item>` |
+| A held item every moment its hold waits for has ended for, as the job service's `item.wait-ended` tells it: each item it waits on `done` or gone live, or dropped or merged so it never will | the orderer | instruction, from the events | `item-wait-ended:<item>`, `item-wait-ended:#<item>` |
 | An item opened by a caller other than its orderer: a draft approved, a held item opened, or an item raised open with an unattended label | the orderer | instruction, from the events | `item-opened:<item>`, `item-opened:#<item>` |
 | An item's lease taken or given back by a caller other than its orderer and no job of agency's | the orderer | instruction, from the events | `item-lease-changed:<item>`, `item-lease-changed:#<item>` |
 | An item's lease run out, the job service's sweep giving the item back to `open` | the orderer | instruction, from the events | `item-lease-expired:<item>`, `item-lease-expired:#<item>` |
@@ -4484,17 +4539,25 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
 | A job's question settled on its recommendation because its due time passed with no answer (a settling `reply.created` whose `source` is `recommendation`) | the orderer | instruction, from the events | `job-question-settled:<question>`, `job-question-settled:#<question>` |
 | A job waiting for a road, for its card or for a slot of its role | the orderer | instruction, as the wait begins and again every `waitRetellSeconds` while it waits (「A long wait is told again and raised」) | `job-waiting:<item>`, `job-waiting:#<item>` |
 | A job that has waited `waitRaiseSeconds` | the owner's private room, beside the orderer's `job-waiting` | instruction, once for each wait | `job-waiting-long:<item>`, `job-waiting-long:#<item>` |
+| A job standing under review with no turn running, owing a turn agency itself | the orderer | instruction, from the minute pass, told again every `reviewRetellSeconds` while it waits (`docs/job-review.md`, 「The checks」) | `job-review-waiting:<item>`, `job-review-waiting:#<item>` |
+| A job that has so stood `reviewRaiseSeconds` | the owner's private room, beside the orderer's `job-review-waiting` | instruction, once for each wait | `job-review-waiting-long:<item>`, `job-review-waiting-long:#<item>` |
+| A job that has so stood `reviewParkSeconds`, its checkout given up and its review parked so it holds no seat (`docs/job-review.md`, 「The checks」) | the orderer | instruction, from the minute pass, once for each wait | `job-review-held:<item>`, `job-review-held:#<item>` |
 | A job's turn first going out, the job moving from `starting` to `running` | the orderer | instruction, as the job runs | `job-started:<item>`, `job-started:#<item>` |
 | A job standing `starting` past the starting span (「A job that stays starting is told once more」) | the orderer | instruction, from the minute pass, once a job | `job-starting-long:<item>`, `job-starting-long:#<item>` |
 | A job's turn that has made no progress for the stall span while it still works (「A run's tool calls are held to a clock」) | the orderer | instruction, from the turn's own watch, told once a stall and kept until the turn makes progress again or ends | `job-stalled:<item>`, `job-stalled:#<item>` |
 | A job's program resting on a background task's notice that never went into a turn of its own, woken with agency's own words, and the same job's session ended for writing nothing after that wake (「What a round owes, read off the record」) | the orderer | instruction, from the turn's own watch, told at the wake and again at the end of the silence past it, kept until the turn ends | `job-woken:<item>`, `job-woken:#<item>` |
 | A background command a job's round rests on whose own log keeps reporting failures while the run goes (「A command the round rests on is held to the same clock」) | the orderer | instruction, from the rest's own watch, told once a command and kept until the turn ends | `job-run-failing:<item>:<task>`, `job-run-failing:#<item>` |
+| A job whose same check failed again past the policy's runs and minutes over checkouts that did not change (「A check run again over a checkout that did not change」) | the orderer | instruction, from the job's checks, standing until a checkout changes, the check passes or the turn ends | `job-looping:<item>`, `job-looping:#<item>` |
 | A job's report awaiting the one check of its review (`docs/job-review.md`, 「The checks」) | the orderer | instruction, as the report, the answer or the owner's word comes, standing until the orderer moves | `job-review:<item>`, `job-review:#<item>` |
 | A job whose work waits on the owner's question past its due time, its checkout given up (`docs/job-review.md`, 「The owner's word」) | the orderer | instruction, from the events | `job-review-parked:<item>`, `job-review-parked:#<item>` |
 | A job's end, however it came | the orderer; the private room of the ordering supervisor's account where the item names no room | instruction (`docs/api.md`, 「assignments and jobs」) | `job-ended:<item>`, `job-ended:#<item>` |
 | A job ended `failed` or `blocked`, a dead pane's among them, whose orderer is a room other than the private room of the ordering supervisor's account | that account's private room, beside the orderer's `job-ended` | instruction | `job-failed:<item>`, `job-failed:#<item>` |
 | An ended job's item still leased at the lease pass after the one that first found it so, unless its commit waits for its repository's batch deployment | the orderer | instruction, from the lease pass, told once for each lease and kept until the lease ends or the commit waits for its deployment | `job-awaits-close:<item>`, `job-awaits-close:#<item>` |
 
+- **An item's after-work memories stand on its notices.** The `job-ended`, `job-failed`, `item-closed` and
+  `deploy-live` notices carry the live memories the ordering supervisor's brain links to the item (subject type
+  `item`, key its number), or a line telling it to read them where the brain does not answer; an orderer's own
+  close is told as `item-closed` when any are linked.
 - **A job that stays starting is told once more.** A job's wait is told as it begins; one that still stands
   `starting` past the starting span (agency's setting `startingSeconds`, fifteen minutes unless the owner sets another) is told to its
   orderer once more by the minute pass, with how long it has stood and what it waits for as it stands now, or that
@@ -4547,19 +4610,16 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
   the owner's own authority (a credential, an account, money, his own files, people's data, a judgement of
   taste), or is a member's ask, and says in one line which. The mark is let
   go once the item is no longer a draft — approved, dropped or merged.
-- **A held item whose wait has ended is told to its orderer.** An item filed to start only after others is
-  held, `state` `held`, with a label naming what it waits on (`policy/job-notices.toml`, `wait_labels`:
-  `follows` and `waiting-on`), one item's number or several separated by commas. In the same minute pass
-  agency reads the job service's items with `state` `held` and, for each that carries such a label and is not
-  told yet, the items it names with `GET /items/{itemId}`. Once every one of them has ended — it stands `done`,
-  or its close merged its commit and it waits only for its repository's batch deployment (an entry of its
-  record of closes reading `waiting-batch`), since its work stands on main and only the
-  deployment, which no follower's work waits on, is left —, agency queues one instruction for its orderer,
-  carrying the item's number and title, the label, and each item it waited on with its title and state, a merged
-  one said to be merged and waiting to go live, so the orderer judges whether the follower needs it live first. Agency never lifts the hold or starts the item
-  itself: the supervisor's manual says to lift the hold and launch the item, or say in one line why not. A
-  label any part of which names no item number, or an item named that the job service does not answer for,
-  ends no wait. The mark is let go once the item is no longer held or no longer carries such a label.
+- **A held item whose wait has ended is told to its orderer.** A hold names what it waits for as data: the job
+  service's `waitsFor` on the hold, each an item and its moment, `done` or `live` (the job service's API
+  document, Items, 「What a hold waits for」). The job service settles each moment in the change that brings it
+  and, the moment the last one ends, publishes `item.wait-ended` with the held item; agency reads it among the
+  events it tells (「An item's change is told to its orderer」) and queues one instruction for the item's
+  orderer, carrying its number, title and reason and each moment with whether it came or can no longer come,
+  its item dropped or merged. No pass looks for an ended wait. Agency never lifts the hold or starts the item
+  itself: the next step says to lift the hold and launch the item, or say in one line why not, and where a
+  moment can no longer come, to hold it again on what it waits for now, open it or drop it. A hold whose
+  reason alone says what it waits for ends no wait; the standing lists it as naming nothing it waits for.
 - **An item moved under a running job is told from the lease pass.** Where the pass renewing a running job's
   lease finds the lease gone and the item not open — held, dropped, merged, or leased by another holder — it
   takes no lease and tells the orderer once for that job and that state: the job runs on an item that moved,
@@ -4667,7 +4727,11 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
     an item closed before the record — waits for the repository its `assigneeName` names. A commit the
     repository's deployment record names as running, or holds as git answers in the repository's checkout on this
     machine, is live: its entry is taken back from the item's record on the supervisors' own caller, so the item
-    says only what still waits, and a commit whose deployment cannot be read waits as its record says. The moment
+    says only what still waits, and a commit whose deployment cannot be read waits as its record says. The
+    taking back reads the items that ended as well (`done`, `dropped`, `merged`), so a verification job waiting
+    on a repository's going live is released once the commit stands live even where the item closed before it;
+    an ended item's entry is never a wait, so it starts no deployment, is told to no one and carries no change
+    on to a next repository. The moment
     of the flush is kept before the first deployment starts; a read the job service does not answer keeps
     nothing, so the next read flushes.
   - **An item's own change goes live in its order.** A record lists its repositories in the order the change
@@ -4751,9 +4815,8 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
     unit: the line the testbed writes there for an event no hook takes, `event: <name> <payload>`, a
     `deploy-failed` one telling the run as failed or rolled back by its `stage`, `reason` and `rolled_back`. A
     unit whose journal holds no such line, which is so where a hook took the event, tells nothing.
-  - **What it says.** The instruction names the repository, the commit, the unit, the outcome, the stage the
-    run stopped in (the last it entered), the reason, the last `deployJournalLines` lines (agency's setting, twenty unless the owner sets another) the unit's own
-    processes wrote to the journal, its event lines left out, and the items it carries, each with its title.
+  - **What it says.** The one line names the repository, the commit, the stage the run stopped in (the last it
+    entered), the reason, and the items it carries by their numbers.
   - **The items it carries.** The job service's items under a close whose waiting commit of that repository
     the failed commit is or holds, as git answers in the repository's checkout: the commit of the entry
     `waiting-batch` of that repository in the item's record of closes, the repository named as the record names
@@ -4860,6 +4923,11 @@ what the target's kind is, the reach 「Stopping」 above holds.
   for a work order, its job marked stopped and its run stopped, and `--why '<reason>'` because the item
   carries that reason until it is taken up again. A word that is not a target is refused before anything is
   asked.
+- **A chat turn stopped so ends `stopped`, never `failed`.** The cancellation written over the turn's run name
+  ends a turn that had no answer yet as `stopped`, which the ledger closes as such and the caller does not send
+  again. A turn cut by an interrupt, by a card taken from it, by a reset that overtook it or by a guard's cut ends
+  as its own cause says, and a stop on an `execution:` target leaves no mark on the run's name, so that turn ends
+  as it always did.
 - **`--all` stops every target the reading names**, which is the owner's "stop every agent's running
   work" asked in one call, in the order the reading stands them.
 - **It says which of the two a stop got to.** Asked is the run told to end, confirmed is the run seen
@@ -4932,3 +5000,25 @@ Launch adapters require an installed archive before opening included work. Refus
   within a few seconds, or neither gives anything, the hook hands nothing and the call goes on as it would.
 - **What it hands is read, never written:** the manual is the tool's own and the lessons are the brain's; the hook
   keeps no copy of either beyond the session's list of tools it briefed.
+
+## The step recall
+
+- **The brain's memories reach a turn step by step.** The submit hook and a hook after every tool call read the
+  situation the step stands in and call `bmo use bmo/brain_recall` with `step` true under the run's own session
+  token, so only the rows the session was not handed yet come back. Where the answer's block is not empty the hook
+  hands it to the program as added context under "Memories this step calls up:"; the submit hook joins it to the
+  context it already adds, the program reading one answer of a hook. A call that failed fires `PostToolUseFailure`
+  in place of `PostToolUse`, and the same hook stands on both.
+- **A prompt's situation** is its words, the items it names (`Item #N`) and the repositories it names (a checkout
+  of one), the working directory's origin where the session names none, and the concept `background work finished`
+  for a background task's notice. What is named is kept for the session in the place, each kind until a prompt
+  names it anew.
+- **A call's situation** is the tool's name and its short input values, a shell command's first two words, which
+  are also its concept, the top folders of a file it names and the first line of a failure's error, about what the
+  prompts named.
+- **Nothing is asked** for a subagent's call, whose context is its own, for an interrupted call, where the words are
+  those the session last asked by, or where the program holds no session token. Words are cut to 4,000 characters,
+  a value shaped as a secret written as `[redacted]`.
+- **The step recall never stands in a turn's way:** a brain or a tool host that does not answer within a few
+  seconds hands nothing. A supervisor's `loopRecallOn` switches it off (`docs/supervisors.md`, 「Its settings」):
+  the brain's tool then answers an empty block without asking the brain.

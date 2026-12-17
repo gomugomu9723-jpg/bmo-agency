@@ -46,9 +46,10 @@ the running screen, fix what the sweep finds in the same pass, and write the swe
 
 - `--unfinished` is only for what this job's hands could not reach. Closing without it is the ordinary ending;
   it is never a record of what you did not do or a check you did not make.
-- Number the strands, one to a line, each opened with `비모 몫:` (host work no repository's service owns — a
-  machine or OS setting, a mount, a backup, the router — with its exact steps) or `주인 몫:` (the one thing only
-  the owner holds, from the trailer's list). A strand with neither mark, or a `주인 몫:` that reads as host
+- Number the strands, one to a line, each opened with `감독자 몫:` (host work no repository's service owns — a
+  machine or OS setting, a mount, a backup, the router — with its exact steps, which the supervisor does) or
+  `요청자 몫:` (the one thing only the person who asked holds, from the trailer's list). A strand with neither
+  mark, or a `요청자 몫:` that reads as host
   work, is refused.
 - An improvement is never a strand: make it. Work a repository's own domain covers is done here or said in the
   report's Left part as a fact.
@@ -93,12 +94,12 @@ voice and never addressed to the owner. It opens on the summary with nothing bef
 separated by blank lines:
 
 1. The summary: two or three sentences on what the job did, the result first in the asker's words, the item
-   named by number and title; a document filed in the 아카이브 comes first as its link.
+   named as `Job#N` with its title; a document filed in the 아카이브 comes first as its link.
 2. The detail: paragraphs headed Fixed, Checked, Left, Blocked, each listing in numbered lines. Checked holds
    values and outcomes; Left holds only facts the next reader needs and what no job can reach now.
 3. The conclusion: one line of counts joined with · dots, under 200 characters.
 
-    Item #59 Job report shape fixed: the worker's instructions now set the three paragraphs.
+    Job#59 Job report shape fixed: the worker's instructions now set the three paragraphs.
 
     Fixed
     1. Added the three-paragraph shape and an example to the worker's instructions.
@@ -109,3 +110,8 @@ separated by blank lines:
     1 done · 0 left · 600 tests passed · 4 documents changed
 
 A job that could not do its work still reports in this shape.
+
+An investigation reports its plan in this shape's place: the summary; one paragraph headed Plan holding the to-do
+list numbered in the order the coder carries it out, each step with what changes, where, its ground and the test
+that shows it holds, one Plan paragraph for each part where the work is divided; Blocked for what could not be
+confirmed, with why; and the line of counts. It has no Left, since nothing is handed on to find out.

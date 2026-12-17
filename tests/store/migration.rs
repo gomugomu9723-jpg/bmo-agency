@@ -6,16 +6,20 @@
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;
 use store::migration::{
-  ACCOUNT_NAMES_PER_OWNER, ACCOUNT_PROVIDERS, AGENT_DECLARATIONS, AGENT_FALLBACKS, AGENT_KIND, AGENT_LABEL,
-  AGENT_LABELS, AGENT_NAMED_ONLY, BASELINE, BEFORE, BUILTIN_HOLDS, CARD_WINDOW, CATALOGUE_GITHUB,
-  CATALOGUE_PIECES, CUSTOM_PROVIDER_OWNERS, CUSTOM_PROVIDERS, DECLARATION_EDITABLE, DECLARATION_TERMS,
-  FRONT_TABLES_GONE, JOB_CLOSE_MERGED, JOB_END_CAUSE, JOB_HELD_KIND, JOB_ORDERED_BY, JOB_STANDING_ROAD,
-  JOB_START_TOLD, MIGRATIONS_TABLE, Migrator, NODE_OWNERS, OWN_ROOMS, OWN_TABLES, OWNER_RELATIONS,
-  OWNERSHIP, PLATFORM_SUPERVISORS, POST_BASELINE, PROMPT_FOLLOWS_RELEASE, QUEUE_NOTICES, QUEUE_TAKE,
-  REPOSITORY_HOST, REVIEW_WAITS, ROAD_ACCOUNTS, ROLE_BUNDLES_GIVEN, ROLE_DECLARER, RUN_STAGE,
-  RUN_TOOLS_RECOUNTED, SEAT_PLACE, SEAT_UNITS, SUBJECT_SETTINGS, SUPERVISOR_ACCOUNTS, SUPERVISOR_NAME_TAG,
-  SUPERVISOR_RESEARCH_ROAD, SUPERVISORS_NO_UNIT, SUPPORT_PATHS, SUPPORT_PER_LAUNCH,
-  TRANSLITERATOR_OWN_ROAD, UNIT_REACH, USAGE_SOURCES,
+  ACCOUNT_NAMES_PER_OWNER, ACCOUNT_PROVIDERS, AGENT_COPIED_FROM, AGENT_DECLARATIONS, AGENT_FALLBACKS,
+  AGENT_KIND, AGENT_LABEL, AGENT_LABELS, AGENT_NAMED_ONLY, AGENT_PROJECT_USE, BASELINE, BEFORE,
+  BUILTIN_HOLDS, CARD_WINDOW, CATALOGUE_GITHUB, CATALOGUE_PIECES, CUSTOM_PROVIDER_HEADERS,
+  CUSTOM_PROVIDER_OWNERS, CUSTOM_PROVIDERS, DECLARATION_DECLARED_BY, DECLARATION_EDITABLE,
+  DECLARATION_TERMS, FRONT_TABLES_GONE, JOB_CLOSE_MERGED, JOB_END_CAUSE, JOB_HELD_KIND, JOB_LINE_STAGE,
+  JOB_ORDERED_BY, JOB_RESUMED_FROM, JOB_REVIEW_LIVE_CHECKS, JOB_REVIEW_NODES, JOB_REVIEW_PARTS,
+  JOB_STAGE_SEATS, JOB_STAGE_TAKEN, JOB_STANDING_ROAD, JOB_START_TOLD, JOB_WORD_TOLD, MIGRATIONS_TABLE,
+  Migrator, NODE_OWNERS, OWN_ROOMS, OWN_TABLES, OWNER_RELATIONS, OWNERSHIP, PIPELINES,
+  PLATFORM_SUPERVISORS, POST_BASELINE, PROMPT_FOLLOWS_RELEASE, QUEUE_NOTICES, QUEUE_TAKE,
+  REGISTERED_MODEL_RERANKER, REPOSITORY_HOST, REVIEW_WAIT_CLOCK, REVIEW_WAITS, ROAD_ACCOUNTS,
+  ROLE_BUNDLES_GIVEN, ROLE_DECLARER, RUN_STAGE, RUN_TOOLS_RECOUNTED, SEAT_PLACE, SEAT_UNITS,
+  SUBJECT_SETTINGS, SUPERVISOR_ACCOUNTS, SUPERVISOR_LOOP_RECALL, SUPERVISOR_NAME_TAG,
+  SUPERVISOR_RESEARCH_ROAD, SUPERVISOR_ROAD_IN_USE, SUPERVISORS_NO_UNIT, SUPPORT_PATHS, SUPPORT_PER_LAUNCH,
+  THINKING_BUDGET, TRANSLITERATOR_OWN_ROAD, UNIT_REACH, USAGE_SOURCES,
 };
 
 use crate::support::scratch::Scratch;
@@ -67,6 +71,8 @@ const JOB_STANDING_ROAD_SQL: &str = include_str!("../../crates/store/src/migrati
 const OWN_ROOMS_SQL: &str = include_str!("../../crates/store/src/migration/own_rooms.sql");
 const SUPERVISOR_RESEARCH_ROAD_SQL: &str =
   include_str!("../../crates/store/src/migration/supervisor_research_road.sql");
+const SUPERVISOR_ROAD_IN_USE_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_road_in_use.sql");
 const RUN_TOOLS_RECOUNTED_SQL: &str =
   include_str!("../../crates/store/src/migration/run_tools_recounted.sql");
 const SUPPORT_PATHS_SQL: &str = include_str!("../../crates/store/src/migration/support_paths.sql");
@@ -83,6 +89,28 @@ const ACCOUNT_PROVIDERS_SQL: &str = include_str!("../../crates/store/src/migrati
 const BUILTIN_HOLDS_SQL: &str = include_str!("../../crates/store/src/migration/builtin_holds.sql");
 const ROLE_BUNDLES_GIVEN_SQL: &str =
   include_str!("../../crates/store/src/migration/role_bundles_given.sql");
+const CUSTOM_PROVIDER_HEADERS_SQL: &str =
+  include_str!("../../crates/store/src/migration/custom_provider_headers.sql");
+const JOB_STAGE_SEATS_SQL: &str = include_str!("../../crates/store/src/migration/job_stage_seats.sql");
+const THINKING_BUDGET_SQL: &str = include_str!("../../crates/store/src/migration/thinking_budget.sql");
+const JOB_REVIEW_PARTS_SQL: &str = include_str!("../../crates/store/src/migration/job_review_parts.sql");
+const JOB_REVIEW_NODES_SQL: &str = include_str!("../../crates/store/src/migration/job_review_nodes.sql");
+const PIPELINES_SQL: &str = include_str!("../../crates/store/src/migration/pipelines.sql");
+const AGENT_PROJECT_USE_SQL: &str = include_str!("../../crates/store/src/migration/agent_project_use.sql");
+const DECLARATION_DECLARED_BY_SQL: &str =
+  include_str!("../../crates/store/src/migration/declaration_declared_by.sql");
+const REVIEW_WAIT_CLOCK_SQL: &str = include_str!("../../crates/store/src/migration/review_wait_clock.sql");
+const JOB_STAGE_TAKEN_SQL: &str = include_str!("../../crates/store/src/migration/job_stage_taken.sql");
+const JOB_RESUMED_FROM_SQL: &str = include_str!("../../crates/store/src/migration/job_resumed_from.sql");
+const JOB_WORD_TOLD_SQL: &str = include_str!("../../crates/store/src/migration/job_word_told.sql");
+const JOB_REVIEW_LIVE_CHECKS_SQL: &str =
+  include_str!("../../crates/store/src/migration/job_review_live_checks.sql");
+const JOB_LINE_STAGE_SQL: &str = include_str!("../../crates/store/src/migration/job_line_stage.sql");
+const AGENT_COPIED_FROM_SQL: &str = include_str!("../../crates/store/src/migration/agent_copied_from.sql");
+const SUPERVISOR_LOOP_RECALL_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_loop_recall.sql");
+const REGISTERED_MODEL_RERANKER_SQL: &str =
+  include_str!("../../crates/store/src/migration/registered_model_reranker.sql");
 
 async fn tables(scratch: &Scratch) -> Vec<String> {
   let rows = store::all(
@@ -179,7 +207,10 @@ async fn the_columns_carried_beyond_a_tables_first_shape_stand_after_its_row_id(
     ]
   );
   let settings = columns("supervisor_settings").await;
-  assert_eq!(settings[settings.len() - 3..], ["saved_settings", "brain_on", "tools_allowed"]);
+  assert_eq!(
+    settings[settings.len() - 4..],
+    ["saved_settings", "brain_on", "tools_allowed", "loop_recall_on"]
+  );
   let room_sessions = columns("room_sessions").await;
   assert_eq!(
     room_sessions[room_sessions.len() - 4..],
@@ -340,6 +371,24 @@ fn every_run() -> Vec<String> {
       CUSTOM_PROVIDER_OWNERS.to_owned(),
       ACCOUNT_PROVIDERS.to_owned(),
       ROLE_BUNDLES_GIVEN.to_owned(),
+      CUSTOM_PROVIDER_HEADERS.to_owned(),
+      JOB_STAGE_SEATS.to_owned(),
+      THINKING_BUDGET.to_owned(),
+      JOB_REVIEW_PARTS.to_owned(),
+      REVIEW_WAIT_CLOCK.to_owned(),
+      JOB_STAGE_TAKEN.to_owned(),
+      JOB_RESUMED_FROM.to_owned(),
+      JOB_WORD_TOLD.to_owned(),
+      JOB_REVIEW_LIVE_CHECKS.to_owned(),
+      SUPERVISOR_ROAD_IN_USE.to_owned(),
+      JOB_LINE_STAGE.to_owned(),
+      AGENT_COPIED_FROM.to_owned(),
+      SUPERVISOR_LOOP_RECALL.to_owned(),
+      REGISTERED_MODEL_RERANKER.to_owned(),
+      JOB_REVIEW_NODES.to_owned(),
+      DECLARATION_DECLARED_BY.to_owned(),
+      PIPELINES.to_owned(),
+      AGENT_PROJECT_USE.to_owned(),
     ])
     .collect()
 }
@@ -424,6 +473,24 @@ async fn a_blank_database_gets_the_baseline_and_every_migration_made_since() {
   laid.db().execute_unprepared(CUSTOM_PROVIDER_OWNERS_SQL).await.unwrap();
   laid.db().execute_unprepared(ACCOUNT_PROVIDERS_SQL).await.unwrap();
   laid.db().execute_unprepared(ROLE_BUNDLES_GIVEN_SQL).await.unwrap();
+  laid.db().execute_unprepared(CUSTOM_PROVIDER_HEADERS_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_STAGE_SEATS_SQL).await.unwrap();
+  laid.db().execute_unprepared(THINKING_BUDGET_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_REVIEW_PARTS_SQL).await.unwrap();
+  laid.db().execute_unprepared(REVIEW_WAIT_CLOCK_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_STAGE_TAKEN_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_RESUMED_FROM_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_WORD_TOLD_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_REVIEW_LIVE_CHECKS_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_ROAD_IN_USE_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_LINE_STAGE_SQL).await.unwrap();
+  laid.db().execute_unprepared(AGENT_COPIED_FROM_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_LOOP_RECALL_SQL).await.unwrap();
+  laid.db().execute_unprepared(REGISTERED_MODEL_RERANKER_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_REVIEW_NODES_SQL).await.unwrap();
+  laid.db().execute_unprepared(DECLARATION_DECLARED_BY_SQL).await.unwrap();
+  laid.db().execute_unprepared(PIPELINES_SQL).await.unwrap();
+  laid.db().execute_unprepared(AGENT_PROJECT_USE_SQL).await.unwrap();
 
   assert_eq!(shape(migrated.db()).await, shape(laid.db()).await);
   assert_eq!(recorded(migrated.db()).await, every_run());
@@ -681,6 +748,48 @@ async fn the_run_tools_migration_counts_again_a_nought_that_counted_none_of_its_
     )
     .await,
     ["1 2", "2 0", "3 2", "4 none", "5 0"]
+  );
+}
+
+// "a job's line filed before the stage stood takes the stage of the ledger's run whose unit and span hold it"
+#[tokio::test]
+async fn the_job_line_stage_migration_stamps_each_job_line_with_the_stage_of_the_run_that_wrote_it() {
+  let scratch = Scratch::new().await;
+  let db = scratch.db();
+
+  db.execute_unprepared(
+    r#"ALTER TABLE "agent_log" DROP COLUMN "stage";
+       INSERT INTO "runs" ("id", "agent", "work_unit", "depth", "started_at", "finished_at", "stage") VALUES
+         (1, 'repo', 'job-1', 0, 100, 200, 1),
+         (2, 'repo', 'job-1', 0, 300, 400, 2),
+         (3, 'repo', 'job-1', 0, 500, 600, 1),
+         (4, 'repo', 'job-2', 0, 100, 200, NULL);
+       INSERT INTO "agent_log" ("agent", "run", "at", "kind", "text", "job_id") VALUES
+         ('seat-1', 'job-1', 150, 'text', 'first stage', 1),
+         ('seat-1', 'job-1', 250, 'text', 'between turns', 1),
+         ('seat-1', 'job-1', 350, 'text', 'second stage', 1),
+         ('seat-1', 'job-1', 550, 'text', 'first stage again', 1),
+         ('seat-1', 'job-1', 160, 'text', 'no job''s line', NULL),
+         ('seat-1', 'job-2', 150, 'text', 'a run of no stage', 2)"#,
+  )
+  .await
+  .unwrap();
+  db.execute_unprepared(JOB_LINE_STAGE_SQL).await.unwrap();
+
+  assert_eq!(
+    texts(
+      db,
+      r#"SELECT "text" || ': ' || COALESCE("stage"::text, 'none') AS "text" FROM "agent_log" ORDER BY "id""#
+    )
+    .await,
+    [
+      "first stage: 1",
+      "between turns: none",
+      "second stage: 2",
+      "first stage again: 1",
+      "no job's line: none",
+      "a run of no stage: none"
+    ]
   );
 }
 

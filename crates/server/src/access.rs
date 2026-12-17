@@ -1,22 +1,23 @@
-//! Whose rows a call changes on the agent management routes (docs/api.md, 「Who a caller acts for」). A caller
-//! carrying no `Owner-Key` is the deployment's own, the platform's call, and keeps every row. A caller carrying a
-//! key is the person it names, whatever its `Owner-Role`, and what they may change is the account service's
-//! relations' word (`crate::relations`): a row filed under an account they edit where they hold `editor` on it, which
-//! its owner holds; a row no one owns, and the roles, the platform's presets, where they stand `admin` on the
-//! platform; a unit's row where the authority says they head the unit (`crate::organisation::heads`). What they add
+//! Whose rows a call changes on the agent management routes (docs/api.md, 「Who a caller acts for」). A run's
+//! program calling by its session token is the account of the supervisor it belongs to. Any other caller
+//! carrying no `Owner-Key` is a service of the deployment (its key judged by the route's door), and keeps every
+//! row. A caller carrying a key is the person it names, whatever its `Owner-Role`, and what they may change is the
+//! account service's relations' word (`crate::relations`): a row filed under an account they edit where they hold
+//! `editor` on it, which its owner holds; a row no one owns, and the roles, the platform's presets, where they
+//! stand `admin` on the platform; a unit's row where the authority says they head the unit (`crate::organisation::heads`). What they add
 //! is filed under their own account. A holder's work stands only on a repository its account edits
 //! (「works_on」).
 
 use axum::http::{Method, StatusCode};
 
-use crate::control::{Call, Refused};
+use crate::control::{Bearer, Call, Refused, forbidden};
 use crate::places::Ground;
 use crate::relations::Kind;
 
 /// One part of agent management: a kind of route, and the console section of the tab that holds it (the web's
 /// `docs/accounts.md`, 「Console sections」). A role's agents stand under the roles section with the roles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
+pub(crate) enum Part {
   Supervisors,
   Roles,
   RoleAgents,
@@ -121,8 +122,12 @@ pub struct Owning {
 }
 
 /// The ownership a call's change needs judged (docs/api.md, 「Who a caller acts for」), none for a read, a route of
-/// another kind or the platform's own call, which names no key and no role.
+/// another kind, the platform's own call, which names no key and no role, or a run's, whose route judges it.
 pub fn owning(call: &Call, method: &Method, path: &str) -> Option<Owning> {
+  if matches!(call.bearer(), Bearer::Run { .. }) {
+    return None;
+  }
+
   let part = Part::of(path)?;
   let named =
     |header: &str| call.header(header).map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
@@ -148,31 +153,41 @@ pub fn owning(call: &Call, method: &Method, path: &str) -> Option<Owning> {
 pub async fn judge(owning: Owning) -> Result<(), Refused> {
   let acting = Acting::keyed(owning.key.as_deref(), owning.role.as_deref())?;
 
-  if owning.part == Part::Repositories {
-    crate::organisation::repositories::may_manage(&owning.ground, acting).await?;
+  judge_as(&owning.ground, acting, owning.part, owning.name).await
+}
 
-    if let Some(name) = &owning.name
-      && let Some(held) = crate::repositories::named(&owning.ground.db, name).await?
+/// 「judge」 for a caller already named: whether `acting` may change the row of `part` that `name` names.
+pub(crate) async fn judge_as(
+  ground: &Ground,
+  acting: Acting,
+  part: Part,
+  name: Option<String>,
+) -> Result<(), Refused> {
+  if part == Part::Repositories {
+    crate::organisation::repositories::may_manage(ground, acting).await?;
+
+    if let Some(name) = &name
+      && let Some(held) = crate::repositories::named(&ground.db, name).await?
       && let Some(unit) = held.owner_unit
     {
-      return crate::organisation::repositories::heads(&owning.ground, acting, unit, name).await;
+      return crate::organisation::repositories::heads(ground, acting, unit, name).await;
     }
   }
 
-  match owning.part.row(&owning.ground, owning.name).await? {
+  match part.row(ground, name).await? {
     // A row a unit owns is its heads' alone, the chain's answer of who writes the unit's link; the same rule a
     // unit's repository stands on.
     Row::Owned(kind, _, name, _, Some(unit)) => {
-      if crate::organisation::resources::heads(&owning.ground, acting, unit).await? {
+      if crate::organisation::resources::heads(ground, acting, unit).await? {
         Ok(())
       } else {
         Err(crate::organisation::resources::refused(unit, &format!("the {kind} {name}")))
       }
     }
     Row::Owned(what, kind, name, owner, None) => {
-      acting.may_change(&owning.ground, owner, &kind.object(&name), &format!("the {what} {name}")).await
+      acting.may_change(ground, owner, &kind.object(&name), &format!("the {what} {name}")).await
     }
-    Row::Platform if acting.with_platform(&owning.ground).await? => Ok(()),
+    Row::Platform if acting.with_platform(ground).await? => Ok(()),
     Row::Platform => Err(forbidden(
       "The signed-in person may not change a role: the roles are the platform's presets, changed by a platform \
        administrator"
@@ -182,16 +197,11 @@ pub async fn judge(owning: Owning) -> Result<(), Refused> {
   }
 }
 
-/// A member's refusal, saying what was asked and why.
-fn forbidden(error: String) -> Refused {
-  Refused::new(StatusCode::FORBIDDEN, error).with_code("forbidden")
-}
-
-/// Whether work held by an account may stand on a repository (docs/api.md, 「assignments and jobs」): a holder of an
-/// account where the relations answer it `editor` on the repository, or, on one filed under no account, `admin` on
-/// the platform; a holder of no account, the platform's own work, on one filed under no account alone. Refused 403
-/// `foreign-repository` naming the repository otherwise; a repository the store does not hold is its route's to
-/// answer.
+/// Whether work held by an account may stand on a repository (docs/api.md, 「assignments and jobs」): a holder's
+/// the account service's relations answer `editor` on it, which its owner holds by the owner relation agency
+/// writes and a platform administrator holds on every one. Work of no account stands on none, and a repository no
+/// person and no unit owns takes no work. Refused 403 `foreign-repository` naming the repository otherwise; a
+/// repository the store does not hold is its route's to answer.
 pub async fn works_on(ground: &Ground, account: Option<i64>, repository: &str) -> Result<(), Refused> {
   let Some(held) = crate::repositories::named(&ground.db, repository).await? else {
     return Ok(());
@@ -201,17 +211,19 @@ pub async fn works_on(ground: &Ground, account: Option<i64>, repository: &str) -
     return crate::organisation::repositories::works_on_unit(ground, account, unit, repository).await;
   }
 
-  if same_side(ground, account, held.owner_account, &Kind::Repository.object(repository)).await? {
+  if let (Some(_), Some(user)) = (held.owner_account, account)
+    && crate::relations::may_edit(ground, user, &Kind::Repository.object(repository)).await?
+  {
     return Ok(());
   }
 
   let whose = match held.owner_account {
     Some(_) => "another account's",
-    None => "the platform's",
+    None => "owned by no one",
   };
   let holder = match account {
     Some(account) => format!("account {account}'s"),
-    None => "the platform's".to_owned(),
+    None => "no account's".to_owned(),
   };
 
   Err(
@@ -223,40 +235,48 @@ pub async fn works_on(ground: &Ground, account: Option<i64>, repository: &str) -
   )
 }
 
-/// Whether a holder's account may work on an object filed under `owner`: a holder of no account on what no account
-/// owns alone, and a person as the relations answer (`Acting::may_change`).
-async fn same_side(
-  ground: &Ground,
-  account: Option<i64>,
-  owner: Option<i64>,
-  object: &str,
-) -> Result<bool, Refused> {
-  match account {
-    None => Ok(owner.is_none()),
-    Some(user) => Ok(crate::relations::may_edit(ground, user, object).await?),
-  }
-}
-
-/// Whom a call acts for (docs/api.md, 「Who a caller acts for」): the platform — the deployment's own caller
-/// carrying no key — on every row; or a person, on what the account service's relations let them reach. A person's
-/// standing is never read from `Owner-Role`.
+/// Whom a call acts for (docs/api.md, 「Who a caller acts for」): the calling service, a unit or process of the
+/// deployment that names no person, on the rows its key holds the route's door for; or a person, on what the account
+/// service's relations let them reach. A call is the service's only after the front judged its bearer: the control
+/// token, or a key that holds `editor` or `viewer` on the route's door (`crate::designed`). A run's session token
+/// is never the service's. A person's standing is never read from `Owner-Role`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Acting {
   Person(i64),
-  Platform,
+  Service,
 }
 
 impl Acting {
-  /// Whom the call acts for, or the refusal of a key that names no user id.
+  /// Whom the call acts for: a run's program, the account of the supervisor it belongs to, whatever headers it
+  /// sends; any other caller as its headers name (「keyed」).
   pub fn of(call: &Call) -> impl Future<Output = Result<Self, Refused>> + Send + 'static {
-    let acting = Self::keyed(call.header("owner-key").as_deref(), call.header("owner-role").as_deref());
+    let keyed = match call.bearer() {
+      Bearer::Run { holder, .. } => Err((holder.clone(), call.shared_ground())),
+      Bearer::Control | Bearer::Caller { .. } => {
+        Ok(Self::keyed(call.header("owner-key").as_deref(), call.header("owner-role").as_deref()))
+      }
+    };
 
-    async move { acting }
+    async move {
+      match keyed {
+        Ok(acting) => acting,
+        Err((holder, ground)) => crate::run_acting::supervisor_account(&ground, &holder)
+          .await?
+          .map(Self::Person)
+          .ok_or_else(|| {
+            Refused::new(
+              StatusCode::FORBIDDEN,
+              "Only a supervisor of an account may do this with a session token",
+            )
+            .with_code("run-withheld")
+          }),
+      }
+    }
   }
 
-  /// Whom a call carrying `key` and `role` acts for: the platform where it carries neither; else the person the key
-  /// names. A call naming a role and no key is a console login naming no user, which `Owner-Role` alone never makes
-  /// the platform, and is refused.
+  /// Whom a call carrying `key` and `role` acts for: the calling service where it carries neither; else the person the
+  /// key names. A call naming a role and no key is a console login naming no user, which `Owner-Role` alone never
+  /// makes the service, and is refused.
   pub fn keyed(key: Option<&str>, role: Option<&str>) -> Result<Self, Refused> {
     let named = |text: Option<&str>| text.map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned);
     let unnamed = || {
@@ -265,7 +285,7 @@ impl Acting {
     };
 
     match (named(key), named(role)) {
-      (None, None) => Ok(Self::Platform),
+      (None, None) => Ok(Self::Service),
       (Some(key), _) => key.parse::<i64>().map(Self::Person).map_err(|_| unnamed()),
       (None, Some(_)) => Err(unnamed()),
     }
@@ -275,7 +295,7 @@ impl Acting {
   /// the platform, and a person the relations answer `admin` on the platform.
   pub async fn with_platform(self, ground: &Ground) -> Result<bool, Refused> {
     match self {
-      Self::Platform => Ok(true),
+      Self::Service => Ok(true),
       Self::Person(user) => Ok(crate::relations::is_admin(ground, user).await?),
     }
   }
@@ -325,11 +345,11 @@ impl Acting {
     }
   }
 
-  /// The person the call acts for; none for the platform.
+  /// The person the call acts for; none for the calling service.
   pub fn person(self) -> Option<i64> {
     match self {
       Self::Person(user) => Some(user),
-      Self::Platform => None,
+      Self::Service => None,
     }
   }
 }

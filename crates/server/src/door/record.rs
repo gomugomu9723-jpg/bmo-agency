@@ -365,7 +365,8 @@ fn kind(record: &Value) -> Option<&str> {
   text_of(record, "type")
 }
 
-fn blocks_of(record: &Value) -> &[Value] {
+// The content blocks of a record's message.
+pub(super) fn blocks_of(record: &Value) -> &[Value] {
   record.pointer("/message/content").and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
@@ -797,21 +798,34 @@ pub fn ended_on_error(records: &[Value], from: usize) -> bool {
       .is_some_and(|last| is_true(last, "isApiErrorMessage"))
 }
 
-/// Whether the turn begun at `from` stands on the program's own error with nothing after it: the last line of
-/// the conversation is an error the program wrote in the answer's place. A program at rest on such a line has
-/// ended the turn even where it writes no closing line, as on a full window, where it opens its own choice of
-/// what to do next instead.
+/// Whether the turn begun at `from` stands on the program's own error with nothing after it: the last line
+/// of the conversation is an error the program wrote in the answer's place. A program at rest on such a
+/// line has ended the turn even where it writes no closing line, as on a full window, where it opens its
+/// own choice of what to do next instead. What the program writes beside the conversation — its own
+/// bookkeeping, a background task's notice it took up as a line, a tool's answer with no words of anyone's
+/// — says nothing after the error: the reading goes back past them to the last word of the conversation.
 pub fn rests_on_error(records: &[Value], from: usize) -> bool {
   records
     .get(from..)
     .unwrap_or_default()
     .iter()
     .rev()
-    .find(|record| {
-      matches!(kind(record), Some("user" | "assistant" | "queue-operation"))
-        && !is_true(record, "isSidechain")
+    .filter(|record| !is_true(record, "isSidechain"))
+    .find_map(|record| match kind(record) {
+      Some("assistant") => Some(is_true(record, "isApiErrorMessage")),
+      Some("user") if speaks_a_word(record) => Some(false),
+      _ => None,
     })
-    .is_some_and(|last| kind(last) == Some("assistant") && is_true(last, "isApiErrorMessage"))
+    .unwrap_or(false)
+}
+
+// Whether a user line is a word of the conversation rather than what the program wrote beside it: not a
+// background task's notice it took up as a line of its own, and not a tool's answer with nothing of
+// anyone's beside it.
+fn speaks_a_word(record: &Value) -> bool {
+  let spoken = spoken_text(record);
+
+  !spoken.trim().is_empty() && !spoken.trim_start().starts_with(NOTICE_MARK)
 }
 
 /// The error a turn come back to rest ended on, with its kind, out of its reading and the failure its place
@@ -967,6 +981,11 @@ fn whitespace() -> &'static Regex {
   static PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("a fixed pattern"));
 
   &PATTERN
+}
+
+/// Whether a call's answer announces a background launch rather than the end of what the call ran.
+pub(crate) fn announces_launch(answer: &str) -> bool {
+  launch_in(answer).is_some()
 }
 
 // A background launch a call's answer announces, and the task it now runs as where the answer names one.
@@ -1231,10 +1250,10 @@ fn left_going(records: &[Value], from: usize) -> (Vec<LiveTask>, Vec<RunWorkflow
 }
 
 /// Whether a subagent or a workflow the record launched in the background is still going: launched by a call
-/// answered at once with the line saying it now runs in the background, and no notice after it naming that call
-/// with the status it ended on. Its notice opens a turn of the program's own once it ends, which a round read
-/// with notices joined owes (docs/agent-control.md, 「What a round owes, read off the record」). A shell put in the
-/// background is none of them: [`shells_left`] reads those.
+/// answered at once with the line saying it now runs in the background, and no notice after it of its task or
+/// that call with the status it ended on. Its notice opens a turn of the program's own once it ends, which a
+/// round read with notices joined owes (docs/agent-control.md, 「What a round owes, read off the record」). A
+/// shell put in the background is none of them: [`shells_left`] reads those.
 pub fn branches_going(records: &[Value]) -> bool {
   let mut launched: Vec<String> = vec![];
   let mut calls = CallsByTask::default();
@@ -1275,9 +1294,9 @@ pub fn branches_going(records: &[Value]) -> bool {
   launched.iter().any(|id| !ended.contains(id))
 }
 
-// The calls a record launched in the background, by the task each launch named, so that a notice naming its task
-// alone finds its call: a subagent's notices name only the task once it has been resumed or has stopped with
-// work of its own, as Claude Code writes them.
+// The calls a record launched in the background, by the task each launch named, so that a notice finds its
+// launch by its task: a resumed subagent's notice names the call that resumed it, and one of a subagent that
+// stopped with work of its own may name no call, as Claude Code writes them.
 #[derive(Default)]
 struct CallsByTask(HashMap<String, String>);
 
@@ -1295,12 +1314,13 @@ impl CallsByTask {
     true
   }
 
-  // The call a notice's body names: its own call where it names one, else the call that launched its task.
+  // The call a notice's body belongs to: the one that launched its task, else the one it names.
   fn named(&self, body: &str) -> Option<String> {
     static TASK: LazyLock<Regex> = LazyLock::new(|| tag("task-id"));
 
-    tagged(body, call_tag())
-      .or_else(|| tagged(body, &TASK).and_then(|task| self.0.get(task.trim()).cloned()))
+    tagged(body, &TASK)
+      .and_then(|task| self.0.get(task.trim()).cloned())
+      .or_else(|| tagged(body, call_tag()))
   }
 }
 
@@ -1328,6 +1348,7 @@ pub fn background_going(records: &[Value]) -> bool {
 pub struct ShellLeft {
   pub task: String,
   pub command: String,
+  pub description: Option<String>,
   pub at: i64,
 }
 
@@ -1336,7 +1357,7 @@ pub struct ShellLeft {
 /// status it ended on, or the program's own stop of that task, which may end it with no notice.
 pub fn shells_left(records: &[Value]) -> Vec<ShellLeft> {
   static TASK: LazyLock<Regex> = LazyLock::new(|| tag("task-id"));
-  let mut called: HashMap<String, (String, i64)> = HashMap::new();
+  let mut called: HashMap<String, (String, Option<String>, i64)> = HashMap::new();
   let mut launched: IndexMap<String, ShellLeft> = IndexMap::new();
   let mut ended: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -1351,7 +1372,14 @@ pub fn shells_left(records: &[Value]) -> Vec<ShellLeft> {
         && let (Some(id), Some(command)) =
           (text_of(block, "id"), block.get("input").and_then(|input| text_of(input, "command")))
       {
-        called.insert(id.to_owned(), (command.to_owned(), at));
+        let described = block
+          .get("input")
+          .and_then(|input| text_of(input, "description"))
+          .map(str::trim)
+          .filter(|said| !said.is_empty())
+          .map(str::to_owned);
+
+        called.insert(id.to_owned(), (command.to_owned(), described, at));
       }
 
       if text_of(block, "type") == Some("tool_use")
@@ -1366,7 +1394,8 @@ pub fn shells_left(records: &[Value]) -> Vec<ShellLeft> {
       }
 
       if text_of(block, "type") == Some("tool_result")
-        && let Some((command, at)) = text_of(block, "tool_use_id").and_then(|id| called.get(id))
+        && let Some((command, description, at)) =
+          text_of(block, "tool_use_id").and_then(|id| called.get(id))
         && let answer = result_text(block)
         && let Some(task) = launch_in(&answer).and_then(|launch| launch.task)
       {
@@ -1377,6 +1406,7 @@ pub fn shells_left(records: &[Value]) -> Vec<ShellLeft> {
           ShellLeft {
             task,
             command: command.clone(),
+            description: description.clone(),
             at: *at,
           },
         );

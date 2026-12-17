@@ -7,11 +7,13 @@ use std::sync::Mutex;
 use agency_server::peers::Asking;
 use agency_server::peers::node::{HubReach, NodeRow, NodeService};
 use agency_server::watches::links::{
-  LinkUnits, Roots, Skipped, deployed_commit, link_unit, loopback_port, mark_place_node, mark_place_on,
-  node_path, place_node, program_records, project_dir, settle, withdraw_lent,
+  LinkUnits, Roots, Skipped, deployed_commit, link_unit, loopback_port, mark_place_node, node_path,
+  place_node, program_records, project_dir, settle,
 };
+use harness_providers::claude_code::ClaudeCode;
 use node_link::spec::{Spec, rewrite};
 
+use crate::support::relations::Stub;
 use crate::support::scratch::Scratch;
 
 #[test]
@@ -259,6 +261,68 @@ async fn a_persons_pc_is_neither_stood_up_nor_checked_and_another_hub_node_is_ch
   assert!(units.started.lock().unwrap().is_empty(), "no link stands on a workplace not ready");
 }
 
+// The account service standing in, on which agency may reach every node.
+async fn reaching(data: &Path) -> Stub {
+  let account = Stub::new().await;
+
+  account.name_to(data);
+  account.allow("agency", "editor", "node/node:*");
+  account
+}
+
+#[tokio::test]
+async fn no_link_is_made_to_a_node_agency_holds_no_editor_on() {
+  let scratch = Scratch::new().await;
+  let trees = tempfile::tempdir().unwrap();
+  let roots = Roots {
+    data: trees.path().join("data"),
+    deploy: trees.path().join("agency/deploy"),
+    cli_deploy: trees.path().join("cli/deploy"),
+    agents: trees.path().join("agents"),
+    home: trees.path().to_path_buf(),
+    mcp_port: 3290,
+    gateway_port: Some(18030),
+    gateway_key: trees.path().join("data/env/llm-gateway.key"),
+    jake_hub: Some("/opt/jake/jake-hub".into()),
+    config_dir: trees.path().join(".claude"),
+    path: "/usr/bin:/bin".into(),
+    bun: "bun".into(),
+  };
+
+  scratch
+    .run(
+      r#"INSERT INTO "node_workplaces" ("node", "root", "home", "state", "created_at", "updated_at")
+         VALUES ('n1', '~/node-root', '/home/tester', 'ready', 0, 0)"#,
+      vec![],
+    )
+    .await;
+  crate::support::rows::repository(scratch.db(), "worker", "~/work", &[("node", "n1".into())]).await;
+
+  let account = reaching(&roots.data).await;
+  account.answering(false);
+  let units = Units::default();
+  let settled = settle(scratch.db(), &LogsInToOne, &units, &roots).await.unwrap();
+
+  assert!(settled.started.is_empty());
+  assert!(units.started.lock().unwrap().is_empty());
+  assert_eq!(settled.skipped.len(), 1);
+  assert!(settled.skipped[0].why.contains("could not be checked"), "{}", settled.skipped[0].why);
+
+  let refusing = Stub::new().await;
+  refusing.name_to(&roots.data);
+
+  let settled = settle(scratch.db(), &LogsInToOne, &units, &roots).await.unwrap();
+
+  assert!(units.started.lock().unwrap().is_empty());
+  assert_eq!(
+    settled.skipped,
+    [Skipped {
+      node: "n1".into(),
+      why: "n1: agency holds no editor on node/node:n1".into(),
+    }]
+  );
+}
+
 #[tokio::test]
 async fn a_ready_workplace_gets_its_spec_over_the_node_services_login_or_its_hub_and_one_with_no_route_is_skipped()
  {
@@ -319,6 +383,8 @@ async fn a_ready_workplace_gets_its_spec_over_the_node_services_login_or_its_hub
     std::fs::write(trees.path().join("data/nodes").join(node).join("setup.json"), setup).unwrap();
   }
 
+  let _account = reaching(&roots.data).await;
+
   let units = Units::default();
   let settled = settle(scratch.db(), &LogsInToOne, &units, &roots).await.unwrap();
 
@@ -366,6 +432,12 @@ async fn a_ready_workplace_gets_its_spec_over_the_node_services_login_or_its_hub
 
   let spec = Spec::read(&roots.spec_path("n1")).unwrap();
 
+  // A Claude Code run's thinking switch reaches the node as the launch composed it: the road's budget,
+  // thinking off's zero, or the launcher's own value where the road names none.
+  assert!(
+    spec.env_keep.iter().any(|kept| kept == agency_server::lines::claude::THINKING_TOKENS),
+    "the run's thinking switch goes to the node"
+  );
   assert_eq!(spec.bridge_verbs, None, "a node of the deployment's own asks for any verb");
 
   assert_eq!(spec.ssh, LOGIN);
@@ -474,6 +546,21 @@ async fn an_account_with_no_pc_is_stood_up_on_its_isolation_node_and_linked_with
   )
   .unwrap();
 
+  // A Claude login the node's records are read under, and the folder the supervisor sleeps in, made here as
+  // the sleep pass makes it (docs/sleep.md, 「The run」).
+  let login = trees.path().join("login-a");
+  std::fs::create_dir_all(&login).unwrap();
+  scratch
+    .run(
+      r#"INSERT INTO "claude_accounts"
+           ("id", "name", "place", "enabled", "credential_kind", "credential_path", "added_at")
+         VALUES ('login-a', 'claude-01', 1, 1, 'directory', $1, 0)"#,
+      vec![login.display().to_string().into()],
+    )
+    .await;
+  let sleep = agency_server::sleep::folder(&roots.data, "u8-bmo");
+  std::fs::create_dir_all(&sleep).unwrap();
+
   let units = Units::default();
   let settled = settle(db, &LogsInToOne, &units, &roots).await.unwrap();
 
@@ -509,8 +596,37 @@ async fn an_account_with_no_pc_is_stood_up_on_its_isolation_node_and_linked_with
   let made = |path: &Path| spec.to_node(&path.display().to_string());
   let own = harness_machine::supervisor_prompt::homes(&roots.data).join("u8-bmo");
 
-  assert_eq!(spec.folders, [made(&own), made(&agency_server::sleep::folder(&roots.data, "u8-bmo"))]);
+  assert_eq!(spec.folders, [made(&own), made(&sleep)]);
   assert!(spec.folders[1].ends_with("supervisor-homes/u8-bmo/sleep"), "{:?}", spec.folders);
+
+  // The sleep's records are kept apart from the supervisor's sessions' in that folder, so the link pulls
+  // that folder's project records beside the supervisor's own: its turn reads the record's end off them
+  // (docs/sleep.md, 「The run」).
+  let projects = login.join("projects").display().to_string();
+  let pulled = spec
+    .pull
+    .iter()
+    .find(|landing| {
+      landing.local.as_path() == Path::new(&project_dir(&sleep.display().to_string(), &projects))
+    })
+    .expect("the sleep folder's records are pulled");
+
+  assert_eq!(
+    pulled.pull.remote,
+    project_dir(
+      &spec.to_node(&sleep.display().to_string()),
+      &Path::new(&spec.to_node(&login.display().to_string()))
+        .join("projects")
+        .display()
+        .to_string()
+    ),
+    "the sleep's records are pulled from the node"
+  );
+  assert_eq!(
+    pulled.local,
+    ClaudeCode::project_folder(&login, &sleep),
+    "the pull lands where the door reads the sleep's record"
+  );
 
   // Those folders are opened to this machine's user, as the node's home is (docs/account-isolation.md, 「The
   // isolation node」).
@@ -574,6 +690,8 @@ async fn each_account_sharing_a_node_keeps_its_supervisors_folders_under_a_root_
     .unwrap();
   }
 
+  let _account = reaching(&roots.data).await;
+
   let settled = settle(db, &LogsInToOne, &Units::default(), &roots).await.unwrap();
 
   assert_eq!(settled.started, ["u7"]);
@@ -593,218 +711,4 @@ async fn each_account_sharing_a_node_keeps_its_supervisors_folders_under_a_root_
   // Neither account's supervisor stands on the shared PC: each stands on its own isolation node.
   assert!(pc.folders.is_empty(), "no supervisor's folder is made on a shared PC");
   assert!(!pc.pull.iter().any(|landing| landing.local == roots.place("u8-bmo")));
-}
-
-// A login whose lendable mark is taken away leaves every borrower: the program standing on it for another person's
-// account is let go on a PC of that person's own as well, between its turns, while the administrator's program on a
-// login of their own stays.
-#[tokio::test]
-async fn a_program_on_a_login_no_longer_lent_is_let_go_on_any_node_and_the_administrator_s_own_stays() {
-  use agency_server::person_nodes;
-
-  let scratch = Scratch::new().await;
-  let trees = tempfile::tempdir().unwrap();
-  let roots = Roots {
-    data: trees.path().join("data"),
-    deploy: trees.path().join("agency/deploy"),
-    cli_deploy: trees.path().join("cli/deploy"),
-    agents: trees.path().join("agents"),
-    home: trees.path().to_path_buf(),
-    mcp_port: 3290,
-    gateway_port: Some(18030),
-    gateway_key: trees.path().join("data/env/llm-gateway.key"),
-    jake_hub: None,
-    config_dir: trees.path().join(".claude"),
-    path: "/usr/bin:/bin".into(),
-    bun: "bun".into(),
-  };
-  let lent = roots.data.join("env/lent-login");
-  let own = roots.data.join("env/own-login");
-  let db = scratch.db();
-
-  scratch.run(r#"DELETE FROM "claude_accounts""#, vec![]).await;
-  scratch
-    .run(
-      r#"INSERT INTO "claude_accounts"
-           ("id", "name", "place", "enabled", "credential_kind", "credential_path", "added_at", "owner_account", "lendable")
-         VALUES ('lent', 'lent', 1, 1, 'directory', $1, 0, 1, true),
-                ('own', 'own', 2, 1, 'directory', $2, 0, 1, false)"#,
-      vec![lent.to_string_lossy().into_owned().into(), own.to_string_lossy().into_owned().into()],
-    )
-    .await;
-
-  for (account, node) in [("9", "pc-nine"), ("1", "pc-one")] {
-    person_nodes::set(
-      db,
-      account,
-      node,
-      person_nodes::Marks {
-        co_owned: false,
-        own: false,
-        default: false,
-      },
-    )
-    .await
-    .unwrap()
-    .unwrap();
-  }
-
-  // u9 a person's own, borrowing; u1 the administrator's, on a login of their own.
-  crate::support::rows::supervisor(db, "u9", &[("owner_account", 9i64.into())]).await;
-  crate::support::rows::supervisor(db, "u1", &[]).await;
-
-  let placed = |name: &str, node: &str, login: &Path| {
-    let place = roots.data.join("agent-places").join(name);
-
-    std::fs::create_dir_all(&place).unwrap();
-    mark_place_on(&place, Some(node), "/folder").unwrap();
-    std::fs::write(
-      place.join("program.json"),
-      serde_json::json!({ "identity": name, "restart": null, "command": {
-        "args": [], "cwd": "/folder", "env": { "CLAUDE_CONFIG_DIR": login } } })
-      .to_string(),
-    )
-    .unwrap();
-    place
-  };
-  let u9 = placed("u9", "pc-nine", &lent);
-  let u1 = placed("u1", "pc-one", &own);
-
-  assert!(
-    withdraw_lent(db, &roots).await.unwrap().is_empty(),
-    "a login still lent stays on a PC of its own"
-  );
-  assert!(u9.join("program.json").exists());
-
-  scratch
-    .run(r#"UPDATE "claude_accounts" SET "lendable" = false WHERE "id" = 'lent'"#, vec![])
-    .await;
-
-  assert_eq!(withdraw_lent(db, &roots).await.unwrap(), ["u9"]);
-  assert!(!u9.join("program.json").exists(), "the login no longer lent is taken back");
-  assert!(
-    u1.join("program.json").exists(),
-    "a program on its account's own login stands on no lent login"
-  );
-  assert!(withdraw_lent(db, &roots).await.unwrap().is_empty());
-}
-
-// A login lent to an account never stays on a PC other accounts share: the program standing there on it is let go
-// between its turns, its program file removed so the link says it gone on the node, while a program on the account's
-// own login, one on a PC of its own and one with a turn going are left as they are.
-#[tokio::test]
-async fn a_program_on_a_lent_login_is_let_go_from_a_node_other_accounts_share_between_its_turns() {
-  use agency_server::door::place_run::{begin_run, end_run};
-  use agency_server::{person_nodes, turn_pickup};
-
-  let scratch = Scratch::new().await;
-  let trees = tempfile::tempdir().unwrap();
-  let roots = Roots {
-    data: trees.path().join("data"),
-    deploy: trees.path().join("agency/deploy"),
-    cli_deploy: trees.path().join("cli/deploy"),
-    agents: trees.path().join("agents"),
-    home: trees.path().to_path_buf(),
-    mcp_port: 3290,
-    gateway_port: Some(18030),
-    gateway_key: trees.path().join("data/env/llm-gateway.key"),
-    jake_hub: None,
-    config_dir: trees.path().join(".claude"),
-    path: "/usr/bin:/bin".into(),
-    bun: "bun".into(),
-  };
-  let lent = roots.data.join("env/lent-login");
-  let own = roots.data.join("env/own-login");
-  let db = scratch.db();
-
-  scratch.run(r#"DELETE FROM "claude_accounts""#, vec![]).await;
-  scratch
-    .run(
-      r#"INSERT INTO "claude_accounts"
-           ("id", "name", "place", "enabled", "credential_kind", "credential_path", "added_at", "owner_account", "lendable")
-         VALUES ('lent', 'lent', 1, 1, 'directory', $1, 0, 1, true),
-                ('seven', 'seven', 2, 1, 'directory', $2, 0, 7, false)"#,
-      vec![lent.to_string_lossy().into_owned().into(), own.to_string_lossy().into_owned().into()],
-    )
-    .await;
-
-  for (account, node, shared) in
-    [("7", "pc-shared", true), ("8", "pc-shared", true), ("9", "pc-nine", false)]
-  {
-    person_nodes::set(
-      db,
-      account,
-      node,
-      person_nodes::Marks {
-        co_owned: shared,
-        own: false,
-        default: false,
-      },
-    )
-    .await
-    .unwrap()
-    .unwrap();
-  }
-
-  for (name, owner) in [("u7", 7i64), ("u7-own", 7), ("u8", 8), ("u9", 9)] {
-    crate::support::rows::supervisor(db, name, &[("owner_account", owner.into())]).await;
-  }
-
-  let placed = |name: &str, node: &str, login: &Path| {
-    let place = roots.data.join("agent-places").join(name);
-
-    std::fs::create_dir_all(&place).unwrap();
-    mark_place_on(&place, Some(node), "/folder").unwrap();
-    std::fs::write(
-      place.join("program.json"),
-      serde_json::json!({ "identity": name, "restart": null, "command": {
-        "args": [], "cwd": "/folder", "env": { "CLAUDE_CONFIG_DIR": login } } })
-      .to_string(),
-    )
-    .unwrap();
-    place
-  };
-  let u7 = placed("u7", "pc-shared", &lent);
-  let u7_own = placed("u7-own", "pc-shared", &own);
-  let u8 = placed("u8", "pc-shared", &lent);
-  let u9 = placed("u9", "pc-nine", &lent);
-
-  // u8's program is in a turn, and u7's last turn ended in its program but its end has not reached its caller.
-  begin_run(&u8, "chat:-8:1", "a turn", 1, Default::default()).unwrap();
-  begin_run(&u7, "chat:-7:1", "a turn", 1, Default::default()).unwrap();
-  end_run(&u7, 2).unwrap();
-
-  let kept = turn_pickup::InFlight {
-    session: "u7@-7".into(),
-    turn: 1,
-    run: "chat:-7:1".into(),
-    key: None,
-    agent: "u7".into(),
-    chat_id: Some(-7),
-    ledger: None,
-    job: None,
-    started_at: 1,
-  };
-
-  turn_pickup::keep(db, &kept).await;
-
-  assert!(
-    withdraw_lent(db, &roots).await.unwrap().is_empty(),
-    "every turn is left to reach its caller"
-  );
-  assert!(u7.join("program.json").exists());
-
-  turn_pickup::forget(db, "chat:-7:1", "its end reached its caller").await;
-
-  assert_eq!(withdraw_lent(db, &roots).await.unwrap(), ["u7"]);
-  assert!(!u7.join("program.json").exists(), "the lent login's program is let go");
-  assert!(u7_own.join("program.json").exists(), "the account's own login stays");
-  assert!(u8.join("program.json").exists(), "a program with a turn going is left to its turn");
-  assert!(u9.join("program.json").exists(), "a PC of the account's own keeps what it was lent");
-
-  end_run(&u8, 2).unwrap();
-
-  assert_eq!(withdraw_lent(db, &roots).await.unwrap(), ["u8"]);
-  assert!(!u8.join("program.json").exists());
-  assert!(withdraw_lent(db, &roots).await.unwrap().is_empty());
 }

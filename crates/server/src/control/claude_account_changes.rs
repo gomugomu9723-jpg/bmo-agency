@@ -12,7 +12,6 @@ use policy::control_words::CONTROL_WORDS;
 use policy::fill_marks;
 use regex::Regex;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use serde_json::Value;
 use tool_call::secret_space::SecretSpace;
 
 use super::Refused;
@@ -119,7 +118,7 @@ impl CredentialGiven {
     }
 
     if let Some(named) = self.key_file.as_deref().map(str::trim).filter(|named| !named.is_empty()) {
-      let space = crate::secret_spaces::holding(spaces, data_root, named);
+      let space = crate::secret_spaces::holding(spaces, data_root, named).ok_or(SecretRefused::NoSpace)?;
       let path = secret_path(data_root, &space, named).ok_or(SecretRefused::Name)?;
 
       self.key_file = Some(path.to_string_lossy().into_owned());
@@ -134,6 +133,8 @@ impl CredentialGiven {
 pub enum SecretRefused {
   /// The name is neither a plain name nor an address in the owner's space: the caller's to fix.
   Name,
+  /// No secret space is open to the caller to read it from.
+  NoSpace,
 }
 
 impl SecretRefused {
@@ -141,6 +142,7 @@ impl SecretRefused {
   pub fn sentence(self) -> String {
     match self {
       Self::Name => CONTROL_WORDS.accounts.secret_name.clone(),
+      Self::NoSpace => "No secret space is open to the caller to read the secret from".to_owned(),
     }
   }
 }
@@ -523,8 +525,7 @@ pub async fn add_owned(
 }
 
 /// The organisation unit an account of no person's belongs to, or none to give it back to the platform; a
-/// person's account is refused, and an account given to a unit is lent no more (docs/supply.md, 「Organisation
-/// supply」).
+/// person's account is refused (docs/supply.md, 「Organisation supply」).
 pub async fn set_unit(db: &DatabaseConnection, id: &str, unit: Option<i64>) -> Result<(), Refused> {
   let held = accounts(db).await?;
   let Some(account) = held.iter().find(|one| one.id == id) else {
@@ -551,9 +552,6 @@ pub async fn set_unit(db: &DatabaseConnection, id: &str, unit: Option<i64>) -> R
   Ok(())
 }
 
-/// Whether an account, whoever owns it, lends itself to another person's run on a platform source: the one
-/// switch, which the caller has already been judged the administrator to set (docs/supply.md, 「The lendable
-/// accounts」).
 /// The workspace an `api-key` account's requests are spent in set, or taken away with none; refused on another
 /// kind of account and for an id other than letters, digits, `_` and `-` (docs/cache-fallback.md, 「The Claude Code
 /// provider's accounts」).
@@ -584,23 +582,6 @@ pub async fn set_workspace(
     db,
     "UPDATE claude_accounts SET workspace = $1 WHERE id = $2",
     vec![workspace.map(str::to_owned).into(), id.into()],
-  )
-  .await?;
-
-  Ok(())
-}
-
-pub async fn set_lendable(db: &DatabaseConnection, id: &str, lendable: bool) -> Result<(), Refused> {
-  let held = accounts(db).await?;
-
-  if !held.iter().any(|one| one.id == id) {
-    return Err(Refused::failed(no_such(id)));
-  }
-
-  run(
-    db,
-    "UPDATE claude_accounts SET lendable = $1 WHERE id = $2",
-    vec![lendable.into(), id.into()],
   )
   .await?;
 
@@ -759,73 +740,6 @@ pub async fn remove(db: &DatabaseConnection, id: &str) -> Result<(), Refused> {
   }
 
   run(db, "DELETE FROM claude_accounts WHERE id = $1", vec![id.into()]).await?;
-
-  Ok(())
-}
-
-/// An order over exactly the accounts held, as the entries it saves: every one once, its id alone —
-/// keeping the switch it has — or with its on/off for all of them, never the two mixed.
-pub fn order_to_save(value: &Value, held: &[Account]) -> Option<Vec<(String, bool)>> {
-  let entries = value.as_array().filter(|entries| entries.len() == held.len())?;
-  let read: Vec<(String, bool)> = if entries.iter().all(Value::is_string) {
-    entries
-      .iter()
-      .map(|one| {
-        let id = one.as_str()?;
-
-        Some((id.to_owned(), held.iter().find(|held| held.id == id)?.enabled))
-      })
-      .collect::<Option<_>>()?
-  } else {
-    entries
-      .iter()
-      .map(|one| Some((one.get("id")?.as_str()?.to_owned(), one.get("enabled")?.as_bool()?)))
-      .collect::<Option<_>>()?
-  };
-  let unique = read
-    .iter()
-    .enumerate()
-    .all(|(at, (id, _))| read[..at].iter().all(|(before, _)| before != id));
-
-  (unique && read.iter().all(|(id, _)| held.iter().any(|one| &one.id == id))).then_some(read)
-}
-
-/// The order the owner put the accounts in, places and switches written as one, or the refusal of one leaving
-/// a provider that carries no run without one of its own logins with none on. The providers are counted
-/// apart: one provider's logins never hold another's last account on, and a provider whose runs fall back to
-/// the login the machine itself holds may have every one of its accounts off
-/// (docs/cache-fallback.md, 「A provider that holds logins」).
-pub async fn set_order(db: &DatabaseConnection, order: &[(String, bool)]) -> Result<(), Refused> {
-  let held = accounts(db).await?;
-  let on = |provider: &str| {
-    order
-      .iter()
-      .any(|(id, enabled)| *enabled && held.iter().any(|one| &one.id == id && one.provider == provider))
-  };
-  let left_off = held
-    .iter()
-    .map(|one| one.provider.as_str())
-    .find(|provider| keeps_one(provider) && !on(provider));
-
-  if let Some(provider) = left_off {
-    return Err(Refused::failed(fill_marks(
-      &CONTROL_WORDS.accounts.last_off,
-      &[("provider", provider_label(provider))],
-    )));
-  }
-
-  let written = db.begin().await?;
-
-  for (place, (id, enabled)) in order.iter().enumerate() {
-    run(
-      &written,
-      "UPDATE claude_accounts SET place = $1, enabled = $2 WHERE id = $3",
-      vec![(place as i64 + 1).into(), i64::from(*enabled).into(), id.clone().into()],
-    )
-    .await?;
-  }
-
-  written.commit().await?;
 
   Ok(())
 }

@@ -16,6 +16,27 @@ use crate::places::Ground;
 use crate::repositories::Pin;
 use cache_siren::{FULL, Slot};
 
+/// Whether a list holds this road already: the same provider, account and model, the one at `besides` aside.
+pub fn held_twice(roads: &[Entry], road: &Entry, besides: Option<usize>) -> bool {
+  roads.iter().enumerate().any(|(at, held)| {
+    Some(at) != besides
+      && (&held.provider, &held.account, &held.model) == (&road.provider, &road.account, &road.model)
+  })
+}
+
+/// A held road as JSON with every field a body names written over it.
+pub fn merged_with(held: &Entry, body: &Value) -> Value {
+  let mut merged = serde_json::to_value(held).unwrap_or(Value::Null);
+
+  if let (Some(merged), Some(asked)) = (merged.as_object_mut(), body.as_object()) {
+    for (key, value) in asked {
+      merged.insert(key.clone(), value.clone());
+    }
+  }
+
+  merged
+}
+
 /// One entry of an order: a provider and what the row runs on there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +52,10 @@ pub struct Entry {
   /// `on`, `off`, or none for the provider's own.
   #[serde(default)]
   pub thinking: Option<String>,
+  /// The most tokens a run's thinking may spend, where its provider's program reads a cap; none for the
+  /// program's own (docs/provider-order.md, 「Effort and thinking」).
+  #[serde(default)]
+  pub thinking_budget: Option<i64>,
   #[serde(default)]
   pub answer_tokens: Option<i64>,
   /// The model the run's program may consult, a model of the provider or a family word its program takes;
@@ -73,11 +98,13 @@ impl Entry {
     }
   }
 
+  /// Whether the entry asks the run to think, where it names it: its switch, and on where it names a budget,
+  /// since a run whose thinking is capped thinks (docs/provider-order.md, 「Effort and thinking」).
   pub fn thinks(&self) -> Option<bool> {
     match self.thinking.as_deref() {
       Some("on") => Some(true),
       Some("off") => Some(false),
-      _ => None,
+      _ => self.thinking_budget.map(|_| true),
     }
   }
 }
@@ -143,6 +170,7 @@ impl Order {
       model: fixed.model.clone(),
       effort: own.and_then(|entry| entry.effort.clone()),
       thinking: own.and_then(|entry| entry.thinking.clone()),
+      thinking_budget: own.and_then(|entry| entry.thinking_budget),
       answer_tokens: own.and_then(|entry| entry.answer_tokens),
       advisor: own.and_then(|entry| entry.advisor.clone()),
     }
@@ -179,22 +207,28 @@ impl Order {
   }
 
   /// The compaction threshold a row added on this order is given where it names none: its first provider's
-  /// declared default, 0.85 where it declares none (docs/supervisors.md, 「What a provider declares for a
-  /// conversation」).
+  /// declared default, the policy's general share where it declares none (docs/supervisors.md, 「What a provider
+  /// declares for a conversation」).
   pub fn default_fold_ratio(&self) -> f64 {
     self
       .first()
       .and_then(|entry| harness_providers::provider(&entry.provider))
       .and_then(|provider| provider.declared().fold_ratio)
-      .unwrap_or(DEFAULT_FOLD_RATIO)
+      .unwrap_or_else(general_fold_ratio)
   }
 }
 
-/// The compaction threshold of a row whose first provider declares none.
-pub const DEFAULT_FOLD_RATIO: f64 = 0.85;
+/// The compaction threshold of a row whose provider declares none: the general share the policy names
+/// (`policy/resident-turn.toml`, `fold_ratio`).
+pub fn general_fold_ratio() -> f64 {
+  policy::resident_turn::RESIDENT_TURN.fold_ratio
+}
 
 /// The field an advisor a road may not name is refused under.
 pub const ADVISOR: &str = "advisor";
+
+/// The field a thinking budget a road may not name is refused under.
+pub const THINKING_BUDGET: &str = "thinkingBudget";
 
 /// Why an order a write hands in is refused: the field it names and one English sentence.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,6 +317,10 @@ pub async fn judge(
       return Err(refused(field, "Thinking is on, off or left to the provider."));
     }
 
+    if let Some(why) = thinking_budget_refusal(provider, entry) {
+      return Err(refused(THINKING_BUDGET, why));
+    }
+
     if let Some(advisor) = &entry.advisor
       && let Some(why) = harness::advisor_refusal(judging, machine, provider, &entry.model, advisor).await
     {
@@ -294,6 +332,26 @@ pub async fn judge(
     entries: read,
     forced: None,
   })
+}
+
+/// Why a road's thinking budget cannot be named, or nothing where it can (docs/provider-order.md, 「Effort and
+/// thinking」): a whole number of tokens above zero, on a provider whose program reads a cap on its thinking.
+/// A road that turns thinking off keeps its budget and applies none of it, since the switch stands over it.
+pub fn thinking_budget_refusal(provider: &dyn Provider, entry: &Entry) -> Option<String> {
+  let budget = entry.thinking_budget?;
+
+  if budget <= 0 {
+    return Some("A thinking budget is a whole number of tokens above zero.".to_owned());
+  }
+
+  if !provider.takes_thinking_budget() {
+    return Some(format!(
+      "{} takes no thinking budget: only a provider whose program reads a cap on its thinking does.",
+      entry.provider
+    ));
+  }
+
+  None
 }
 
 /// A provider and one model of it a write names — a repository's pin — judged as one entry of an order is: a
@@ -554,7 +612,7 @@ pub async fn supervisor_entry<C: sea_orm::ConnectionTrait>(
   let held = held.ok_or_else(|| format!("No supervisor named {supervisor} is held"))?;
 
   held
-    .road
+    .road()
     .filter(|road| road.provider == provider)
     .ok_or_else(|| format!("{supervisor}'s road is not on {provider}"))
 }
@@ -594,9 +652,15 @@ pub async fn row_entry<C: sea_orm::ConnectionTrait>(
     return Ok(entry);
   }
 
+  // The role's entry for a provider is a seat's first road: a fallback answers for its own model alone, as
+  // `road_entry` reads it, never for another of its provider.
   held
     .order
-    .entry(provider)
+    .entries
+    .iter()
+    .find(|entry| {
+      entry.provider == provider && held.agents.iter().any(|agent| agent.entry().as_ref() == Some(*entry))
+    })
     .cloned()
     .ok_or_else(|| format!("the {row} role's order holds no entry for {provider}"))
 }
@@ -615,7 +679,7 @@ pub async fn road_entry<C: sea_orm::ConnectionTrait>(
   let seated = crate::agent_roles::named(db, row)
     .await
     .map_err(|why| why.detail)?
-    .is_some_and(|role| role.agent_of_road(provider, model).is_some());
+    .is_some_and(|role| role.agent_of_road(provider, model, None).is_some());
 
   if !seated
     && let Some(name) = supervisor

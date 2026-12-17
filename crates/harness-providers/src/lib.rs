@@ -21,6 +21,13 @@ pub mod openrouter;
 pub mod registered;
 pub mod toolbook;
 
+/// The variable naming the home agency's own places and a provider's own files stand under.
+pub const HOME: &str = "HOME";
+
+/// What a process whose environment names no home is told as it stops.
+pub const NO_HOME: &str =
+  "HOME is not set: agency's places and its providers' files stand under the home it names";
+
 /// What a provider reads of the machine it is asked about: the asking process's environment and the
 /// data root.
 #[derive(Clone, Debug)]
@@ -65,6 +72,17 @@ impl Machine {
 
   pub fn data_root(&self) -> &Path {
     &self.data_root
+  }
+
+  /// The home the environment names, or the sentence naming the variable it is missing.
+  pub fn named_home(&self) -> Result<&Path, String> {
+    self.var(HOME).map(Path::new).ok_or_else(|| NO_HOME.to_owned())
+  }
+
+  /// The home the environment names, for the server and the providers' binary, which stop at their start where
+  /// their environment names none; a process that may run without one, a verb's among them, asks `named_home`.
+  pub fn home(&self) -> &Path {
+    self.named_home().unwrap_or_else(|why| panic!("{why}"))
   }
 
   /// Where an executable of this name stands on the environment's PATH, as a shell would find it.
@@ -367,15 +385,6 @@ pub trait Provider: Sync {
     false
   }
 
-  /// What a person does beside running the one sign-in command, where its program asks anything more of them;
-  /// none where the command is the whole of it, and none for a kind it holds no login of
-  /// (docs/cache-fallback.md, 「A login that is about to end」).
-  fn sign_in_after(&self, kind: &str) -> Option<&'static str> {
-    let _ = kind;
-
-    None
-  }
-
   /// How long a login of it rests once a run came back with its own refusal, or met a limit whose reset
   /// nothing states, in minutes; none where it holds no logins. It is the span that keeps a spent or refused
   /// login out of the walk until a person can have signed in again, since such a login's own credential
@@ -486,10 +495,10 @@ pub trait Provider: Sync {
     false
   }
 
-  /// Whether an agent's own thinking switch reaches a run of it (docs/model-tiers.md, 「An agent's own
-  /// thinking and effort」).
-  fn takes_thinking(&self) -> bool {
-    true
+  /// Whether its program reads a cap on the tokens a run's thinking may spend (docs/provider-order.md,
+  /// 「Effort and thinking」): off for every provider whose program has no such cap.
+  fn takes_thinking_budget(&self) -> bool {
+    false
   }
 
   /// The effort word a run of it goes out with, given the word its tier mapping named, the agent's own

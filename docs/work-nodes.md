@@ -187,8 +187,9 @@ side of a remote agent, the rotation, and what a dropped node does.
     the program names under the data root or the prompt tree sent along — never one under the data
     root's credential directory but the call key of the gateway its programs go out on (「The model gateway on a node」 below) — and of
     the program's environment only the run's own variables, the CLI's (the account's token for the nodes
-    among them), its place, its tool token, the console's public address, a supervisor's owner account or unit
-    and the mark of a deployment's own run (`docs/agent-ownership.md`, 「What the supervisor's row carries」), and
+    among them), its place, its tool token, the road's thinking switch, the console's public address, a
+    supervisor's owner account or unit and the mark of a deployment's own run
+    (`docs/agent-ownership.md`, 「What the supervisor's row carries」), and
     a gateway road's own variables: no other token of the bot's leaves this machine. The node's own search
     path and the bridge's socket are laid over it. A command whose program is `claude` runs the workplace's own
     Claude Code there, `<root>/bin/claude-code/claude` in its place, with Claude Code's updater off, once the node's setup
@@ -305,8 +306,8 @@ side of a remote agent, the rotation, and what a dropped node does.
     is passed over for every run on a node, its work there going to the next account in the walk, and
     is not carried by the token here either;
   - a new token is a new file, so the mark lifts by itself, on nobody's word;
-  - the owner hears of it once per mark, in a private chat: which account, and the one command that
-    makes its token again;
+  - the platform administrators hear of it once per mark, as a console notification: which account, with
+    the one command that makes its token again in the console's notices;
   - a token's year is warned about well before it is out, since only a browser approval makes another:
     once as each of the leads the Claude Code provider's policy names is crossed — a month, a week and a
     day before — by the keepalive pass's login watch (`docs/cache-fallback.md`, 「A login that is about to
@@ -349,7 +350,9 @@ side of a remote agent, the rotation, and what a dropped node does.
   activity, the session collection, the run log, the token usage, a job's quiet and stalled watch.
   The link pulls them from every account's records directory and, for a place whose program keeps its
   records under a home of its own — a gateway road's — from that home as well, so a turn on a registered or
-  member model is read off a node as one on a Claude account is.
+  member model is read off a node as one on a Claude account is. A supervisor's sleep works in a folder of
+  its own beneath the supervisor's, so the link pulls that folder's records too, and the sleep's turn reads
+  its end off them (`docs/sleep.md`, 「The run」).
 
 ## The rotation
 
@@ -392,6 +395,12 @@ side of a remote agent, the rotation, and what a dropped node does.
     (`docs/supply.md`, 「Signing a person's login in」).
   Once the words are taken the turn is the program's, and no clock of this kind reads it again. The two
   bounds are the resident turn's policy.
+- **A program on this machine is held to a bound too.** A program that stands here and never comes to rest to
+  take its words would otherwise keep its turn open for ever. The time it goes while not at rest and with its
+  record gaining no line is counted, and each new line of the record, which is a program at work, counts afresh.
+  Past five minutes the program is ended and the turn ends `unsubmitted` with the reason, which its caller reads
+  as the turn's failure. The bound is the resident turn's policy, and the same words end the turn at each of the
+  three places it waits before its words go in.
 - **A program on a node whose far end could not listen on a port it reaches home through is not waited on
   either.** Such a program can never reach the tool host, the gateway or the bridge, so while the link's state
   names a port its far end could not listen on (`docs/person-nodes.md`, 「The link over jake」), the turn's

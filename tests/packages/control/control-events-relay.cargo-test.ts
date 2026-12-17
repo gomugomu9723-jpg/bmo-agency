@@ -37,10 +37,16 @@ describe("an event a TypeScript process publishes", () => {
     // The test home names no server, so nothing is relayed until the process names one.
     expect(controlServer()).toBeNull();
 
+    // A token named without a port reaches the server on its default port; a port that is no port is refused.
+    process.env.AGENCY_CONTROL_TOKEN = token;
+    expect(controlServer()).toEqual({ port: 3220, token, oldToken: null });
+    process.env.AGENCY_CONTROL_PORT = "1e3";
+    expect(() => controlServer()).toThrow("AGENCY_CONTROL_PORT");
+
     process.env.AGENCY_CONTROL_PORT = String(front!.port);
     process.env.AGENCY_CONTROL_TOKEN = token;
 
-    expect(controlServer()).toEqual({ port: front!.port, token });
+    expect(controlServer()).toEqual({ port: front!.port, token, oldToken: null });
 
     const reading = new AbortController();
     const stream = await fetch(`http://127.0.0.1:${front!.port}/events?kinds=account-login-notice`, {
@@ -50,7 +56,7 @@ describe("an event a TypeScript process publishes", () => {
 
     expect(stream.status).toBe(200);
 
-    const notice = { account: "second", login: "here" as const, stands: "gone" as const, leftMs: null, notice: "Sign in again." };
+    const notice = { account: "second", name: "Second", login: "here" as const, stands: "gone" as const, leftMs: null };
 
     emitAgencyEvent("account-login-notice", notice);
     await agencyEventsRelayed();
@@ -60,7 +66,7 @@ describe("an event a TypeScript process publishes", () => {
     let read = "";
     const until = Date.now() + 10_000;
 
-    while (!read.includes("Sign in again.") && Date.now() < until) {
+    while (!read.includes('"leftMs":null') && Date.now() < until) {
       const { done, value } = await reader.read();
 
       if (done) break;

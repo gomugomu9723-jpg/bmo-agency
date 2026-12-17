@@ -93,6 +93,20 @@ pub struct Road {
 }
 
 impl Road {
+  /// The road an entry of a list goes out on.
+  pub fn of(entry: &Entry) -> Self {
+    Self {
+      provider: entry.provider.clone(),
+      model: entry.model.clone(),
+      account: entry.account.clone(),
+    }
+  }
+
+  /// Whether an entry of a list is this road: the same provider, account and model.
+  pub fn names(&self, entry: &Entry) -> bool {
+    (&self.provider, &self.account, &self.model) == (&entry.provider, &entry.account, &entry.model)
+  }
+
   /// The road as a sentence names it: its provider and model, and its login where it has one.
   pub fn words(&self) -> String {
     match &self.account {
@@ -100,6 +114,13 @@ impl Road {
       None => format!("{} · {}", self.provider, self.model),
     }
   }
+}
+
+/// The line a job's prompt is opened with as it goes out again on the next road, ahead of its own words.
+pub fn continued(from: &Road, why: &str, prompt: &str) -> String {
+  let line = fill_marks(&ROADS.job.continued, &[("from", &from.words()), ("why", why)]);
+
+  format!("{line}\n\n{prompt}")
 }
 
 /// The media the model a run goes out on reads natively, for its record's `reads` label
@@ -344,6 +365,23 @@ impl Resolution {
     self.closed().into_iter().filter_map(|closed| closed.reopens_at).min()
   }
 
+  /// What a job waiting for a road says it waits for, as short as it can: each closed provider with its reason,
+  /// joined with a semicolon; the sentence of a role with no road where there is no provider to name.
+  pub fn brief(&self) -> String {
+    if let Some(none) = self.no_road.as_ref() {
+      return none.clone();
+    }
+
+    self
+      .closed()
+      .into_iter()
+      .map(|closed| {
+        fill_marks(&ROADS.closed.brief, &[("provider", &closed.provider), ("reason", &closed.reason)])
+      })
+      .collect::<Vec<_>>()
+      .join("; ")
+  }
+
   /// The sentence a closed road is held with: every provider's reason, the moment the first road that waits
   /// for one reopens, and what a person does to reopen the first a person can.
   pub fn sentence(&self) -> String {
@@ -375,7 +413,9 @@ impl Resolution {
 /// agents all follow their asker goes out on the road of the supervisor that asks the job, the one its `asked_by`
 /// names, first; where they name roads of their own those come after it, and where they name none the role has no
 /// road where that supervisor names none (docs/provider-order.md, 「Runs on another's road」). The
-/// role is the job role where none is named. The providers the job already left count as unable to answer.
+/// role's roads are only those of the seats the job may be let in on, `taker`'s, so no other owner's login is walked.
+/// The role is the job role where none is named. The providers the job already left count as unable to answer.
+#[allow(clippy::too_many_arguments)]
 pub async fn for_job(
   ground: &Ground,
   role: Option<&str>,
@@ -384,12 +424,14 @@ pub async fn for_job(
   left: &[Closed],
   asked_by: Option<&str>,
   user: claude_accounts::Carrying,
+  taker: &crate::role_agents::Taker,
 ) -> Result<Resolution, String> {
   let role = role.unwrap_or_else(|| crate::agent_roles::job_role());
   let held = crate::agent_roles::named(&ground.db, role)
     .await
     .map_err(|why| why.detail)?
     .ok_or_else(|| crate::agent_roles::unknown(role))?;
+  let own_order = held.order_for(taker);
   let pin = match checkout {
     Some(checkout) => crate::queue::workers::repository_of(&ground.db, checkout)
       .await
@@ -399,8 +441,8 @@ pub async fn for_job(
   };
   // An item's model and a pin go out at the effort the role's agent on their provider names.
   let (fixed, chosen_by) = match (item, pin) {
-    (Some(item), _) => (Some(held.order.entry_on(item)), ChosenBy::Item),
-    (None, Some(pin)) => (Some(held.order.entry_on(&pin)), ChosenBy::Pin),
+    (Some(item), _) => (Some(own_order.entry_on(item)), ChosenBy::Item),
+    (None, Some(pin)) => (Some(own_order.entry_on(&pin)), ChosenBy::Pin),
     (None, None) => (None, ChosenBy::Order),
   };
   // Where the role has no road of its own, the road it follows is its asker's, a one-entry order that waits
@@ -416,12 +458,14 @@ pub async fn for_job(
         Some(name) => crate::supervisors::named(&ground.db, name).await.map_err(|why| why.detail)?,
         None => None,
       };
+      // Another login of the asker's model is a road of its own, so only the asker's very road is passed.
       let follow = supervisor.and_then(|supervisor| supervisor.road()).map(|asker| {
-        let own = held
-          .order
+        let own = own_order
           .entries
           .iter()
-          .filter(|own| (&own.provider, &own.model) != (&asker.provider, &asker.model))
+          .filter(|own| {
+            (&own.provider, &own.model, &own.account) != (&asker.provider, &asker.model, &asker.account)
+          })
           .cloned()
           .collect::<Vec<_>>();
 
@@ -453,7 +497,7 @@ pub async fn for_job(
       }
     }
   };
-  let order = follow.as_ref().unwrap_or(&held.order);
+  let order = follow.as_ref().unwrap_or(&own_order);
   let ask = Ask {
     left,
     fixed: fixed.as_ref(),
@@ -712,7 +756,7 @@ async fn step(
   let account = if provider.holds_logins()
     && let Some(id) = &entry.account
   {
-    match named_login(ground, name, id, &entry.model).await? {
+    match named_login(ground, ask.user, name, id, &entry.model).await? {
       Ok(()) => Some(id.clone()),
       Err(closed) => return cannot(closed),
     }
@@ -912,7 +956,7 @@ impl BlockKind {
       return None;
     }
 
-    Some(match failure::of_errored(why, "") {
+    Some(match failure::of_errored(why, None, "") {
       Failure::Limit { resets_at, .. } => Self::Limit { resets_at },
       Failure::Account {
         failure: AccountFailure::Limit,
@@ -1033,7 +1077,7 @@ pub fn stopped_answering(end: &agent_session::TurnEnd, key: &str) -> Option<Stri
     return said();
   }
 
-  match reading::of_errored(&words, key) {
+  match reading::of_errored(&words, engine, key) {
     reading::Failure::Limit { .. }
     | reading::Failure::Account {
       failure: Read::Limit | Read::Login | Read::Outage,
@@ -1120,10 +1164,7 @@ async fn rest_login(ground: &Ground, road: &Road, why: &str) {
         .map_err(|refused| crate::Refusal::failed(refused.error))?;
 
       match marked {
-        Some(marked) => {
-          crate::keepalive::logins::tell(&ground.db, &ground.events, &marked, &ground.roots.data, now_ms())
-            .await
-        }
+        Some(marked) => crate::keepalive::logins::tell(&ground.db, &ground.events, &marked, now_ms()).await,
         None => Ok(()),
       }
     };
@@ -1198,10 +1239,12 @@ async fn balance_spent(ground: &Ground, provider: &dyn Provider, model: Option<&
 }
 
 // Whether the one account a road names answers its model now (docs/cache-fallback.md, 「The account judgement」):
-// it is registered, and the account judgement finds it open; where it does not, the road is closed with that
-// account's own reason, what a person does where a person can and the moment it reopens where it rests.
+// it is registered, it is carried for whom the run is for, as the run's start offers it (docs/supply.md, 「Who owns
+// a login」), and the account judgement finds it open; where it does not, the road is closed with that account's own
+// reason, what a person does where a person can and the moment it reopens where it rests.
 async fn named_login(
   ground: &Ground,
+  user: claude_accounts::Carrying,
   name: &str,
   id: &str,
   model: &str,
@@ -1215,6 +1258,15 @@ async fn named_login(
       ..Closed::plain(name, format!("{}: no account {id} is registered", ROADS.reasons.no_login))
     }));
   };
+
+  if !claude_accounts::usable_named(judging, name, user).await.map_err(refused)?.contains(id) {
+    let why = fill_marks(&ROADS.logins.not_carried, &[("account", &account.name)]);
+
+    return Ok(Err(Closed {
+      account: Some(id.to_owned()),
+      ..Closed::plain(name, format!("{}: {why}", ROADS.reasons.no_login))
+    }));
+  }
   let Some(why) = claude_accounts::closed_why(judging, &account, Some(model), now_ms())
     .await
     .map_err(refused)?

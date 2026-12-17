@@ -1,7 +1,7 @@
 //! The repositories' routes (docs/api.md, 「repositories, prefix-checks and room-holdings」;
 //! docs/repositories.md): every repository read with its checkouts, one added, changed — its fields, its
-//! checkouts, its node, its pin and its sampling — and its bench readied; its removal is
-//! `repository_removal`'s.
+//! checkouts, its node, its pin and its sampling — and its bench readied; a run's add and change are judged by
+//! `repository_addition`, and its removal is `repository_removal`'s.
 
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use store::{all, run};
 
 use super::claude_accounts::Judging;
-use super::{Call, Refused, Route, agent_sampling, answer};
+use super::{Bearer, Call, Refused, Route, agent_sampling, answer, repository_addition};
 use crate::access::Acting;
 use crate::now_ms;
 use crate::places::{Ground, checkout_key};
@@ -19,7 +19,7 @@ use crate::queue::settings;
 use crate::queue::workers::{self, Worker, WorkerRemoved};
 use crate::repositories::{self, Repository};
 
-fn bad(field: &str, error: impl Into<String>) -> Refused {
+pub(super) fn bad(field: &str, error: impl Into<String>) -> Refused {
   Refused::new(StatusCode::BAD_REQUEST, error).with_field(field)
 }
 
@@ -29,13 +29,7 @@ pub(super) fn not_found(name: &str) -> Refused {
 
 /// The job holding a checkout now, where one does: its id, its item and the role it runs as.
 async fn holder(ground: &Ground, checkout: &str) -> Result<Option<Value>, Refused> {
-  let rows = all(
-    &ground.db,
-    r#"SELECT "id", "item_id", "role" FROM "jobs" WHERE "worker_name" = $1 AND "state" IN ('starting', 'running', 'reviewing')
-       ORDER BY "id" DESC LIMIT 1"#,
-    vec![checkout.into()],
-  )
-  .await?;
+  let rows = crate::job_facts::latest_live_in_checkout(&ground.db, checkout).await?;
 
   Ok(rows.first().map(|row| {
     json!({
@@ -272,18 +266,12 @@ pub struct RepositoryList;
 impl Route for RepositoryList {
   const METHOD: Method = Method::GET;
   const PATH: &'static str = "/repositories";
+  const TAKES_RUN_TOKEN: bool = true;
 
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let chain = crate::organisation::resources::chain(call.ground());
-    let mut reach = crate::organisation::resources::Reach::listed(
-      call.ground(),
-      &chain,
-      Acting::of(&call).await?,
-      call.query("ownerAccount").as_deref(),
-      call.query("unit").as_deref(),
-      call.query("unitSubtree").as_deref(),
-    )
-    .await?;
+    let mut reach =
+      crate::organisation::resources::Reach::of_call(Acting::of(&call).await?, &call, &chain).await?;
     let mut items = vec![];
 
     for repository in repositories::every(call.store()).await? {
@@ -306,6 +294,7 @@ pub struct RepositoryRead;
 impl Route for RepositoryRead {
   const METHOD: Method = Method::GET;
   const PATH: &'static str = "/repositories/{repositoryName}";
+  const TAKES_RUN_TOKEN: bool = true;
 
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let name = call.param("repositoryName").unwrap_or_default().to_owned();
@@ -440,9 +429,15 @@ pub struct RepositoryCreate;
 impl Route for RepositoryCreate {
   const METHOD: Method = Method::POST;
   const PATH: &'static str = "/repositories";
+  const TAKES_RUN_TOKEN: bool = true;
 
   async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
-    let body = call.body().await?;
+    let mut body = call.body().await?;
+    // A run's add is judged whole before the name is read or anything is written.
+    let acting = match call.bearer() {
+      Bearer::Run { holder, .. } => repository_addition::by_run(call.ground(), holder, &mut body).await?,
+      Bearer::Control | Bearer::Caller { .. } => Acting::of(&call).await?,
+    };
     let name = body.get("name").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
 
     let shape = regex::Regex::new(&policy::workers::WORKERS.name_pattern).map_err(Refused::failed)?;
@@ -459,7 +454,6 @@ impl Route for RepositoryCreate {
 
     // A member's repository is filed under their own account (docs/api.md, 「Who a caller acts for」), or under a
     // unit they head where the body names one (docs/repositories.md, 「An organisation's repository」).
-    let acting = Acting::of(&call).await?;
     let unit = body.get("ownerUnit").and_then(Value::as_i64);
     let owner = match unit {
       Some(unit) => {
@@ -526,10 +520,17 @@ pub struct RepositoryChange;
 impl Route for RepositoryChange {
   const METHOD: Method = Method::PATCH;
   const PATH: &'static str = "/repositories/{repositoryName}";
+  const TAKES_RUN_TOKEN: bool = true;
 
   async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
     let name = call.param("repositoryName").unwrap_or_default().to_owned();
-    let body = call.body().await?;
+    let mut body = call.body().await?;
+
+    // A run's change is judged whole before anything is written; the front judges any other caller's.
+    if let Bearer::Run { holder, .. } = call.bearer() {
+      repository_addition::change_by_run(call.ground(), holder, &name, &mut body).await?;
+    }
+
     let held = repositories::named(call.store(), &name).await?.ok_or_else(|| not_found(&name))?;
     // The name the row holds now, where the call named one it stood under before a rename.
     let name = held.name.clone();
@@ -558,16 +559,7 @@ impl Route for RepositoryChange {
     // The whole change is judged before anything of it is written, so a refusal leaves the repository as it
     // stood (docs/api.md, 「repositories, prefix-checks and room-holdings」).
     let sampling = match body.get("sampling") {
-      Some(sampling) => {
-        let key = agent_sampling::key(&name);
-        let kept = agent_sampling::held_values(settings::get(call.store(), &key).await?);
-        let next = agent_sampling::changed(sampling, kept).map_err(|fault| match fault {
-          super::fault::Fault::Field(_, error) => Refused::failed(error),
-          super::fault::Fault::Failed(failed) => failed,
-        })?;
-
-        Some((key, next))
-      }
+      Some(sampling) => Some(agent_sampling::asked(call.store(), &name, sampling).await?),
       None => None,
     };
     let umbrella = fields.umbrella.unwrap_or(held.umbrella);

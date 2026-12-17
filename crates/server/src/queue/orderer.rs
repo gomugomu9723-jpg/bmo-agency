@@ -9,17 +9,27 @@ use std::collections::{BTreeMap, BTreeSet};
 // The job service's own body and answer types, so what agency hands it is shaped by the contract rather than by a
 // copy of it kept here.
 use bmo_job_client::{ItemChange, ItemsRelabel, ItemsRelabeled};
+use credential::Credential;
 use policy::job_notices::JOB_NOTICES;
 use serde_json::Value;
 
-use crate::control::item_filings::ORDERED_BY;
-use crate::job_end::{address, token};
+use crate::peers::named::{address, service_credential, token};
+
+/// The label naming the supervisor that filed the item, agency's alone: whoever tells of the item has its voice.
+pub const ORDERED_BY: &str = "ordered-by";
 
 /// The label naming the item whose job raised an item, by its number.
 pub const RAISED_BY: &str = "raised-by";
 
+/// What the job service is called in what is said of it.
+pub const JOB_SERVICE: &str = "job service";
+
 /// The service's list of items, the one road that changes several at once and merges their labels.
 const LIST_PATH: &str = "/items";
+
+/// The variable naming the supervisors' own token, and the one naming a file that holds it.
+pub const SUPERVISORS_TOKEN: &str = "BMO_JOB_CHAT_TOKEN";
+pub const SUPERVISORS_TOKEN_FILE: &str = "BMO_JOB_CHAT_TOKEN_FILE";
 
 /// Whom a change of an item is told to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,28 +85,31 @@ pub fn ordered_by_of(item: &Value) -> Option<String> {
     .map(str::to_owned)
 }
 
-/// The job service as the queue's notices read it: its address and token.
+/// The job service as the queue's notices read it: its address and the credential it is called with, agency's key
+/// with the deployment's old token behind it where the key is refused (the `credential` crate).
 #[derive(Clone, Debug)]
 pub struct JobService {
   pub url: String,
-  pub token: String,
+  credential: Credential,
 }
 
 impl JobService {
   /// The job service the deployment names; none where it names none, or the ground is a test's.
   pub fn of(vars: &BTreeMap<String, String>) -> Option<Self> {
-    let (Some(url), Some(token)) =
-      (address(vars, "BMO_JOB_URL"), token(vars, "BMO_JOB_TOKEN", "BMO_JOB_TOKEN_FILE"))
-    else {
+    let (Some(url), Some(credential)) = (
+      address(vars, "BMO_JOB_URL"),
+      service_credential(vars, JOB_SERVICE, "BMO_JOB_TOKEN", "BMO_JOB_TOKEN_FILE"),
+    ) else {
       return None;
     };
 
-    Some(Self { url, token })
+    Some(Self { url, credential })
   }
 
-  /// The job service under the supervisors' own token: the caller the service's settings mark as supervising the
-  /// work, which is the only caller that asks a person, settles a question put to the supervisor or puts a
-  /// question the supervisor alone answers (its docs/api.md, 「The addressee」).
+  /// The job service as the supervisors' caller, the one that asks a person, settles a question put to the
+  /// supervisor or puts a question the supervisor alone answers (its docs/api.md, 「The addressee」): agency's key,
+  /// whose unit the service's relations make a member of its supervisors, with the supervisors' own token behind
+  /// it as the old token a refusal of the key is asked again under.
   ///
   /// None where the deployment names no supervisors' token, in `BMO_JOB_CHAT_TOKEN` or the file
   /// `BMO_JOB_CHAT_TOKEN_FILE` names. The deployment's shared token is never put in its place: it names no
@@ -105,23 +118,33 @@ impl JobService {
   /// them a move that silently goes nowhere the caller meant. What needs this caller and does not hold it says
   /// so itself, with what to set.
   pub fn of_supervisor(vars: &BTreeMap<String, String>) -> Option<Self> {
-    let (Some(url), Some(token)) = (
+    token(vars, SUPERVISORS_TOKEN, SUPERVISORS_TOKEN_FILE)?;
+
+    let (Some(url), Some(credential)) = (
       address(vars, "BMO_JOB_URL"),
-      token(vars, "BMO_JOB_CHAT_TOKEN", "BMO_JOB_CHAT_TOKEN_FILE"),
+      service_credential(vars, JOB_SERVICE, SUPERVISORS_TOKEN, SUPERVISORS_TOKEN_FILE),
     ) else {
       return None;
     };
 
-    Some(Self { url, token })
+    Some(Self { url, credential })
+  }
+
+  /// A request to the service at `path`, with no credential on it yet: it is sent through `send`.
+  pub fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    crate::transport_road::client(&self.url).request(method, format!("{}{path}", self.url))
+  }
+
+  /// A request of `request` sent under the service's credential: under agency's key, and once more under the old
+  /// token where the service refuses the key 401 or 403. Every call to the service goes through here.
+  pub async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, reqwest::Error> {
+    self.credential.send(request).await
   }
 
   /// One read of the service at `path` with `query`, its answer's body.
   pub async fn read(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, String> {
-    let answer = crate::transport_road::client(&self.url)
-      .get(format!("{}{path}", self.url))
-      .query(query)
-      .bearer_auth(&self.token)
-      .send()
+    let answer = self
+      .send(self.request(reqwest::Method::GET, path).query(query))
       .await
       .map_err(|why| why.to_string())?;
 
@@ -130,6 +153,36 @@ impl JobService {
     }
 
     answer.json().await.map_err(|why| why.to_string())
+  }
+
+  /// One call of the service at `path`, its answer's body: null where it holds nothing there, and its own words
+  /// where it refuses.
+  pub async fn call(
+    &self,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+  ) -> Result<Value, String> {
+    let mut request = self.request(method, path);
+
+    if let Some(body) = body {
+      request = request.json(body);
+    }
+
+    let answer = self.send(request).await.map_err(|why| why.to_string())?;
+    let status = answer.status();
+
+    if status == reqwest::StatusCode::NOT_FOUND {
+      return Ok(Value::Null);
+    }
+
+    if !status.is_success() {
+      let said = answer.text().await.unwrap_or_default();
+
+      return Err(format!("the job service answered {} to {path}: {said}", status.as_u16()));
+    }
+
+    Ok(answer.json().await.unwrap_or(Value::Null))
   }
 
   /// One call of the service at `path`, answered with its status and its body whatever they came to: a caller
@@ -141,15 +194,13 @@ impl JobService {
     path: &str,
     body: Option<&Value>,
   ) -> Result<(u16, Value), String> {
-    let mut request = crate::transport_road::client(&self.url)
-      .request(method, format!("{}{path}", self.url))
-      .bearer_auth(&self.token);
+    let mut request = self.request(method, path);
 
     if let Some(body) = body {
       request = request.json(body);
     }
 
-    let answer = request.send().await.map_err(|why| why.to_string())?;
+    let answer = self.send(request).await.map_err(|why| why.to_string())?;
     let status = answer.status().as_u16();
 
     Ok((status, answer.json().await.unwrap_or(Value::Null)))
@@ -197,11 +248,8 @@ impl JobService {
   where
     Answer: serde::de::DeserializeOwned,
   {
-    let answer = crate::transport_road::client(&self.url)
-      .patch(format!("{}{path}", self.url))
-      .bearer_auth(&self.token)
-      .json(change)
-      .send()
+    let answer = self
+      .send(self.request(reqwest::Method::PATCH, path).json(change))
       .await
       .map_err(|why| why.to_string())?;
 
@@ -240,10 +288,8 @@ impl JobService {
 
   // One member at `path`; none where the service answers that it holds no such member.
   async fn member(&self, path: &str) -> Result<Option<Value>, String> {
-    let answer = crate::transport_road::client(&self.url)
-      .get(format!("{}{path}", self.url))
-      .bearer_auth(&self.token)
-      .send()
+    let answer = self
+      .send(self.request(reqwest::Method::GET, path))
       .await
       .map_err(|why| why.to_string())?;
 
@@ -291,11 +337,8 @@ impl JobService {
 
   /// A question put to the job service (its docs/api.md, `POST /questions`): the number it was given.
   pub async fn ask(&self, question: &Value) -> Result<i64, String> {
-    let answer = crate::transport_road::client(&self.url)
-      .post(format!("{}/questions", self.url))
-      .bearer_auth(&self.token)
-      .json(question)
-      .send()
+    let answer = self
+      .send(self.request(reqwest::Method::POST, "/questions").json(question))
       .await
       .map_err(|why| why.to_string())?;
     let status = answer.status().as_u16();
@@ -321,12 +364,7 @@ impl JobService {
   // One question changed as a merge patch, its failure told and nothing made of it.
   async fn change_question(&self, question: i64, change: &Value) {
     let path = format!("/questions/{question}");
-    let asked = crate::transport_road::client(&self.url)
-      .patch(format!("{}{path}", self.url))
-      .bearer_auth(&self.token)
-      .json(change)
-      .send()
-      .await;
+    let asked = self.send(self.request(reqwest::Method::PATCH, &path).json(change)).await;
 
     match asked {
       Ok(answer) if !answer.status().is_success() => {
@@ -340,12 +378,8 @@ impl JobService {
   /// The item `item` leased to `holder` for `ttl_ms` (the job service's docs/api.md, `POST /leases`): the lease
   /// as the service answers it, none where the item is in no state to be leased.
   pub async fn lease(&self, ask: &Value, said: &str) -> Result<Option<Value>, String> {
-    let answer = crate::transport_road::client(&self.url)
-      .post(format!("{}/leases", self.url))
-      .bearer_auth(&self.token)
-      .json(ask)
-      .bearer_auth(&self.token)
-      .send()
+    let answer = self
+      .send(self.request(reqwest::Method::POST, "/leases").json(ask))
       .await
       .map_err(|why| why.to_string())?;
     let status = answer.status().as_u16();
@@ -361,25 +395,10 @@ impl JobService {
     answer.json().await.map(Some).map_err(|why| why.to_string())
   }
 
-  /// The queue `item` waits in.
-  pub async fn queue_of(&self, item: i64) -> Result<String, String> {
-    Ok(
-      self
-        .item(item)
-        .await?
-        .and_then(|item| item["queueName"].as_str().map(str::to_owned))
-        .unwrap_or_default(),
-    )
-  }
-
   /// A lease given back, its item open again; its failure told and nothing made of it.
   pub async fn give_back(&self, lease: i64) {
     let path = format!("/leases/{lease}");
-    let asked = crate::transport_road::client(&self.url)
-      .delete(format!("{}{path}", self.url))
-      .bearer_auth(&self.token)
-      .send()
-      .await;
+    let asked = self.send(self.request(reqwest::Method::DELETE, &path)).await;
 
     match asked {
       Ok(answer) if !answer.status().is_success() => {
@@ -443,5 +462,32 @@ impl JobService {
       }
       None => Ok((None, Orderer::default())),
     }
+  }
+}
+
+/// The orderer a job's end is told to: the item's, up the chain it was raised from, read from the job
+/// service, with the supervisor that ordered the item it was found on as its voice; where the chain finds
+/// no room, the room the job was launched for, which brings no supervisor of its own, and where the
+/// service cannot be read, neither room nor voice, so the room it reaches speaks in its own.
+pub async fn orderer_of_job(vars: &BTreeMap<String, String>, member: &Value) -> Orderer {
+  let launched = member["roomId"].as_i64().filter(|room| *room != 0);
+  let found = match (JobService::of(vars), member["itemId"].as_i64()) {
+    (Some(service), Some(item)) if item > 0 => match service.orderer_of_id(item).await {
+      Ok((_, orderer)) => orderer,
+      Err(why) => {
+        eprintln!(
+          "job {}: its item's orderer was not read: {why}",
+          member["id"].as_i64().unwrap_or_default()
+        );
+        Orderer::default()
+      }
+    },
+    _ => Orderer::default(),
+  };
+
+  Orderer {
+    room: found.room.or(launched),
+    requester: found.requester,
+    ordered_by: found.ordered_by,
   }
 }

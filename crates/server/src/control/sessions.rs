@@ -31,9 +31,6 @@ use crate::places::Ground;
 use crate::places::follow::RoomTitle;
 use crate::queue::{holds, workers};
 
-// The word a writer outside this process says once it has written an ask that clears at once.
-pub const TELL: &str = "session-resets";
-
 /// Which workers have a job running now, or none where nobody could say: then every worker counts as
 /// running, and a reset of it waits.
 pub struct Running(pub Option<Vec<String>>);
@@ -232,7 +229,7 @@ impl SessionHolder for Supervisor {
         let held = crate::supervisors::named(db, &name).await?;
         let models: Vec<Value> = held
           .iter()
-          .filter_map(|held| held.road.as_ref().map(|road| Value::String(road.model.clone())))
+          .filter_map(|held| held.road().map(|road| Value::String(road.model)))
           .collect();
         let rooms = all(
           db,

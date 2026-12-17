@@ -10,7 +10,7 @@ use std::sync::Arc;
 use bmo_gate_client::{Entry, GateClient, Reading, ReferenceAsk, TranslationAsk};
 use url::Url;
 
-use super::{Asking, PeerFault, Variables};
+use super::{Asking, Keyed, PeerFault, Refusal, Variables, keyed_call};
 
 /// Where the deployment names the gate.
 pub const ADDRESS: Variables = Variables {
@@ -21,11 +21,13 @@ pub const ADDRESS: Variables = Variables {
 const PEER: &str = "gate";
 
 /// Where the gate is reached, and the token it is called with read out of the file the deployment names,
-/// none where it names none.
+/// none where it names none. Under agency's key the token is the key and `old_token` the one the deployment named,
+/// which a refusal of the key is asked again under.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateAddress {
   pub url: Url,
   pub token: Option<String>,
+  pub old_token: Option<String>,
 }
 
 impl GateAddress {
@@ -49,7 +51,17 @@ impl GateAddress {
       .map(|token| token.trim().to_owned())
       .filter(|token| !token.is_empty());
 
-    Ok(Some(Self { url, token }))
+    Ok(Some(Self {
+      url,
+      token,
+      old_token: None,
+    }))
+  }
+
+  /// The address called under `key`, the token the deployment named becoming the old token.
+  pub fn under_key(mut self, key: &str) -> Self {
+    self.old_token = self.token.replace(key.to_owned());
+    self
   }
 }
 
@@ -81,8 +93,13 @@ pub trait Gate: Send + Sync {
   }
 }
 
+// The line under the heading the entries stand under: an entry's whole text follows its name, which a reader once
+// took for a file of the checkout and searched the disk for.
+const REFERENCE_LEAD: &str =
+  "Each entry below is attached whole, its text under its name and source: a name is no file to open.";
+
 /// A prompt with the entries the gate's reading attaches, set under a heading of their own, each
-/// named by its path and source; the prompt stands alone where no entry came.
+/// named by its path and source, its whole text beneath; the prompt stands alone where no entry came.
 pub fn attach(prompt: &str, entries: &[Entry]) -> String {
   if entries.is_empty() {
     return prompt.to_owned();
@@ -91,6 +108,8 @@ pub fn attach(prompt: &str, entries: &[Entry]) -> String {
   let mut text = prompt.to_owned();
 
   text.push_str("\n\n## Reference\n\n");
+  text.push_str(REFERENCE_LEAD);
+  text.push_str("\n\n");
 
   for entry in entries {
     text.push_str(&format!("`{}` ({})\n\n{}\n\n", entry.path, entry.source, entry.text));
@@ -110,13 +129,27 @@ impl Gate for NoGate {
 
 /// The gate asked through its published client.
 pub struct PublishedGate {
-  client: GateClient,
+  client: Keyed<GateClient>,
+}
+
+impl Refusal for bmo_gate_client::ClientFailure {
+  fn refused(&self) -> bool {
+    matches!(
+      self,
+      Self::Answered {
+        status: 401 | 403,
+        ..
+      }
+    )
+  }
 }
 
 impl PublishedGate {
   pub fn new(address: &GateAddress) -> Result<Self, String> {
-    let client = GateClient::new(address.url.as_str(), address.token.clone().unwrap_or_default())
-      .map_err(|why| why.to_string())?;
+    let client = Keyed::new(PEER, address.token.as_deref(), address.old_token.as_deref(), |token| {
+      GateClient::new(address.url.as_str(), token)
+    })
+    .map_err(|why| why.to_string())?;
 
     Ok(Self { client })
   }
@@ -145,7 +178,10 @@ impl PublishedGate {
       audience: None,
     };
 
-    self.client.reference(&ask).await.map(|answer| answer.entries).map_err(fault)
+    keyed_call!(self.client, client => client.reference(&ask))
+      .await
+      .map(|answer| answer.entries)
+      .map_err(fault)
   }
 }
 
@@ -182,7 +218,12 @@ impl Gate for PublishedGate {
   }
 
   fn kinds<'a>(&'a self) -> Asking<'a, Option<Vec<bmo_gate_client::Gate>>> {
-    Box::pin(async move { self.client.gates().await.map(|page| Some(page.items)).map_err(fault) })
+    Box::pin(async move {
+      keyed_call!(self.client, client => client.gates())
+        .await
+        .map(|page| Some(page.items))
+        .map_err(fault)
+    })
   }
 
   fn translate<'a>(&'a self, language: &'a str, originals: Vec<String>) -> Asking<'a, Vec<Reading>> {
@@ -193,7 +234,10 @@ impl Gate for PublishedGate {
         note: None,
       };
 
-      self.client.translate(&ask).await.map(|answer| answer.readings).map_err(fault)
+      keyed_call!(self.client, client => client.translate(&ask))
+        .await
+        .map(|answer| answer.readings)
+        .map_err(fault)
     })
   }
 }

@@ -7,16 +7,24 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use super::{Call, Refused, Route, answer};
+use super::{Call, Refused, Route, answer, bad};
 use crate::hooks::{Remote, wired, wired_named};
-
-fn bad(error: impl Into<String>) -> Refused {
-  Refused::new(StatusCode::BAD_REQUEST, error)
-}
 
 fn point_named(name: &str) -> Result<&'static crate::hooks::Wired, Refused> {
   wired_named(name)
     .ok_or_else(|| Refused::new(StatusCode::NOT_FOUND, format!("no hook point is named {name}")))
+}
+
+// A point a consumer in this process answers, which no address takes over or lets go.
+fn held(point: &crate::hooks::Wired) -> Refused {
+  Refused::new(
+    StatusCode::CONFLICT,
+    format!("a consumer in agency's own process answers {}", point.name),
+  )
+}
+
+fn held_elsewhere(call: &Call, point: &crate::hooks::Wired) -> Result<(), Refused> {
+  if (point.held_here)(&call.ground().hooks) { Err(held(point)) } else { Ok(()) }
 }
 
 /// A consumer's address registered at a point.
@@ -41,13 +49,15 @@ impl Route for HookRegister {
       token: token.map(str::to_owned),
     };
 
+    held_elsewhere(&call, point)?;
+
     if point.kept {
       let ground = call.ground();
 
       crate::hooks::keep(&ground.db, &ground.roots.data, point.name, &remote).await?;
     }
 
-    (point.register)(&call.ground().hooks, remote);
+    (point.register)(&call.ground().hooks, remote).map_err(|_| held(point))?;
 
     Ok(answer(StatusCode::OK, json!({ "point": point.name, "url": url, "token": token })))
   }
@@ -65,6 +75,8 @@ impl Route for HookRemove {
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let name = call.param("point").unwrap_or_default();
     let point = point_named(name)?;
+
+    held_elsewhere(&call, point)?;
 
     if point.kept {
       let ground = call.ground();

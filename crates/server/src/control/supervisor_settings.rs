@@ -17,33 +17,33 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tool_call::account_service::AccountService;
 
-use super::fault::{Fault, refused};
+use super::fault::{Fault, refused, said};
 use super::models::{entries, latest_uses};
 use super::registry::registration_health;
 use super::registry::{PROVIDER, registration, registrations};
-use super::sessions::{TELL, agent_row, ask_agent_resets, asked_by, carry_out_waiting, last_done, waiting};
+use super::sessions::{agent_row, ask_agent_resets, asked_by, carry_out_waiting, last_done, waiting};
 use super::{Call, Refused, Route, answer};
 use crate::conversational::{Settings as Conversation, Shape, prompt_folder};
 use crate::hooks::Hooks;
 use crate::now_ms;
-use crate::places::Ground;
 use crate::places::follow::RoomTitle;
 use crate::text::{grouped, length};
 use store::{all, one, run};
 
 /// The settings fields a save may change, by the names a save marks as saved.
-const FIELDS: [&str; 4] = ["referenceOn", "brainOn", "toolsAllowed", "persona"];
+const FIELDS: [&str; 5] = ["referenceOn", "brainOn", "loopRecallOn", "toolsAllowed", "persona"];
 
 /// The settings fields whose change alters what a session is handed at its start, so a save that changes one
 /// starts every room afresh.
-const STARTING_FIELDS: [&str; 3] = ["referenceOn", "brainOn", "toolsAllowed"];
+const STARTING_FIELDS: [&str; 4] = ["referenceOn", "brainOn", "loopRecallOn", "toolsAllowed"];
 
 /// Every field a save's body may name: the supervisor, who saves, its settings, its pin and its thinking.
-const BODY_FIELDS: [&str; 9] = [
+const BODY_FIELDS: [&str; 10] = [
   "agent",
   "by",
   "referenceOn",
   "brainOn",
+  "loopRecallOn",
   "toolsAllowed",
   "persona",
   "registration",
@@ -60,6 +60,9 @@ pub struct Settings {
   pub reference_on: bool,
   /// Whether the supervisor's brain reaches its turns (docs/supervisors.md, 「Its settings」).
   pub brain_on: bool,
+  /// Whether the supervisor's brain is asked again after each step of its turns (docs/supervisors.md, 「Its
+  /// settings」).
+  pub loop_recall_on: bool,
   /// The capabilities its sessions keep, or none for everything they are given.
   pub tools_allowed: Option<Vec<String>>,
   persona: Option<String>,
@@ -84,6 +87,7 @@ impl Settings {
         agent: agent.to_owned(),
         reference_on: SUPERVISORS.reference_on,
         brain_on: true,
+        loop_recall_on: true,
         tools_allowed: None,
         persona: None,
         generation: Map::new(),
@@ -106,6 +110,7 @@ impl Settings {
         .try_get::<Option<i64>>("", "reference_on")?
         .map_or(SUPERVISORS.reference_on, |on| on != 0),
       brain_on: row.try_get::<Option<i64>>("", "brain_on")?.is_none_or(|on| on != 0),
+      loop_recall_on: row.try_get::<Option<i64>>("", "loop_recall_on")?.is_none_or(|on| on != 0),
       tools_allowed: parsed(text("tools_allowed")?).and_then(|read| serde_json::from_value(read).ok()),
       persona: text("persona")?,
       generation: object(parsed(text("generation")?), |value| value.is_number() || value.is_boolean()),
@@ -122,6 +127,7 @@ impl Settings {
       "agent": self.agent,
       "referenceOn": self.reference_on,
       "brainOn": self.brain_on,
+      "loopRecallOn": self.loop_recall_on,
       "toolsAllowed": self.tools_allowed,
       "persona": self.persona,
       "generation": self.generation,
@@ -140,9 +146,12 @@ impl Settings {
     &self.generation
   }
 
-  pub fn composition(&self) -> Composition {
+  /// What composing the prompt reads of the settings, with the owner's user numbers as the caller read
+  /// them.
+  pub fn composition(&self, owner: Option<Vec<i64>>) -> Composition {
     Composition {
       persona: self.persona.clone(),
+      owner,
     }
   }
 }
@@ -284,6 +293,7 @@ async fn system<C: ConnectionTrait>(
   (supervisor, owner, serves_platform): (Supervisor<'_>, Option<i64>, bool),
   settings: &Settings,
   (provider, model): (&str, &str),
+  deployment_owner: Option<Vec<i64>>,
 ) -> Result<String, Refused> {
   let chosen = one(
     db,
@@ -307,7 +317,7 @@ async fn system<C: ConnectionTrait>(
     supervisor_prompt::system(
       roots,
       supervisor,
-      &settings.composition(),
+      &settings.composition(deployment_owner),
       base.as_ref(),
       harnessed,
       &layers,
@@ -329,6 +339,7 @@ async fn view(
   hooks: &Hooks,
   (roots, service): (&Roots, &AccountService),
   agent: &str,
+  deployment_owner: Option<Vec<i64>>,
 ) -> Result<Value, Fault> {
   let row = supervisor_row(db, agent).await?;
   let prompts = prompt_folder(db, agent).await?;
@@ -387,6 +398,7 @@ async fn view(
         (supervisor, held.owner_account, held.serves_platform),
         &settings,
         (&provider_now, &model_now),
+        deployment_owner,
       )
       .await?,
     )
@@ -570,6 +582,14 @@ async fn checked<C: ConnectionTrait>(
     change.set("brainOn", brain.clone());
   }
 
+  if let Some(recall) = body.get("loopRecallOn") {
+    if !recall.is_boolean() {
+      return refused("loopRecallOn", CONTROL_WORDS.supervisors.loop_recall.as_str());
+    }
+
+    change.set("loopRecallOn", recall.clone());
+  }
+
   if let Some(tools) = body.get("toolsAllowed") {
     let offered = crate::supervisor_limits::offered();
     let named = |tools: &Vec<Value>| {
@@ -668,8 +688,8 @@ async fn write(
 ) -> Result<Saved, Fault> {
   let at = now_ms() / 1000;
   let mut fields_changed = vec![];
-  let mut road = road_of(row)?;
-  let held_road = road.clone();
+  let was = crate::supervisors::Supervisor::of(row)?;
+  let mut road = was.road.clone();
   let held_registration = pinned_registration(row)?;
 
   // A registration named moves the supervisor's road to it on the registry's provider; none leaves the road as it
@@ -683,6 +703,7 @@ async fn write(
       model: registration.clone(),
       effort: None,
       thinking: None,
+      thinking_budget: None,
       answer_tokens: None,
       advisor: None,
     });
@@ -694,12 +715,16 @@ async fn write(
     road.thinking = saved.thinking.map(|on| if on { "on" } else { "off" }.to_owned());
   }
 
-  let road_moved = road != held_road;
+  let written = crate::supervisors::Supervisor {
+    road: road.clone(),
+    ..was.clone()
+  };
+  let road_moved = written.road() != was.road();
 
   run(
     db,
     r#"UPDATE "supervisors" SET "provider" = $1, "model" = $2, "effort" = $3, "thinking" = $4,
-         "answer_tokens" = $5, "advisor" = $7, "account" = $8
+         "thinking_budget" = $9, "answer_tokens" = $5, "advisor" = $7, "account" = $8
        WHERE "name" = $6"#,
     vec![
       road.as_ref().map(|road| road.provider.clone()).into(),
@@ -710,6 +735,7 @@ async fn write(
       row.try_get::<String>("", "name")?.into(),
       road.as_ref().and_then(|road| road.advisor.clone()).into(),
       road.as_ref().and_then(|road| road.account.clone()).into(),
+      road.as_ref().and_then(|road| road.thinking_budget).into(),
     ],
   )
   .await?;
@@ -745,8 +771,10 @@ async fn write(
     run(
       db,
       "INSERT INTO supervisor_settings (agent, reference_on, brain_on, tools_allowed, pieces, own_pieces, persona,
-       generation, saved_settings, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       generation, saved_settings, updated_at, updated_by, loop_recall_on)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        ON CONFLICT (agent) DO UPDATE SET reference_on = excluded.reference_on, brain_on = excluded.brain_on,
+       loop_recall_on = excluded.loop_recall_on,
        tools_allowed = excluded.tools_allowed, pieces = excluded.pieces,
        own_pieces = excluded.own_pieces, persona = excluded.persona, generation = excluded.generation,
        saved_settings = excluded.saved_settings, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
@@ -766,6 +794,7 @@ async fn write(
         json!(marked).to_string().into(),
         at.into(),
         by.into(),
+        i64::from(next("loopRecallOn") != Value::Bool(false)).into(),
       ],
     )
     .await?;
@@ -787,23 +816,6 @@ async fn write(
   Ok(Saved { resets, road_moved })
 }
 
-/// The roots a supervisor's settings are read under in a process on agency's ground: the assets of the
-/// code tree it runs, and its data root.
-pub fn process_roots(ground: &Ground) -> Roots {
-  Roots {
-    assets: ground.code_root(),
-    data: ground.roots.data.clone(),
-  }
-}
-
-// What stops a verb's read or save, as the sentence it prints.
-fn said(fault: Fault) -> String {
-  match fault {
-    Fault::Field(_, error) => error,
-    Fault::Failed(failed) => failed.error,
-  }
-}
-
 /// One supervisor as its screen shows it, read by a verb outside a route; the sentence of what stopped it
 /// otherwise.
 pub async fn shown(
@@ -811,10 +823,12 @@ pub async fn shown(
   hooks: &Hooks,
   roots: &Roots,
   agent: &str,
+  deployment_owner: Option<Vec<i64>>,
 ) -> Result<Value, String> {
-  let service = AccountService::read(&roots.data, |name| std::env::var(name).ok());
+  let mode = tool_call::account_service::Mode::read(&roots.data);
+  let service = AccountService::read(&roots.data, mode, |name| std::env::var(name).ok());
 
-  view(db, hooks, (roots, &service), agent).await.map_err(said)
+  view(db, hooks, (roots, &service), agent, deployment_owner).await.map_err(said)
 }
 
 /// A save of one supervisor's settings, read as a route's body is read and written whole or refused, by a
@@ -837,9 +851,6 @@ pub async fn saved(db: &DatabaseConnection, body: &Value, by: &str) -> Result<bo
   Ok(made.resets)
 }
 
-/// The word a save that asked resets is told to the server by.
-pub const RESETS_TOLD: &str = TELL;
-
 /// `GET /supervisors/{supervisorName}/settings`: one supervisor as its settings page shows it.
 pub struct SupervisorSettingsRead;
 
@@ -852,7 +863,9 @@ impl Route for SupervisorSettingsRead {
 
     let service = crate::apps::service(call.ground());
 
-    match view(call.store(), &call.ground().hooks, (&roots(&call), &service), &agent).await {
+    let owner = crate::outbox::Receiver::owner_for_prompt(call.ground().env()).await;
+
+    match view(call.store(), &call.ground().hooks, (&roots(&call), &service), &agent, owner).await {
       Ok(shown) => Ok(answer(StatusCode::OK, shown)),
       Err(fault) => fault.answer(),
     }
@@ -915,7 +928,9 @@ impl Route for SupervisorSettingsChange {
 
     let service = crate::apps::service(call.ground());
 
-    match view(db, &call.ground().hooks, (&roots, &service), &agent).await {
+    let owner = crate::outbox::Receiver::owner_for_prompt(call.ground().env()).await;
+
+    match view(db, &call.ground().hooks, (&roots, &service), &agent, owner).await {
       Ok(shown) => Ok(answer(StatusCode::OK, shown)),
       Err(fault) => fault.answer(),
     }

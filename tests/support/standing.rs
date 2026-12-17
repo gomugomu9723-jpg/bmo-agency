@@ -10,6 +10,8 @@
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::support::binary;
 use crate::support::connections::Seat;
@@ -19,14 +21,29 @@ use crate::support::grounds::signed_in;
 pub struct Standing {
   child: Child,
   pub port: u16,
+  /// What it said on its output before the line its start was waited to.
+  pub said: Vec<String>,
+  lines: mpsc::Receiver<std::io::Result<String>>,
   // Given back after the drop has ended the child, and its connections with it.
   _seat: Seat,
 }
 
 impl Standing {
-  /// The process the server runs as, for a test that reads what its environment came to.
-  pub fn pid(&self) -> u32 {
-    self.child.id()
+  // The first line said from here on that opens so, what was said before it kept.
+  fn said_line(&mut self, opening: &str) -> String {
+    loop {
+      let line = self
+        .lines
+        .recv_timeout(Duration::from_secs(120))
+        .unwrap_or_else(|_| panic!("it said {opening:?}, after {:?}", self.said))
+        .unwrap();
+
+      if line.starts_with(opening) {
+        return line;
+      }
+
+      self.said.push(line);
+    }
   }
 
   /// Asked to stop as the service manager asks it, by `SIGTERM`, and waited on until it has ended: how it
@@ -72,18 +89,44 @@ pub fn stand_server_with(
   token: &str,
   variables: &[(&str, &str)],
 ) -> Standing {
-  // The test server's environment is built here, not inherited: the worker runs the suite with the
-  // deployment's own peer addresses and tokens in its environment, and a test must reach none of them. A
-  // test that needs a stand-in names it in `variables`; the marker keeps even that from being called.
-  let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
-  let program = binary::path("agency-server");
+  stand_server_seated(Seat::take(), home, data, store, token, variables)
+}
 
+/// The server started as `stand_server_with` starts it, on seats the test took.
+pub fn stand_server_seated(
+  seat: Seat,
+  home: &Path,
+  data: &Path,
+  store: &str,
+  token: &str,
+  variables: &[(&str, &str)],
+) -> Standing {
   if !variables.iter().any(|(name, _)| *name == "CLAUDE_CONFIG_DIR") {
     signed_in(&home.join(".claude"));
   }
 
-  let seat = Seat::take();
-  let mut child = Command::new(program)
+  let mut command = program("agency-server", home, data, store, token);
+
+  command
+    .env("AGENCY_CONTROL_PORT", "0")
+    .env("AGENCY_QUOTA_PORT", "0")
+    .envs(variables.iter().copied());
+
+  let mut standing = started(command, seat);
+
+  standing.port = address_said(&mut standing, "agency: control routes on http://");
+  standing
+}
+
+// One of agency's programs on the test's own data root and store.
+fn program(name: &str, home: &Path, data: &Path, store: &str, token: &str) -> Command {
+  // The test server's environment is built here, not inherited: the worker runs the suite with the
+  // deployment's own peer addresses and tokens in its environment, and a test must reach none of them. A
+  // test that needs a stand-in names it in `variables`; the marker keeps even that from being called.
+  let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
+  let mut command = Command::new(binary::path(name));
+
+  command
     .env_clear()
     .env("PATH", path)
     .arg("--data-root")
@@ -92,32 +135,44 @@ pub fn stand_server_with(
     .env("HOME", home)
     .env("XDG_CONFIG_HOME", home.join(".config"))
     .env("LANG", "C.UTF-8")
-    .env("BMO_DEPLOY_DIR", env!("CARGO_MANIFEST_DIR"))
+    .env("BMO_DEPLOY_DIR", crate::ROOT)
     .env("BMO_ARCHIVE_URL", store)
-    .env("AGENCY_CONTROL_PORT", "0")
-    .env("AGENCY_QUOTA_PORT", "0")
     .env("AGENCY_CONTROL_TOKEN", token)
-    .envs(variables.iter().copied())
     .env("BMO_TEST_GROUND", "1")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .spawn()
-    .unwrap();
-  let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-  let port = loop {
-    let line = lines.next().expect("the server said where its control routes are").unwrap();
+    .stderr(Stdio::null());
 
-    if let Some(address) = line.strip_prefix("agency: control routes on http://") {
-      break address.rsplit(':').next().unwrap().trim().parse().unwrap();
+  command
+}
+
+// The program started, what it says on its output read on from here.
+fn started(mut command: Command, seat: Seat) -> Standing {
+  let mut child = command.spawn().unwrap();
+  let output = BufReader::new(child.stdout.take().unwrap());
+  let (sender, lines) = mpsc::channel();
+
+  // Read to its end, so the program never writes into a closed pipe.
+  std::thread::spawn(move || {
+    for line in output.lines() {
+      let _ = sender.send(line);
     }
-  };
+  });
 
-  std::thread::spawn(move || for _ in lines {});
-
+  // Standing before anything of it is waited for, so a program that never says it is ended with the test's
+  // failure.
   Standing {
     child,
-    port,
+    port: 0,
+    said: Vec::new(),
+    lines,
     _seat: seat,
   }
+}
+
+// The port the server says its routes are on.
+fn address_said(standing: &mut Standing, opening: &str) -> u16 {
+  let line = standing.said_line(opening);
+
+  line.rsplit(':').next().unwrap().trim().parse().unwrap()
 }

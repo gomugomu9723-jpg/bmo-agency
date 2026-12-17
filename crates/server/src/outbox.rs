@@ -8,32 +8,59 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use credential::Credential;
 use policy::job_notices::JOB_NOTICES;
 use reqwest::StatusCode;
 use sea_orm::{DatabaseConnection, QueryResult};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use store::{Fault, all, one, run};
 
-use crate::job_end::{address, token};
+use crate::peers::named::{address, service_credential};
+use crate::queue::orderer::Orderer;
 
-/// The receiver as the notices reach it: its address and token.
+/// What the receiver is called in what is said of it.
+pub const RECEIVER: &str = "receiver";
+
+/// The receiver as the notices reach it: its address and the credential it is called with, agency's key with the
+/// deployment's old token behind it where the key is refused (the `credential` crate).
 #[derive(Clone, Debug)]
 pub struct Receiver {
   url: String,
-  token: String,
+  credential: Credential,
 }
 
 impl Receiver {
   /// The receiver the deployment names; none where it names none, or the ground is a test's.
   pub fn of(vars: &BTreeMap<String, String>) -> Option<Self> {
-    let (Some(url), Some(token)) = (
+    let (Some(url), Some(credential)) = (
       address(vars, "BMO_RECEIVER_URL"),
-      token(vars, "BMO_RECEIVER_TOKEN", "BMO_RECEIVER_TOKEN_FILE"),
+      service_credential(vars, RECEIVER, "BMO_RECEIVER_TOKEN", "BMO_RECEIVER_TOKEN_FILE"),
     ) else {
       return None;
     };
 
-    Some(Self { url, token })
+    Some(Self { url, credential })
+  }
+
+  // The client the receiver is reached with, one try bounded by the policy's answer time.
+  fn client(&self) -> Result<reqwest::Client, reqwest::Error> {
+    bmo_app_transport::apply(
+      reqwest::Client::builder().timeout(Duration::from_secs(JOB_NOTICES.answer_seconds)),
+      &self.url,
+    )
+    .build()
+  }
+
+  // A read of one of the receiver's routes, with its credential.
+  async fn get(&self, path: &str) -> Result<reqwest::Response, String> {
+    let client = self.client().map_err(|why| why.to_string())?;
+
+    self
+      .credential
+      .send(client.get(format!("{}{path}", self.url)))
+      .await
+      .map_err(|why| why.to_string())
   }
 
   /// The private room of the account a notice is about, where the receiver names one: none for a notice about no
@@ -54,17 +81,10 @@ impl Receiver {
   /// A line the receiver keeps in the agent's owner's private room, in its record alone (the receiver's
   /// `docs/api.md`, 「Kept lines」): one try, and why it was not kept where it was not.
   pub async fn keep_line(&self, agent: &str, line: &Value) -> Result<(), String> {
-    let client = bmo_app_transport::apply(
-      reqwest::Client::builder().timeout(Duration::from_secs(JOB_NOTICES.answer_seconds)),
-      &self.url,
-    )
-    .build()
-    .map_err(|why| why.to_string())?;
-    let answer = client
-      .post(format!("{}/lines/{agent}", self.url))
-      .bearer_auth(&self.token)
-      .json(&json!({ "line": line }))
-      .send()
+    let client = self.client().map_err(|why| why.to_string())?;
+    let answer = self
+      .credential
+      .send(client.post(format!("{}/lines/{agent}", self.url)).json(&json!({ "line": line })))
       .await
       .map_err(|why| why.to_string())?;
     let status = answer.status();
@@ -76,23 +96,48 @@ impl Receiver {
     }
   }
 
+  /// The deployment's owner as the receiver names him on `GET /owner`: every user number his messages
+  /// carry, one per messenger account of his. Why the receiver could not be asked, or answered something
+  /// else, is the error.
+  pub async fn owner(&self) -> Result<Vec<i64>, String> {
+    let route = "GET /owner";
+    let answer = self.get("/owner").await?;
+    let status = answer.status();
+    let said: Value = answer.json().await.unwrap_or(Value::Null);
+
+    if !status.is_success() {
+      return Err(format!("the receiver answered {} to {route}: {said}", status.as_u16()));
+    }
+
+    Vec::<i64>::deserialize(&said["senders"])
+      .ok()
+      .filter(|senders| !senders.is_empty())
+      .ok_or_else(|| format!("the receiver's {route} names no sender"))
+  }
+
+  /// The owner's user numbers for a prompt that tells them: none where the deployment names no receiver or
+  /// it could not be asked, said, so the prompt is composed without the paragraph (docs/agent-documents.md,
+  /// 「The chat's page」).
+  pub async fn owner_for_prompt(vars: &BTreeMap<String, String>) -> Option<Vec<i64>> {
+    let receiver = Self::of(vars)?;
+
+    match receiver.owner().await {
+      Ok(owner) => Some(owner),
+      Err(why) => {
+        eprintln!(
+          "agency: the owner could not be read from the receiver; the prompt is composed without him: {why}"
+        );
+        None
+      }
+    }
+  }
+
   /// An account's private room, as the receiver's `GET /accounts/{account}/private-room` names it: none where it
   /// answers that the account keeps none (`private-room-missing`). Why the receiver could not be asked, or answered
   /// something else, is the error.
   pub async fn private_room(&self, account: i64) -> Result<Option<i64>, String> {
     let route = "GET /accounts/{account}/private-room";
-    let client = bmo_app_transport::apply(
-      reqwest::Client::builder().timeout(Duration::from_secs(JOB_NOTICES.answer_seconds)),
-      &self.url,
-    )
-    .build()
-    .map_err(|why| why.to_string())?;
-    let answer = client
-      .get(format!("{}/accounts/{account}/private-room", self.url))
-      .bearer_auth(&self.token)
-      .send()
-      .await
-      .map_err(|why| why.to_string())?;
+    let answer = self.get(&format!("/accounts/{account}/private-room")).await?;
     let status = answer.status();
     let said: Value = answer.json().await.unwrap_or(Value::Null);
 
@@ -113,18 +158,7 @@ impl Receiver {
   /// One message of a room, as the receiver keeps it (`GET /rooms/{roomId}/messages/{messageId}`): none where it
   /// answers that the room holds no such message. Why the receiver could not be asked is the caller's to say.
   pub async fn message(&self, room: i64, id: i64) -> Result<Option<Value>, String> {
-    let client = bmo_app_transport::apply(
-      reqwest::Client::builder().timeout(Duration::from_secs(JOB_NOTICES.answer_seconds)),
-      &self.url,
-    )
-    .build()
-    .map_err(|why| why.to_string())?;
-    let answer = client
-      .get(format!("{}/rooms/{room}/messages/{id}", self.url))
-      .bearer_auth(&self.token)
-      .send()
-      .await
-      .map_err(|why| why.to_string())?;
+    let answer = self.get(&format!("/rooms/{room}/messages/{id}")).await?;
     let status = answer.status();
 
     if status == StatusCode::NOT_FOUND {
@@ -141,18 +175,7 @@ impl Receiver {
   // Where the receiver's instruction of `id` stands: `pending`, `handed` or `delivered`, none where it let the
   // instruction go, and why where the receiver could not be asked.
   async fn instruction_state(&self, id: i64) -> Result<Option<String>, String> {
-    let client = bmo_app_transport::apply(
-      reqwest::Client::builder().timeout(Duration::from_secs(JOB_NOTICES.answer_seconds)),
-      &self.url,
-    )
-    .build()
-    .map_err(|why| why.to_string())?;
-    let answer = client
-      .get(format!("{}/instructions/{id}", self.url))
-      .bearer_auth(&self.token)
-      .send()
-      .await
-      .map_err(|why| why.to_string())?;
+    let answer = self.get(&format!("/instructions/{id}")).await?;
     let status = answer.status();
 
     if status == StatusCode::NOT_FOUND {
@@ -170,12 +193,7 @@ impl Receiver {
 
   // One try at handing the receiver a notice by its route.
   async fn hand(&self, route: Route, body: &Value) -> Answer {
-    let client = match bmo_app_transport::apply(
-      reqwest::Client::builder().timeout(Duration::from_secs(JOB_NOTICES.answer_seconds)),
-      &self.url,
-    )
-    .build()
-    {
+    let client = match self.client() {
       Ok(client) => client,
       Err(why) => return Answer::Failed(why.to_string()),
     };
@@ -183,7 +201,7 @@ impl Receiver {
       Route::Instruction => client.post(format!("{}/instructions", self.url)).json(body),
       Route::Withdrawal => client.delete(format!("{}/instructions/{}", self.url, body["id"])),
     };
-    let answer = match asked.bearer_auth(&self.token).send().await {
+    let answer = match self.credential.send(asked).await {
       Ok(answer) => answer,
       Err(why) => return Answer::Failed(why.to_string()),
     };
@@ -804,4 +822,59 @@ async fn failed(
   .await
   .map(|_| ())
   .map_err(fault)
+}
+
+/// An instruction for an orderer: an order under the sort `job` in its room, the owner's private room where it
+/// names none, of the row `event` about `number`, so a newer one of the same kind replaces one still pending.
+pub fn instruction(event: &str, number: i64, orderer: &Orderer, summary: String, order: String) -> Value {
+  // The supervisor that ordered the item the room was found on, as a job's end names it: the receiver keeps it
+  // where it answers the room and gives the room's voice otherwise.
+  tagged(json!({
+    "room": orderer.room,
+    "said": { "order": one_line(order) },
+    "agentName": orderer.ordered_by,
+    "sort": "job",
+    "kind": format!("{event}:{number}"),
+    "summary": summary,
+    "events": [format!("{event}:#{number}")],
+    "run": Value::Null,
+  }))
+}
+
+/// The event a notice's kind names: what stands before its first colon, a number the event ends in left off.
+fn event_of(kind: &str) -> &str {
+  let event = kind.split(':').next().unwrap_or_default();
+
+  match event.rsplit_once('-') {
+    Some((head, tail)) if !tail.is_empty() && tail.chars().all(|digit| digit.is_ascii_digit()) => head,
+    _ => event,
+  }
+}
+
+/// The notice's body with the marks its kind is told under (`policy/job-notices.toml`, `[tags]`): `whisper` where
+/// the kind is one the session handles without saying anything in the room, and `publisher` where the kind's tag is
+/// not its first word. The receiver puts them on the line it shows.
+pub fn tagged(mut body: Value) -> Value {
+  let event = event_of(body["kind"].as_str().unwrap_or_default()).to_owned();
+
+  if JOB_NOTICES.tags.whisper.contains(&event) {
+    body["whisper"] = Value::Bool(true);
+  }
+
+  if let Some(tag) = JOB_NOTICES.tags.publisher.get(&event) {
+    body["publisher"] = Value::String(tag.clone());
+  }
+
+  body
+}
+
+/// An order as it goes to the receiver: one line, any line it holds after the first joined to it with a semicolon.
+pub fn one_line(order: String) -> String {
+  let lines: Vec<&str> = order
+    .lines()
+    .map(|line| line.trim().trim_start_matches("- "))
+    .filter(|line| !line.is_empty())
+    .collect();
+
+  lines.join("; ")
 }

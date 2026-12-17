@@ -269,7 +269,6 @@ fn codex_answers_its_own_login_home_its_credential_file_and_the_one_kind_it_take
     Some("CODEX_HOME=/logins/codex-01 codex login")
   );
   assert_eq!(Codex.sign_in_command("token", "/logins/codex-01"), None);
-  assert_eq!(Codex.sign_in_after("directory"), None, "its one line is the whole of the sign-in");
 }
 
 // How a limit met on one login is answered is each provider's own: Claude Code's run walks its accounts
@@ -293,11 +292,6 @@ fn each_provider_answers_whether_its_run_walks_its_accounts_and_how_long_a_login
   assert!(Codex.login_rest_minutes().is_some_and(|minutes| minutes > 0));
   // A provider that holds no logins of agency's rests none and walks none.
   assert_eq!(harness_providers::provider("deepseek").unwrap().login_rest_minutes(), None);
-
-  // What a person does beside the one line is the provider's own too: Claude Code's program asks for one more
-  // step, and Codex's asks for none.
-  assert!(ClaudeCode.sign_in_after("directory").is_some());
-  assert!(ClaudeCode.sign_in_after("endpoint").is_none());
 }
 
 // The sign-in states its moments inside the access token it carries, so they are read out of the token's

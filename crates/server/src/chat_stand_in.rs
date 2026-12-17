@@ -37,15 +37,6 @@ pub(crate) fn inbox_declared(provider: &str) -> bool {
     .is_some_and(|resident| resident.turns == Turns::Inbox)
 }
 
-/// Whether a provider's program carries its own turns, as its declaration says: a surface of its own puts a
-/// turn in and reads it back, so a run on it stands in a place of its own rather than walking Claude Code's
-/// logins — an inbox's, a member road's and the registry's provider's alike.
-pub fn carries_own_turns(provider: &str) -> bool {
-  harness_providers::provider(provider)
-    .and_then(|declared| declared.declared().resident.as_ref())
-    .is_some_and(|resident| resident.turns != Turns::Transcript)
-}
-
 // Whether a provider's turns are its program's own, read back out of the transcript it keeps under a login of
 // its own road, as its declaration says: Claude Code's.
 fn login_road_declared(provider: &str) -> bool {
@@ -125,7 +116,7 @@ pub async fn road_turn(
     .map_err(|why| failed(why.detail))?
     .ok_or_else(|| failed(format!("No supervisor named {agent} is held")))?;
 
-  if supervisor.road.is_none() {
+  if supervisor.road().is_none() {
     return Err(failed(format!("{agent} names no road to go out on")));
   }
 
@@ -133,8 +124,11 @@ pub async fn road_turn(
     Some(road) => road,
     None => {
       let order = supervisor.order();
-      let ask = road::Ask::of(road::Row::Supervisor(agent), "chat", &order)
-        .carrying(crate::control::claude_accounts::Carrying::of_owner(supervisor.owner_account, None));
+      let ask =
+        road::Ask::of(road::Row::Supervisor(agent), "chat", &order).carrying(crate::supply::carrying(
+          crate::supply::chosen_for(&ground.roots.data, agent).as_ref(),
+          crate::control::claude_accounts::Carrying::of_owner(supervisor.owner_account, None),
+        ));
       let resolution = road::resolve(ground, &ask).await.map_err(failed)?;
       resolution.road().cloned().ok_or_else(|| failed(resolution.sentence()))?
     }
@@ -193,7 +187,14 @@ pub async fn road_step(
 
   if step.model != taken.model {
     if taken.provider == registry::PROVIDER {
-      return crate::stand_in::registration_step(ground, key, &taken.model, reasoning).await;
+      return crate::stand_in::registration_step(
+        ground,
+        key,
+        &taken.model,
+        reasoning,
+        step.thinking_budget,
+      )
+      .await;
     }
 
     step.model.clone_from(&taken.model);
@@ -317,6 +318,7 @@ pub async fn gate_turn_on(
     model: run.model.clone(),
     effort: run.effort.clone(),
     thinking: run.thinking,
+    thinking_budget: run.thinking_budget,
     answer_tokens: gate.answer_tokens,
     account: None,
   };
@@ -397,12 +399,13 @@ async fn step_on(
       model: model.to_owned(),
       effort,
       thinking,
+      thinking_budget: None,
       answer_tokens: None,
       account: None,
     });
   }
 
-  crate::stand_in::registration_step(ground, key, model, reasoning)
+  crate::stand_in::registration_step(ground, key, model, reasoning, None)
     .await
     .map_err(NoAnswer::Failed)
 }
@@ -710,7 +713,7 @@ async fn claude_road(
   began: i64,
   shown: Option<OutputWatch<'_>>,
 ) -> Result<Result<Reply, String>, NoAnswer> {
-  let place = Place::of(&ground.roots.data, &run.agent);
+  let place = Place::of(&ground.roots.data, &run.place);
   let on_node = matches!(Runs::of_place(&ground.roots.data, &place.path), Runs::OnNode { .. });
   let login = match walked_login_for(ground, CLAUDE, &run.agent, on_node).await {
     Ok(login) => login,

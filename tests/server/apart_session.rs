@@ -271,6 +271,8 @@ fn work(variables: &[(&str, &str)]) -> WorkParts {
       effort: Some("medium".into()),
       tier: Some("standard".into()),
       answer_tokens: None,
+      thinking: None,
+      thinking_budget: None,
     },
     resume: Resume::Fresh,
     cwd: String::new(),
@@ -537,6 +539,51 @@ fn a_start_names_the_program_session_its_turns_continue_and_the_words_that_stand
   ] {
     let mut asked =
       json!({ "agentName": "note-assistant", "scope": "role", "line": "plain", "systemPrompt": "x" });
+
+    for (field, value) in body.as_object().unwrap() {
+      asked[field] = value.clone();
+    }
+
+    assert!(scope_asked(&asked).is_err(), "{why} is refused");
+  }
+}
+
+#[test]
+fn a_role_start_names_a_fresh_session_the_key_its_continued_one_went_out_under_and_the_road_it_resolved() {
+  let read = scope_asked(&json!({
+    "agentName": "worker-1", "scope": "role", "role": "coder", "slot": "t-1", "cwd": "/checkouts/a",
+    "continues": "s-1", "continuesElse": "the whole words", "continuesPrefix": "key-1", "fresh": false,
+    "road": { "answerTokens": 64000, "thinking": true, "thinkingBudget": 8000, "accounts": ["login-2"] },
+  }))
+  .unwrap();
+  let Scope::Apart(apart) = read else { panic!("a role's session") };
+
+  assert_eq!(apart.resume_prefix.as_deref(), Some("key-1"));
+  assert!(!apart.fresh);
+  assert_eq!(
+    apart.road,
+    Some(agent_session::RoadParts {
+      answer_tokens: Some(64_000),
+      thinking: Some(true),
+      thinking_budget: Some(8_000),
+      accounts: vec!["login-2".into()],
+    })
+  );
+
+  let fresh =
+    scope_asked(&json!({ "agentName": "worker-1", "scope": "role", "role": "coder", "fresh": true }))
+      .unwrap();
+  let Scope::Apart(fresh) = fresh else { panic!("a role's session") };
+
+  assert!(fresh.fresh && fresh.road.is_none());
+
+  for (body, why) in [
+    (json!({ "continuesPrefix": "key-1" }), "a key for no session"),
+    (json!({ "fresh": "yes" }), "a fresh that is no boolean"),
+    (json!({ "road": { "model": "m" } }), "a road naming what is the session's"),
+    (json!({ "road": { "answerTokens": -1 } }), "a negative ceiling"),
+  ] {
+    let mut asked = json!({ "agentName": "worker-1", "scope": "role", "role": "coder" });
 
     for (field, value) in body.as_object().unwrap() {
       asked[field] = value.clone();
@@ -1179,6 +1226,8 @@ async fn stood_on(
     effort: Some("high".into()),
     tier: None,
     answer_tokens: None,
+    thinking: None,
+    thinking_budget: None,
   };
   let role = apart.role.clone().unwrap();
   let composed = agency_server::lines::role::compose(ground, &trees, apart, &role, &mapping)
@@ -1199,6 +1248,7 @@ async fn stood_on(
     model: apart.model.clone(),
     effort: "high".into(),
     thinking: true,
+    thinking_budget: None,
     answer_tokens: None,
   };
 
@@ -1221,6 +1271,7 @@ fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 async fn a_worker_role_s_turn_on_a_gateway_road_holds_the_worker_line_s_tools_and_servers() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let machine = machine(home.path());
 
   store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
@@ -1270,6 +1321,7 @@ async fn a_worker_role_s_turn_on_a_gateway_road_holds_the_worker_line_s_tools_an
 async fn a_role_s_run_placed_for_an_account_reads_that_account_s_call_key() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let machine = machine(home.path());
 
   store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
@@ -1325,6 +1377,7 @@ async fn a_job_s_program_holds_the_own_variables_of_the_supervisor_that_ordered_
 
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let machine = machine(home.path());
 
   store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
@@ -1407,6 +1460,7 @@ async fn a_job_s_program_holds_the_own_variables_of_the_supervisor_that_ordered_
 async fn a_voyager_s_turn_on_a_gateway_road_holds_the_web_bundles_and_the_eye_and_research() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let machine = machine(home.path());
 
   store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
@@ -1505,6 +1559,7 @@ fn block_of(answered: &[String]) -> Value {
 async fn a_job_on_a_registered_model_is_held_where_its_final_answer_is_a_tool_call_written_as_text() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let machine = machine(home.path());
 
   store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
@@ -1530,6 +1585,7 @@ async fn a_job_on_a_registered_model_is_held_where_its_final_answer_is_a_tool_ca
     owner_unit: None,
     enabled: true,
     most_runs: None,
+    reranker: false,
     addresses: vec![],
   };
   let door = agency_server::lines::chat::Door::Gateway {
@@ -1668,7 +1724,7 @@ async fn a_node_s_thrown_away_session_takes_its_second_turn_after_its_workspace_
   use agency_server::supervisor_turn::run::placed;
   use agency_server::watches::links;
 
-  use crate::integration::common::herdr::HerdrModel;
+  use crate::support::common::herdr::HerdrModel;
 
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();

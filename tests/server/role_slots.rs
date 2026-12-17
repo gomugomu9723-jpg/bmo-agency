@@ -3,8 +3,10 @@
 //! comes back, an unknown role is an error, and a role whose agents name no road follows the supervisor asking
 //! it: a slot of that role on the supervisor's own provider and model.
 
-use agency_server::order_run::dispatch::{self, Asked, Wanted, acquire, enqueue, finish, used};
+use agency_server::order_run::dispatch;
+use agency_server::order_run::dispatch::{Asked, Wanted, acquire, enqueue, finish, used};
 use agency_server::places::Ground;
+use agency_server::role_agents::{ItemSeats, Taker, item_seats};
 
 use crate::support::grounds::{deepseek_balance, openrouter_road, provider_balance, seeded};
 use crate::support::scratch::Scratch;
@@ -233,6 +235,7 @@ async fn a_run_of_a_role_that_follows_its_supervisor_waits_on_that_road_and_neve
         model: "deepseek-flash".into(),
         effort: None,
         thinking: None,
+        thinking_budget: None,
         answer_tokens: None,
         advisor: None,
       }),
@@ -927,6 +930,7 @@ async fn a_role_of_both_kinds_of_agent_seats_a_supervisors_run_in_one_order() {
     model: "claude-opus-5".to_owned(),
     effort: Some("high".to_owned()),
     thinking: None,
+    thinking_budget: None,
     answer_tokens: None,
     advisor: None,
   };
@@ -1107,7 +1111,8 @@ async fn two_asks_woken_at_once_never_both_take_the_one_free_agent() {
   let ground = std::sync::Arc::new(seeded(scratch.db(), home.path()).await);
 
   deepseek_balance(&ground, 5.0).await;
-  crate::support::rows::seats(scratch.db(), "producer", &[("deepseek", "deepseek-flash")]).await;
+  crate::support::rows::seats_of_no_owner(scratch.db(), "producer", &[("deepseek", "deepseek-flash")])
+    .await;
 
   let mut holding = ask(&ground, "producer", "holding").await;
 
@@ -1154,7 +1159,8 @@ async fn an_ask_is_judged_only_while_it_holds_its_role() {
   let ground = std::sync::Arc::new(seeded(scratch.db(), home.path()).await);
 
   deepseek_balance(&ground, 5.0).await;
-  crate::support::rows::seats(scratch.db(), "producer", &[("deepseek", "deepseek-flash")]).await;
+  crate::support::rows::seats_of_no_owner(scratch.db(), "producer", &[("deepseek", "deepseek-flash")])
+    .await;
 
   let held = ground.db.begin().await.unwrap();
 
@@ -1595,7 +1601,7 @@ async fn a_run_naming_no_agent_takes_only_the_seat_of_the_place_it_is_for() {
 
   deepseek_balance(&ground, 5.0).await;
   // One seat of the role in the global place, one in a project's, both on the same road.
-  crate::support::rows::seats(scratch.db(), "worker", &[("deepseek", "deepseek-flash")]).await;
+  crate::support::rows::seats_of_no_owner(scratch.db(), "worker", &[("deepseek", "deepseek-flash")]).await;
   scratch
     .run(
       r#"INSERT INTO "role_agents" ("name", "role", "provider", "model", "place")
@@ -1632,6 +1638,25 @@ async fn a_run_naming_no_agent_takes_only_the_seat_of_the_place_it_is_for() {
     "on that project's seat alone"
   );
 
+  // A job's launch reads the same rule: the seats of its own place alone.
+  for (place, seats_there) in
+    [("project-7", vec!["worker-p7"]), ("project-9", vec![]), ("todo", vec!["worker-01"])]
+  {
+    for model in [None, Some("deepseek-flash")] {
+      let seats = item_seats(&ground, None, model, "worker", None, place, false).await.unwrap();
+      let candidates = match seats {
+        Ok(ItemSeats::Role { candidates } | ItemSeats::Model { candidates, .. }) => candidates,
+        _ => panic!("an item of {place} naming no agent reads candidates"),
+      };
+
+      assert_eq!(
+        candidates.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(),
+        seats_there,
+        "{place} {model:?}"
+      );
+    }
+  }
+
   // The same seat, resting and free again: it asks for nothing of its own, and the line still seats a run on
   // it. The two asks above give their slots back first, since an agent at work takes no second run.
   for held in [&global, &project] {
@@ -1646,6 +1671,31 @@ async fn a_run_naming_no_agent_takes_only_the_seat_of_the_place_it_is_for() {
 
   assert!(admitted(&ground, &resting).await, "rest is no bar to being let in on a run");
   assert_eq!(the_seat(&ground, &resting).await.as_deref(), Some("worker-01"));
+  assert!(finish(&ground.db, &ground.events, &resting.token, "done", false).await.unwrap());
+
+  let unseated = enqueue(
+    &ground,
+    &Asked {
+      seat_place: Some("project-9"),
+      ..asked("worker", "unseated")
+    },
+    "job",
+    async |_, _| Ok(()),
+  )
+  .await
+  .unwrap();
+
+  assert!(
+    !admitted(&ground, &unseated).await,
+    "a project holding no seat of the role waits while the global one stands free"
+  );
+  let role = agency_server::agent_roles::named(&ground.db, "worker").await.unwrap().unwrap();
+  let taker = Taker {
+    place: "project-9".to_owned(),
+    ..Taker::of_account(None)
+  };
+
+  assert!(role.seats_for(&taker).is_empty(), "nor are a global seat's roads walked for it");
 }
 
 // The seat one request was let in on, as the line now keeps it.
@@ -1692,4 +1742,301 @@ async fn a_run_let_in_on_a_seat_s_own_fallback_road_goes_out_on_it_though_the_or
       .is_err(),
     "a model no seat holds there is still refused"
   );
+}
+
+// A request fixed to a model no seat stands on first is let in on a seat that holds it further down its roads, as
+// a job does that moved onto a fallback of another model (docs/role-agents.md, 「An agent's roads」).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_on_a_model_a_seat_holds_only_as_a_fallback_is_let_in_on_that_seat() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+
+  provider_balance(&ground, "deepseek", 5.0).await;
+  crate::support::rows::seats_of_no_owner(scratch.db(), "producer", &[("anthropic", "claude-sonnet-5")])
+    .await;
+  scratch
+    .run(
+      r#"UPDATE "role_agents" SET "fallbacks" = '[{"provider":"deepseek","model":"deepseek-flash"}]'
+         WHERE "role" = 'producer'"#,
+      vec![],
+    )
+    .await;
+
+  let mut ask = asked("producer", "fallback-only");
+
+  ask.wanted.fixed = Some(agency_server::order::Entry {
+    provider: "deepseek".to_owned(),
+    account: None,
+    model: "deepseek-flash".to_owned(),
+    effort: None,
+    thinking: None,
+    thinking_budget: None,
+    answer_tokens: None,
+    advisor: None,
+  });
+
+  let held = enqueue(&ground, &ask, "job", async |_, _| Ok(())).await.unwrap();
+
+  assert!(admitted(&ground, &held).await, "the seat holds the road as a fallback");
+  assert_eq!(the_seat(&ground, &held).await.as_deref(), Some("producer-01"));
+}
+
+// A job's request going back to the agent it last held in the role is let in on it before any other request
+// waiting for it, whoever asked first (docs/role-slots.md, 「The line」).
+static ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn of_owner<'a>(role: &'a str, owner: &str) -> Asked<'a> {
+  Asked {
+    request_key: format!("test:{owner}:{}", ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
+    owner: owner.to_owned(),
+    wanted: Wanted {
+      role,
+      path: Some("/checkouts/one"),
+      fixed: None,
+      agent: None,
+    },
+    place_key: None,
+    ..Asked::default()
+  }
+}
+
+async fn ask_as(ground: &Ground, role: &str, owner: &str) -> dispatch::Request {
+  enqueue(ground, &of_owner(role, owner), "job", async |_, _| Ok(())).await.unwrap()
+}
+
+async fn gives_back(ground: &Ground, held: &dispatch::Request) {
+  assert!(finish(&ground.db, &ground.events, &held.token, "released", false).await.unwrap());
+}
+
+async fn seated(ground: &Ground, scratch: &Scratch, role: &str, count: usize) {
+  deepseek_balance(ground, 5.0).await;
+  crate::support::rows::stage_roles(scratch.db()).await;
+  crate::support::rows::seats_of_no_owner(scratch.db(), role, &vec![("deepseek", "deepseek-flash"); count])
+    .await;
+}
+
+// Job 1 holds an agent of the role and gives it back; job 2 takes the agent it left; job 3 then waits for the
+// role, and job 1 asks it again — once, where `asks` — while it is busy: job 1's new request, job 2's holding, job
+// 3's waiting one and the agent left.
+async fn gone_and_asking_again(
+  ground: &Ground,
+  role: &str,
+  asks: bool,
+) -> (dispatch::Request, dispatch::Request, dispatch::Request, String) {
+  let first = ask_as(ground, role, "job-1").await;
+
+  assert!(admitted(ground, &first).await);
+
+  let left = the_seat(ground, &first).await.unwrap();
+
+  gives_back(ground, &first).await;
+
+  let holder = ask_as(ground, role, "job-2").await;
+
+  assert!(admitted(ground, &holder).await);
+  assert_eq!(the_seat(ground, &holder).await.as_deref(), Some(left.as_str()));
+
+  let longer = ask_as(ground, role, "job-3").await;
+
+  assert!(!admitted(ground, &longer).await, "{role}: the agent is busy");
+
+  let back = ask_as(ground, role, "job-1").await;
+
+  if asks {
+    assert!(!admitted(ground, &back).await, "{role}: the agent is busy");
+  }
+
+  (back, holder, longer, left)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_going_back_to_its_agent_is_let_in_on_it_before_a_request_that_waited_longer() {
+  for role in ["worker", "verifier"] {
+    for back_asks_first in [false, true] {
+      let scratch = Scratch::new().await;
+      let home = tempfile::tempdir().unwrap();
+      let ground = seeded(scratch.db(), home.path()).await;
+
+      seated(&ground, &scratch, role, 1).await;
+
+      let (back, holder, longer, left) = gone_and_asking_again(&ground, role, true).await;
+
+      gives_back(&ground, &holder).await;
+
+      let why = format!("{role}, going back asks first {back_asks_first}");
+
+      if back_asks_first {
+        assert!(admitted(&ground, &back).await, "{why}");
+        assert!(!admitted(&ground, &longer).await, "{why}");
+      } else {
+        assert!(!admitted(&ground, &longer).await, "{why}: the agent is kept for the job that left it");
+        assert!(admitted(&ground, &back).await, "{why}");
+        assert!(!admitted(&ground, &longer).await, "{why}");
+      }
+
+      assert_eq!(the_seat(&ground, &back).await.as_deref(), Some(left.as_str()), "{why}");
+      assert!(first_ask_waits_as(&ground, role, "job-4").await, "{why}");
+    }
+  }
+}
+
+async fn first_ask_waits_as(ground: &Ground, role: &str, owner: &str) -> bool {
+  dispatch::first_ask_waits(ground, &of_owner(role, owner), "job").await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_agents_freed_at_once_go_to_the_job_going_back_and_to_the_one_that_waited_longer() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+
+  seated(&ground, &scratch, "worker", 2).await;
+
+  let one = ask_as(&ground, "worker", "job-1").await;
+  let other = ask_as(&ground, "worker", "job-2").await;
+
+  assert!(admitted(&ground, &one).await);
+  assert!(admitted(&ground, &other).await);
+  assert_eq!(the_seat(&ground, &other).await.as_deref(), Some("worker-02"));
+  gives_back(&ground, &other).await;
+
+  let holder = ask_as(&ground, "worker", "job-3").await;
+
+  assert!(admitted(&ground, &holder).await);
+  assert_eq!(the_seat(&ground, &holder).await.as_deref(), Some("worker-02"));
+
+  let longer = ask_as(&ground, "worker", "job-4").await;
+  let back = ask_as(&ground, "worker", "job-2").await;
+
+  assert!(!admitted(&ground, &longer).await);
+  gives_back(&ground, &one).await;
+  gives_back(&ground, &holder).await;
+
+  assert!(admitted(&ground, &longer).await, "the other free agent is its own");
+  assert_eq!(the_seat(&ground, &longer).await.as_deref(), Some("worker-01"));
+  assert!(admitted(&ground, &back).await, "and the agent job 2 left is left for it");
+  assert_eq!(the_seat(&ground, &back).await.as_deref(), Some("worker-02"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_jobs_going_back_to_one_agent_take_it_in_the_order_they_asked() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+
+  seated(&ground, &scratch, "worker", 1).await;
+
+  for owner in ["job-1", "job-2"] {
+    let held = ask_as(&ground, "worker", owner).await;
+
+    assert!(admitted(&ground, &held).await);
+    gives_back(&ground, &held).await;
+  }
+
+  let holder = ask_as(&ground, "worker", "job-3").await;
+
+  assert!(admitted(&ground, &holder).await);
+
+  let longer = ask_as(&ground, "worker", "job-4").await;
+
+  assert!(!admitted(&ground, &longer).await);
+
+  let first = ask_as(&ground, "worker", "job-1").await;
+  let second = ask_as(&ground, "worker", "job-2").await;
+
+  assert!(!admitted(&ground, &second).await);
+  assert!(!admitted(&ground, &first).await);
+  gives_back(&ground, &holder).await;
+
+  assert!(!admitted(&ground, &longer).await, "kept for the two that left it");
+  assert!(!admitted(&ground, &second).await, "the one that asked first goes first");
+  assert!(admitted(&ground, &first).await);
+  gives_back(&ground, &first).await;
+  assert!(!admitted(&ground, &longer).await);
+  assert!(admitted(&ground, &second).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_job_asking_now_holds_the_agent_it_left() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+
+  seated(&ground, &scratch, "worker", 1).await;
+
+  // The job going back has not asked since the other's last ask: it holds nothing.
+  let (back, holder, longer, left) = gone_and_asking_again(&ground, "worker", false).await;
+
+  gives_back(&ground, &holder).await;
+  assert!(admitted(&ground, &longer).await, "a job that is not asking keeps nothing");
+  assert_eq!(the_seat(&ground, &longer).await.as_deref(), Some(left.as_str()));
+  assert!(!admitted(&ground, &back).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_of_no_job_and_one_naming_another_agent_hold_no_agent() {
+  // The owner is no job's: the agent it left is any request's.
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+
+  seated(&ground, &scratch, "worker", 1).await;
+
+  let first = ask_as(&ground, "worker", "owner-1").await;
+
+  assert!(admitted(&ground, &first).await);
+  gives_back(&ground, &first).await;
+
+  let holder = ask_as(&ground, "worker", "owner-2").await;
+
+  assert!(admitted(&ground, &holder).await);
+
+  let longer = ask_as(&ground, "worker", "owner-3").await;
+
+  assert!(!admitted(&ground, &longer).await);
+
+  let back = ask_as(&ground, "worker", "owner-1").await;
+
+  gives_back(&ground, &holder).await;
+  assert!(admitted(&ground, &longer).await, "no priority for an owner that is no job's");
+  gives_back(&ground, &longer).await;
+  assert!(admitted(&ground, &back).await);
+  gives_back(&ground, &back).await;
+
+  // A job's request that now names another agent goes to that one, so the agent it left is no more its own.
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let ground = seeded(scratch.db(), home.path()).await;
+
+  seated(&ground, &scratch, "worker", 2).await;
+
+  let first = ask_as(&ground, "worker", "job-1").await;
+
+  assert!(admitted(&ground, &first).await);
+  assert_eq!(the_seat(&ground, &first).await.as_deref(), Some("worker-01"));
+  gives_back(&ground, &first).await;
+
+  let holder = ask_as(&ground, "worker", "job-2").await;
+
+  assert!(admitted(&ground, &holder).await);
+
+  let busy = ask_as(&ground, "worker", "job-5").await;
+
+  assert!(admitted(&ground, &busy).await);
+
+  let longer = ask_as(&ground, "worker", "job-3").await;
+
+  assert!(!admitted(&ground, &longer).await);
+
+  let mut elsewhere = of_owner("worker", "job-1");
+
+  elsewhere.wanted.agent = Some("worker-02");
+
+  let moved = enqueue(&ground, &elsewhere, "job", async |_, _| Ok(())).await.unwrap();
+
+  gives_back(&ground, &holder).await;
+  assert!(admitted(&ground, &longer).await, "worker-01 is no more the moved job's");
+  assert_eq!(the_seat(&ground, &longer).await.as_deref(), Some("worker-01"));
+  assert!(!admitted(&ground, &moved).await);
 }

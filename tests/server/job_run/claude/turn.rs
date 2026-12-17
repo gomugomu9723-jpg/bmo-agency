@@ -25,7 +25,8 @@ use agency_server::job_run::claude::turn::{
 };
 use agency_server::places::{Ground, Places};
 use agency_server::seeds::deployment;
-use agency_server::worker_session::records::{self, generation, note_carried, record};
+use agency_server::worker_session::records;
+use agency_server::worker_session::records::{generation, note_carried, record};
 use agent_session::{
   self as contract, Context, EngineError, JobMark, Mapping, Outcome, Resume, SessionId, Sessions, Span,
   WentOut, WorkParts,
@@ -47,6 +48,8 @@ fn work(resume: Resume) -> WorkParts {
       effort: Some("high".into()),
       tier: Some("frontier".into()),
       answer_tokens: None,
+      thinking: None,
+      thinking_budget: None,
     },
     resume,
     cwd: "/checkouts/a".into(),
@@ -68,7 +71,7 @@ fn composed() -> Turn {
   Turn {
     name: "bmo-job-41".into(),
     title: "#1802 build".into(),
-    seat: Seat::Own(herdr::Herdr::there("/nowhere/herdr.sock".into())),
+    seat: Seat::Own(herdr::Herdr::there("/nowhere/herdr.sock".into()), None),
     cwd: "/checkouts/a".into(),
     command: vec![],
     env: BTreeMap::from([("BMO_RUN_NAME".into(), "bmo-job-41".into()), (TASK_LOCKED.into(), "1".into())]),

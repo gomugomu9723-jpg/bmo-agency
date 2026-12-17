@@ -15,18 +15,17 @@ platform pays for takes it.
 - **Organisation supply:** the credential of an organisation unit on the person's path, the keys and Claude
   accounts the unit registers (「Organisation supply」), paid by the unit to the provider and counted as
   organisation credits by the consumer. Its source word is `organisation`.
-- **A platform source:** the platform's credential, the Claude logins marked lendable whoever owns them
-  (「The lendable accounts」) and the gateway members and registrations no person and no organisation owns
-  (「Owned supply」), paid as the consumer answers:
-  the plan's included supply, an organisation's credits or the person's own credits are each a platform source
-  of the consumer's naming. Every platform source goes out on the same credentials, so moving between them
-  changes only who pays.
+- **No platform source.** A person's run goes out on their own credential or their organisation's alone; a word of
+  the order naming any other source is passed over, and nothing is reserved on it. A need the platform's whole
+  membership shares is a unit at the top of the chain holding the credential for everyone under it (「Organisation
+  supply」).
 - **Stop:** nothing left. A run waits or ends saying so (「Running out mid-turn」).
-- **The deployment's own runs** go out on the platform's credentials, their cost recorded and reserved nowhere: a
+- **The deployment's own runs** go out on credentials no one owns, their cost recorded and reserved nowhere: a
   run of no account, on a gateway road on the gateway's own key. A supervisor serving the platform is no such run:
   its runs and the jobs it holds are its account's (`docs/supervisors.md`, 「Serving the platform」).
-  Every rule below holds for the other runs of every account, a platform administrator's among them, until their
-  order leaves nothing (「The platform's supply by relation」).
+  What no person and no unit owns, the platform's functions such as the translator's engine, answers them alone
+  (`docs/own-llm.md`, 「What a registration holds」). Every rule below holds for the other runs of every account, a
+  platform administrator's among them.
 
 ## What a person brings
 
@@ -70,7 +69,7 @@ platform pays for takes it.
 - **It is personal supply:** a run of the person's on the registry's provider naming it — an agent of theirs whose
   road they set to it — goes out on it where their order reaches `personal` (「Choosing a source as a run starts」),
   as their own login or key goes out on its road. It is placed in their order wherever personal supply stands
-  there, and is never a platform source or an organisation's.
+  there, and is never an organisation's.
 - **It needs a PC of the person's own:** a node their record names, reached through the hub, that no other account
   shares (`docs/person-nodes.md`, 「Several accounts on one node」), since its address is reached from there. One
   added while the person holds no such PC is refused 409 `no-pc`.
@@ -144,8 +143,8 @@ platform pays for takes it.
 ## The sources a run walks
 
 - **Which sources a person's run may take is the consumer's word alone:** the order the supply hook answers names
-  them, in order — `personal`, the organisation's own supply (`organisation`) and the platform sources the consumer
-  names — and agency walks it as it stands, shaping it no further (the web's `docs/accounts.md`, 「Supply」). Every
+  them, in order — `personal` and the organisation's own supply (`organisation`) — and agency walks it as it stands,
+  shaping it no further, a word naming any other source passed over (the web's `docs/accounts.md`, 「Supply」). Every
   setting that opens or closes a source — the supply policies, the monthly limit of organisation credits, and
   whether organisation supply stands open, the delegation chain's `supply.organisation` — is the consumer's, declared
   and judged there.
@@ -182,15 +181,14 @@ platform pays for takes it.
   refused as uncarried (`docs/role-agents.md`, 「A person's own agents」). A model the chain withholds is read the
   same way: its provider's model list marks it not supplied, and a road choice of it is refused as uncarried.
 - **`GET /supply-sources`** answers the signed-in person what the order their runs walk holds — `personal`,
-  `platform` (any platform source), `organisation` — whether a unit of their path holds supply of its own that is
-  on, `personalOnly`, whether their own login or key is all that can carry their runs, `ownSupply`, whether they
-  hold one of their own that is on, a local AI among them, and `localAi`, whether they may add a local AI of their
-  own now — their chain allows it and they hold a PC of their own (「A person's local AI」) —, which the console reads
-  to ask a new person for one before they start (the web's `docs/web.md`, 「The join page」). It answers `providers`
-  beside them: every provider the build carries, each saying whether its sources stand open for the person, or
-  stand closed by the owner's switch, or closed by their chain with the link that said it (「A closed provider is
-  read as closed, not as absent」 above). With no hook
-  registered, or one that does not answer, the order is personal supply alone.
+  `organisation` — whether a unit of their path holds supply of its own that is on, `personalOnly`, whether their
+  own login or key is all that can carry their runs, `ownSupply`, whether they hold one of their own that is on, a
+  local AI among them, and `localAi`, whether they may add a local AI of their own now — their chain allows it and
+  they hold a PC of their own (「A person's local AI」) —, which the console reads to ask a new person for one before
+  they start (the web's `docs/web.md`, 「The join page」). It answers `providers` beside them: every provider the
+  build carries, each saying whether its sources stand open for the person, or stand closed by the owner's switch,
+  or closed by their chain with the link that said it (「A closed provider is read as closed, not as absent」 above).
+  With no hook registered, or one that does not answer, the order is personal supply alone.
 
 ## Testing a source
 
@@ -214,8 +212,7 @@ platform pays for takes it.
     of their own, `unreachable` where their PC or the address on it cannot be reached, `refused` where the server
     refuses the key, and `failed` where it answers otherwise; a person's test naming neither answers `no-source`.
 - **For the platform** — the deployment's own call — it tests the platform's supply:
-  - on Claude Code, the accounts no other person owns, with those marked lendable (「Owned supply」 and 「The
-    lendable accounts」), judged as a person's are;
+  - on Claude Code, none, since every login is a person's or a unit's (「Who owns a login」);
   - on a gateway road, the road's first member owned by no person, by the same one request under the gateway's
     own key;
   - on the registry's provider, the registration the test names, by the same request, a registration naming a
@@ -239,22 +236,19 @@ platform pays for takes it.
   the supply of the nearest unit of their path that holds an open credential for the road's provider: a Claude
   account of the unit's that can answer now on Claude Code, an open key of the unit's on a gateway road, a
   member of the road the unit itself owns, or, on the registry's provider, a registration of the unit's. Nobody
-  else's run goes out on it as organisation supply, the platform's own
-  runs among them; a Claude account of the unit's marked lendable goes out for others
-  as a platform source (「The lendable accounts」).
+  else's run goes out on it, the platform's own runs among them.
 - **The unit's own member and registration go out under their own names.** Where the unit's credential is a key
   row of the store, the run is sent under the member's `@o` variant laid on that key (`docs/own-llm.md`,
   「Personal members」); where it is a member or a registration the unit owns,
   under the member's or the registration's own name, which the gateway answers to the call key whose account
   holds an open reservation naming that unit and to no other (`docs/own-llm.md`, 「The gateway's members」).
-- **It is reserved through the hook as a platform source is,** under the source `organisation`, the
-  reservation naming the unit, so the consumer counts its cost and the gateway lets the person's call key reach
+- **It is reserved through the hook,** under the source `organisation`, the reservation naming the unit, so the consumer counts its cost and the gateway lets the person's call key reach
   that unit's members while it is open (`docs/own-llm.md`, 「Personal members」). A Claude account of the unit's
   goes out on the person's node with the run, as a person's `api-key` account does.
 - **Running out:** a key of the unit's its provider refuses waits for the unit's heads, as a person's waits for
   them, and the run goes on to the next source of its order in a new session; a reservation of it whose extension
-  is refused hands the run to no platform source, since that goes out on another credential, and the run takes
-  its unit of grace and ends there. The next run asks its order afresh.
+  is refused hands the run to no other source, since that goes out on another credential, and the run takes its
+  unit of grace and ends there. The next run asks its order afresh.
 - **Its heads manage it** through `/organisation-supply/{unit}` (`docs/api.md`, 「accounts, rest and usage」): a
   person is taken as a head where the chain answers them the unit's link of `supply.organisation`, which it
   answers its writers alone, and a key is added only while organisation supply stands open for the unit: the
@@ -270,55 +264,16 @@ platform pays for takes it.
 - **A run walks the logins of whom it is for:** its seat's owner, its supervisor's owner, the account its request
   names, or the owner of the repository whose checkout it works in, each through the sources its supply takes. A
   run nobody stands behind carries no login, and a road holding logins refuses it rather than send it out on the
-  machine's own login.
-- **Another's login is used only by the relations or a lending mark** (「The lendable accounts」 below).
-- **A road naming a login offers it only to a run that may go out on it:** its person's own, one of another's they
-  may use, or their unit's. A road a seat or a supervisor of another account carries that names a login of
+  machine's own login. A person's job and their role's request are judged on their road as the run's start walks
+  it: their own logins, or their organisation's where their own carry none and their order takes the organisation's
+  (「Organisation supply」); a supervisor's turn walks the logins its supply took, its owner's otherwise.
+- **No login is lent.** Another person's run goes out on a login only through their organisation's (「Organisation
+  supply」); a global need is a unit at the top of the chain holding the login for everyone under it.
+- **A road naming a login offers it only to a run that may go out on it:** its person's own or their unit's, judged
+  from agency's own rows with no call to another service, so supply reaches another person only through their
+  organisation's (「Organisation supply」). A road a seat or a supervisor of another account carries that names a login of
   someone else's offers nothing, and the run goes on to its next road, so no road copied from a declaration, nor
   any road left naming a login whose owner changed, sends a run out on a login its owner did not give it.
-
-## The lendable accounts
-
-- **A Claude account goes out for another person's run only where it is marked lendable or the relations let
-  them use it:** a unit's or a person's own account is lent once it is marked, or to whom the account service's
-  relations answer `viewer` on it. None is marked by default, and only the deployment's own call or a platform
-  administrator's marks or unmarks one; any other person's call naming it is refused, their own account's mark
-  among them.
-- **A run on a platform source walks the logins of others its person may use:** those marked lendable and those
-  on which the account service's relations answer them `viewer`, its rules giving a platform administrator every
-  one, asked in one batch as the walk is made (`docs/account-isolation.md`, 「Relations」); a batch the service
-  does not answer adds none.
-- **Lending an account sends its login to the borrower's node.** A lent login goes out on the node the
-  borrower's run stands on, its token for the nodes with it (`docs/person-nodes.md`), so marking an account
-  lendable is a platform administrator's explicit choice to hand that login to whoever the supply order lets take
-  a platform source, and the account's owner is not asked.
-- **A mark taken away takes the login back.** The links' pass, once a minute, lets go every program standing on a
-  login lent to its agent's account whose mark is no longer set, on whatever node, between that program's turns as
-  below, so the next turn stands on a login the person's supply carries then and the lent token leaves the node.
-- **A lent login is never sent to a node several accounts share.** Where the borrower's node is one another
-  account's record names too (`docs/person-nodes.md`, 「Several accounts on one node」), every program there runs as
-  the node's one user and reads the others' places, environments and records, so a token placed there would be
-  every sharing account's to take. So:
-  - such a borrower walks no lendable account at all: a platform source on Claude Code is passed over, and a run
-    left with no other source ends `shared-node` (「Why none is left」), telling the person to add their own login
-    or ask for a PC of their own;
-  - the links' pass, once a minute, lets go every program standing on such a node on a login lent to its
-    account — the place's program file removed here, which the link says gone on the node, and the program there
-    ended through the link — between that program's turns, once the end of the turn it last carried has reached
-    its caller, so a token already placed leaves the node without a person's hand (`docs/work-nodes.md`, 「The link」). The configuration directory the setup marked for the login
-    on the node holds no token, since a program signs in from its environment and writes no login there
-    (`docs/work-nodes.md`, 「The logins on a node」);
-  - the person's own login, signed in on their node by their own choice, and their organisation's are not lent
-    and stay as they are.
-- **Who borrows it is the supply order's:** a lendable account goes out only for a run whose order reaches a
-  platform source and whose reservation the hook accepts (「Choosing a source as a run starts」), as every
-  platform source does.
-- **An account is never lent to its own owner.** The owner's runs carry it as their own supply, never as a
-  platform source, so a platform source of theirs walks the lendable accounts of others alone.
-- **Marking leaves ownership as it stands:** a lent account keeps its owner, and its owner's runs and its
-  unit's people's runs take it as before. Giving an account to a unit, or back, leaves its mark as it is.
-- **A lendable `api-key` account is never sent to a borrower's node,** as an endpoint account is not: its key
-  stays on this machine.
 
 ## Owned supply
 
@@ -330,19 +285,16 @@ platform pays for takes it.
     gateway's members」);
   - a registration by its own `account` or, filed under an organisation unit, its `unit`
     (`docs/own-llm.md`, 「What a registration holds」).
-- **What no person and no organisation owns is the platform's,** and a platform source goes out on it and on the
-  Claude accounts marked lendable (「The lendable accounts」) alone. What a unit or a person owns answers none of
-  the other's supply and no platform source, whatever the platform's key itself may reach
+- **What no person and no organisation owns is the platform's,** and the deployment's own runs alone go out on it.
+  What a unit or a person owns answers none of the other's supply, whatever the platform's key itself may reach
   (`docs/own-llm.md`, 「The gateway's members」); a run whose order reaches a unit's own model with no unit of
   its path standing on it waits for supply (below, and 「Why none is left」).
 - **What a unit owns is its organisation supply:** a key row, a Claude account, a member of a gateway road or a
   registration filed under it, and only the people of its path take it as their organisation supply (「Organisation
-  supply」). It is no one's personal supply and no platform source, whatever else the platform may reach of the
-  unit; the gateway answers it, under its own name, to a call key whose account holds an open reservation naming
+  supply」). It is no one's personal supply, whatever else the platform may reach of the unit; the gateway answers it, under its own name, to a call key whose account holds an open reservation naming
   that unit alone (`docs/own-llm.md`, 「The gateway's members」).
 - **What a person owns is that person's personal supply:** their run takes it as personal supply, and nobody
-  else's run goes out on it, as a platform source or any other, unless it is a Claude account
-  marked lendable. The gateway holds to the same line on every request (`docs/own-llm.md`,
+  else's run goes out on it. The gateway holds to the same line on every request (`docs/own-llm.md`,
   「The gateway」).
 - **What no account and no unit owns is the platform's,** and the deployment's own runs go out on it: a run of no
   account is sent on the gateway's own key, which reaches the members and
@@ -369,47 +321,29 @@ platform pays for takes it.
     credential for the road — a Claude account, a key of the road, a member of the road the unit owns, or, on
     the registry's provider, the run's model as a registration of the unit's — and the hook accepts a
     reservation for it first. It goes out on that credential.
-  - **a platform source** is taken where the hook accepts a reservation for it first (「Reservations」). It goes
-    out on the platform's credential: a lendable Claude account, the gateway's member no person owns, or a
-    registration no person owns, under the person's call key. A model another person owns offers no platform
-    source.
+  - **a word naming any other source** is passed over: the platform holds no source of a person's run
+    (「The sources」).
   - **with nothing left,** the run is stopped (「Running out mid-turn」), saying why (「Why none is left」).
 - **The order is asked afresh for every run,** so a personal login that reopens is taken again from the next
   run.
-- **With no hook registered, or one that does not answer,** the order is personal supply alone: the platform's
-  supply is off for other people until the consumer answers for it, and a person's run never goes out on it
-  without a reservation, but as 「The platform's supply by relation」 grants it.
-- **What the run went out on is its source:** `personal`, `organisation`, the platform source the hook named, or
-  `platform` for a run that reserved nothing, a run on the platform's supply by relation among them. It is kept on the run and its job (「The ledger」).
-
-## The platform's supply by relation
-
-- **Whether a person may run on the platform's own supply is the account service's relations' word:** `admin` on
-  the platform (`docs/account-isolation.md`, 「Relations」). No setting of agency's names such a person.
-- **It is taken last,** where the person's order leaves no source for the run — none named, none holding a
-  credential for the road, or every reservation refused — and never where their chain closes the provider, withholds
-  the model or answers an order naming no source, nor on a road naming a credential of a person's or a unit's.
-- **It goes out as the deployment's own runs do:** on the platform's credentials, reserved nowhere, the Claude
-  logins no account and no unit owns and, on a gateway road, the gateway's own key to the members and
-  registrations no one owns; a model a person or a unit owns is none of it. Its source word is `platform`, and the
-  run keeps the person's account for its ledger.
-- **The road judgement and a person's own-agent reads count it** as a run's start takes it, so a road the run would
-  take is not closed beforehand.
-- **A check the account service does not answer grants nothing:** the run closes, or its job waits for supply, as
-  the order alone leaves it, and the next run or the next beat of the wait asks again.
+- **A role run on a person's seat chooses a source as a supervisor's turn does,** except a job's, which chose its
+  own. The choice is kept under the seat's name, so two people's runs of one role never read each other's, and
+  the run's login is walked from it. Where the person holds no login of their own, a seat's road judgement
+  (a request's road, the queue's idle ask, a start's road) walks their organisation's, as their run would.
+- **With no hook registered, or one that does not answer,** the order is personal supply alone.
+- **What the run went out on is its source:** `personal`, `organisation`, or `platform` for a run of no account,
+  which reserved nothing. It is kept on the run and its job (「The ledger」).
 
 ## A road naming a credential
 
 - **A road may name the one credential it goes out on:** a Claude account by its id on Claude Code, or a key of a
   gateway road, a row of personal supply, by `key:<row>` (`docs/provider-order.md`, 「What a road is」). A road
   naming none takes what its source chooses, as above.
-- **Who may name which is the row's owner's:** a row of the platform's names the platform's own credentials; a
-  person's row their own, those of their path's units and the lendable accounts; a unit's declaration its own
-  path's and the lendable accounts. A credential of anyone else, or a key of another road, is refused as the road
-  is written.
+- **Who may name which is the row's owner's:** a row of the deployment's own names the credentials no one owns; a
+  person's row their own and those of their path's units; a unit's declaration its own path's. A credential of
+  anyone else, or a key of another road, is refused as the road is written.
 - **The credential sets the source.** A person's run on a road naming their own credential takes personal supply,
-  on a unit's credential that unit's organisation supply, and on the platform's a platform source, and on that
-  credential alone. Where the person's order does not hold that source, the run takes none, saying which
+  and on a unit's credential that unit's organisation supply, and on that credential alone. Where the person's order does not hold that source, the run takes none, saying which
   credential and which source (`policy/supply.toml`, `credential_closed`), so a policy that keeps a person off
   their own accounts closes their roads naming them too: a job leaves such a road for the next of its agent's list,
   as it leaves a key that is off.
@@ -430,8 +364,8 @@ platform pays for takes it.
   its token in a file under the data root's `env/`, never in the store.
 - **Five asks,** each posted as `{ point, ask }` with the ask's `op`, answered under `answer`:
   - `order`: the run, its account, its provider and model, whether it is a job's or a supervisor's turn, and
-    the job, the supervisor and the room where they stand. Answered with `sources`, in order, each `personal`,
-    `organisation` or a platform source the consumer names.
+    the job, the supervisor and the room where they stand. Answered with `sources`, in order, each `personal` or
+    `organisation`; agency passes any other word over.
   - `reserve`: the run, the step, the account, the source and the idempotency key. Answered with whether it is
     `accepted`, the `reservation` it opened, its `amountUsd` and `expiresAt`. The size is the consumer's.
   - `extend`: the run, the step, the reservation, the source, what the run has spent so far as `spentUsd` and
@@ -450,7 +384,7 @@ platform pays for takes it.
 
 ## Reservations
 
-- **A platform source is reserved before the run goes out on it,** at the size the hook answers, and kept in the
+- **Organisation supply is reserved before the run goes out on it,** at the size the hook answers, and kept in the
   store: the run, the step, the account, the source, the reservation, its amount, what it covers so far, its
   expiry and its state.
 - **The running cost is read while the run goes,** on the meter's beat (`policy/supply.toml`,
@@ -472,10 +406,7 @@ platform pays for takes it.
   key or login waits for its person, who is told once, and the same run goes out on the next source of its
   order, in a new session that opens with the line that it continues the work already in the checkout. A failure
   of personal supply blocks no road.
-- **A platform source whose extension is refused** hands the run to the next platform source of the order that
-  accepts a reservation. The credential does not change, so the session goes on; what it covered so far is
-  captured to the source it left, and the next pays from there.
-- **Where none accepts,** the run goes on for one more reservation unit, the amount its last reservation
+- **A reservation whose extension is refused** hands the run to no other source: the run goes on for one more reservation unit, the amount its last reservation
   answered, and then its turn is interrupted through the session contract:
   - a job waits for supply, as it waits for a road, holding no slot, and asks its order again on each beat of
     its wait (`policy/supply.toml`, `wait_seconds`); it goes out once a source takes it;
@@ -495,16 +426,8 @@ platform pays for takes it.
   - `no-organisation`: no unit of their path holds an open credential for the road — ask their organisation;
   - `organisation-refused`: the hook refused a reservation of the organisation's supply — its credits ran out,
     with when they reopen where the hook names a moment;
-  - `no-lendable`: no Claude account is marked lendable (「The lendable accounts」) — add their own Claude login, or ask
-    the platform's administrator; no credits ran out, so nothing says to top up;
-  - `shared-node`: the person's node is shared with other accounts, where no login is lent (「The lendable
-    accounts」) — add their own Claude login, or ask the platform's administrator for a PC of their own;
-  - `owned`: the run's model is another person's own, or a unit's that is not on the run's path — choose
-    another model;
   - `model-withheld`: the person's chain withholds the run's model (「The sources a run walks」) — choose another
     model, or ask their organisation's administrator;
-  - `refused`: the hook refused a reservation of a platform source — the source ran out, with when it reopens where
-    the hook names a moment, and to top up or change the supply order;
   - `ran-out`: the source the run went out on ran out mid-run and no other took it;
   - `credential-closed`: the run's road names a credential whose source the person's order does not hold (「A road
     naming a credential」) — choose another credential for the road, or change the supply order.

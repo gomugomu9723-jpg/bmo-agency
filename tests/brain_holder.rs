@@ -1,7 +1,7 @@
 //! What agency declares as its standing line in every agent's brain (`deploy/brain-holder.toml`), checked as the
 //! file the deployment declares: every memory says when it is recalled and what to do, and the line about work
 //! running in the background is there, since a notice about such work is worth nothing to its reader without the
-//! check it sends them to (docs/agent-control.md, 「Every queue notice says its next step」).
+//! check it sends them to (docs/agent-control.md, 「Every queue notice is one line」).
 
 use std::path::Path;
 
@@ -49,5 +49,21 @@ fn the_held_line_sends_its_reader_to_the_background_run_s_own_log() {
   // "alive" stands for what is not an answer, which is the mistake the line exists to stop.
   for said in ["log", "fail", "alive"] {
     assert!(text.contains(said), "{said} in {text}");
+  }
+}
+
+#[test]
+fn the_held_line_on_jobs_waits_on_the_owner_only_for_what_he_stopped_or_held() {
+  let held = memories();
+  let one = held.iter().find(|one| one["key"].as_str() == Some("agency.when")).unwrap();
+  let text = one["text"].as_str().unwrap_or_default();
+
+  assert!(
+    text.contains("Only what the owner himself stopped or held waits for his word"),
+    "{text}"
+  );
+  assert!(text.contains("waitsFor") && !text.contains("only on the owner's word"), "{text}");
+  for said in ["take a hold off once", "put merged work live"] {
+    assert!(text.contains(said), "{said}: {text}");
   }
 }

@@ -96,9 +96,10 @@ order = [
   { provider = "openrouter", model = "google/gemma-4-31b-it:free" },
 ]
 
-# The coder: the coding work of a job's item, on the worker line with the coding skills the line carries
-# (docs/agent-roles.md, 「The coder role」). Its order is seeded empty, so a run of it a supervisor asks
-# follows that supervisor until the owner sets one; no provider order is declared for it here.
+# The coder: the coding work of a job's implementation stage, on the worker line with the coding skills the line
+# carries (docs/agent-roles.md, 「The coder role」). Its order is seeded empty, so a run of it a supervisor asks
+# follows that supervisor until the owner sets one; a job's stage is asked by the supervisor that ordered the job,
+# so its no-road agents follow that supervisor's road. No provider order is declared for it here.
 [[roles]]
 name = "coder"
 label = "Coder"
@@ -108,6 +109,36 @@ prompt = "coder.md"
 provider_prompts = { claude-code = "coder-claude-code.md", codex = "worker-codex.md" }
 agents = 3
 bundles = ["queue.read", "web.read", "brain.lessons", "node.run"]
+order = []
+
+# The scout: the role a job's investigation stage runs as, settling in a repository's code and documents where and
+# how the work is done and leaving the to-do list the coder carries out (docs/agent-roles.md, 「The scout and
+# verifier roles」).
+# Its one agent names no road, so a run of it follows the supervisor that asks it; a job's stage is asked by the
+# supervisor that ordered the job.
+[[roles]]
+name = "scout"
+label = "Scout"
+description = "Settles where and how an item's work is done and leaves the to-do list the coder carries out."
+line = "worker"
+prompt = "scout.md"
+agents = 1
+bundles = ["queue.read", "web.read", "brain.lessons"]
+order = []
+
+# The verifier: the role a job's verification stage runs as, checking by reading that what the coder did is what
+# the plan says, and leaving whether it passes and the grounds for that verdict (docs/agent-roles.md, 「The scout
+# and verifier roles」). Its pass hands the close over, and its fail hands the implementation the work again. Its one agent
+# names no road, so a run of it follows the supervisor that asks it; a job's stage is asked by the supervisor
+# that ordered the job.
+[[roles]]
+name = "verifier"
+label = "Verifier"
+description = "Checks by reading that what the coder did is what the plan says, and leaves whether it passes, with the grounds."
+line = "worker"
+prompt = "verifier.md"
+agents = 1
+bundles = ["queue.read", "web.read", "brain.lessons"]
 order = []
 
 # The producer: a role whose items make videos with the video-shotcraft studio, which reads its items, the

@@ -331,6 +331,17 @@ pub struct Session {
   /// after that has answered on it.
   #[serde(default)]
   pub handoff_lost: bool,
+  /// The turn the session carries as this member is read, none while it carries none. A listing does not say it.
+  #[serde(default)]
+  pub turn_going: Option<TurnGoing>,
+}
+
+/// The turn a session carries now: its id and the run it goes out as.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnGoing {
+  pub turn_id: i64,
+  pub run: String,
 }
 
 /// Turn:
@@ -361,6 +372,10 @@ pub struct Turn {
   /// `continues`.
   #[serde(default)]
   pub harness_session: Option<String>,
+  /// A send's ended turn whole, as `turn.ended` carries it plus the command's `prefix`; null while the turn runs
+  /// and on a progress read or an interrupt.
+  #[serde(default)]
+  pub end: Option<Value>,
   pub text: Vec<Value>,
   /// What the running turn waits for before its program is put to work; none while nothing holds it back
   /// and once it has ended.
@@ -539,6 +554,9 @@ pub struct LogLine {
   pub id: i64,
   pub run_id: i64,
   pub job_id: Option<i64>,
+  /// The stage of the job's plan the line was written under, counted from 1; null for a line of no stage.
+  #[serde(default)]
+  pub stage: Option<i64>,
   pub agent_name: String,
   pub kind: String,
   pub text: String,
@@ -739,6 +757,10 @@ pub struct Provider {
   /// The models a custom provider lists, each as the registry holds it; null on a built-in provider, whose models
   /// are read through `/provider-models`.
   pub models: Option<Vec<CustomProviderModel>>,
+  /// The headers every request to a custom provider's addresses carries beside its key, by name; absent on a
+  /// built-in provider (docs/providers.md, 「The form」).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub headers: Option<BTreeMap<String, String>>,
 }
 
 /// One address of a custom provider.
@@ -808,6 +830,10 @@ pub struct ProviderAdd {
   pub addresses: Vec<ProviderAddress>,
   #[serde(default)]
   pub models: Vec<ProviderModelEntry>,
+  /// The headers every request to its addresses carries beside its key, by name: each name letters, digits and `-`,
+  /// each value one line and no secret; none where absent.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub headers: Option<BTreeMap<String, String>>,
   /// On where absent.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub enabled: Option<bool>,
@@ -871,7 +897,10 @@ pub struct Model {
   /// registration.
   #[serde(default)]
   pub most_runs: Option<i64>,
-  /// The user id the registration belongs to; null for the platform's.
+  /// Whether it is a reranker, which the model gateway serves on its rerank route.
+  #[serde(default)]
+  pub reranker: bool,
+  /// The user id the registration belongs to; null for the deployment's own.
   #[serde(default)]
   pub account: Option<i64>,
   /// the organisation unit the registration is filed under; null where it is no unit's
@@ -1004,7 +1033,7 @@ pub struct Fallback {
   /// The agent serving the chat now and what it has used; null on a person's call.
   #[serde(default)]
   pub active: Option<FallbackActive>,
-  /// The Claude accounts the caller reads, as they are registered: a person's own alone, and the platform's on
+  /// The Claude accounts the caller reads, as they are registered: a person's own alone, and the deployment's own on
   /// the administrator's and the deployment's own calls.
   #[serde(default)]
   pub accounts: Vec<FallbackAccount>,
@@ -1194,8 +1223,6 @@ pub struct OrganisationSupplyChange {
 pub struct SupplySources {
   /// Their own login or key.
   pub personal: bool,
-  /// The platform's supply.
-  pub platform: bool,
   /// Their organisation's own supply.
   pub organisation: bool,
   /// Whether a unit on their path holds supply of its own that is on.
@@ -1216,7 +1243,7 @@ pub struct SupplySources {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Credentials {
-  /// Whose rows the read stands for: `platform`, `person` or `unit`.
+  /// Whose rows the read stands for: `none` for the deployment's own, `person` or `unit`.
   pub holder: String,
   /// The person, where the read stands for one.
   pub account: Option<i64>,
@@ -1243,11 +1270,9 @@ pub struct CredentialItem {
   pub name: Option<String>,
   /// Its place among its owner's credentials of its provider.
   pub place: i64,
-  /// Whether a Claude account of the platform's is lent to other people's runs.
-  pub lendable: bool,
   /// `open`, `off`, `refused` or `needs-login`.
   pub state: String,
-  /// `platform`, `person` or `unit`.
+  /// `none`, `person` or `unit`.
   pub owner: String,
   pub owner_account: Option<i64>,
   pub owner_unit: Option<i64>,
@@ -1279,15 +1304,30 @@ pub struct Declarations {
   pub items: Vec<RoleAgent>,
 }
 
-/// A declaration made: the unit declaring it, none for the platform's, its role, and the fields an agent's add takes.
+/// A declaration made: the unit declaring it, none for the platform's, its role, and the fields an agent's add takes;
+/// or, for a service's own (`declaredBy`, the platform's own call alone), the `name` it is made under.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeclarationAsk {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub unit: Option<i64>,
   pub role: String,
+  /// the service bringing the declaration, which removes it; the declaration belongs to no link and needs `name`
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub declared_by: Option<String>,
+  /// the declaration's key, kebab-case, which a service's declaration is made under; a link's is named by the service
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub name: Option<String>,
   #[serde(flatten)]
   pub fields: RoleAgentChange,
+}
+
+/// DeclarationSeatAsk: the account a service's declaration is given a seat for, or null for a run of no account.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeclarationSeatAsk {
+  #[serde(default)]
+  pub owner_account: Option<i64>,
 }
 
 /// One model of a provider as the chain stands for a subject: whether a link withholds it, and the outermost
@@ -1496,7 +1536,7 @@ pub struct FallbackAccount {
   pub key_file: Option<String>,
   pub models: Option<EndpointModels>,
   pub base_prompt: Option<String>,
-  /// The person it belongs to, or null for the platform's.
+  /// The person it belongs to, or null for the deployment's own.
   #[serde(default)]
   pub user_id: Option<i64>,
   /// The organisation unit it belongs to in place of a person, where one does.
@@ -1505,9 +1545,6 @@ pub struct FallbackAccount {
   /// The node a person's login stands on, or null.
   #[serde(default)]
   pub node: Option<String>,
-  /// Whether the account goes out for another person's run on a platform source.
-  #[serde(default)]
-  pub lendable: bool,
   /// The workspace an `api-key` account's requests are spent in, or null.
   #[serde(default)]
   pub workspace: Option<String>,
@@ -1516,8 +1553,20 @@ pub struct FallbackAccount {
   pub roads: i64,
   /// One of `none` (no login held on this machine), `standing`, `ending` or `gone`.
   pub login: String,
+  /// The command that signs the login in again on this machine, or null where no login is held.
+  #[serde(default)]
+  pub login_command: Option<String>,
   /// epoch seconds
   pub login_ends_at: Option<i64>,
+  /// The account's token for the work nodes where it is gone, never made or near its end, else null.
+  #[serde(default)]
+  pub node_token: Option<NodeTokenNotice>,
+  /// The command that makes its token for the work nodes, or null for an account that has none.
+  #[serde(default)]
+  pub node_token_command: Option<String>,
+  /// When the token kept apart for the work nodes ends, in epoch seconds, or null where none is held.
+  #[serde(default)]
+  pub node_token_ends_at: Option<i64>,
   /// Whether its runs here go out on its token for the work nodes now, its login here having ended, waiting
   /// for a person or near its end (docs/cache-fallback.md, 「A directory account carries on by its token」).
   #[serde(default)]
@@ -1527,6 +1576,17 @@ pub struct FallbackAccount {
   pub session: Option<UsageWindow>,
   pub week: Option<UsageWindow>,
   pub balance: Option<Balance>,
+}
+
+/// An account's token for the work nodes where there is something to tell of it (docs/work-nodes.md, 「The
+/// logins on a node」).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeTokenNotice {
+  /// One of `gone`, `missing` or `ending`.
+  pub stands: String,
+  /// epoch seconds, or null where no end is read.
+  pub ends_at: Option<i64>,
 }
 
 /// What a paid account has left, as its balance reader last read it (docs/usage-windows.md, 「Balances」).
@@ -1554,7 +1614,8 @@ pub struct Requests {
 }
 
 /// One piece of an item's conversation: a word the item was asked in, with who said it and when. An item's own
-/// words are three — this conversation, its background and its goal — and only the goal is ever handed to the work
+/// words are three — this conversation, its background and its goal. The goal opens every stage of the work, and
+/// this conversation and the background are handed to the investigation alone
 /// (bmo-job's `docs/api.md`, Items, 「Its three texts」).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1571,24 +1632,31 @@ pub struct ConversationPiece {
   pub text: String,
 }
 
-/// ItemFilingAsk: an item a supervisor files for the turn it carries now; the agent is the one its harness
-/// plugin was started for, and the item's room, whose words asked for it and which messages the turn answers are
-/// agency's to read.
+/// ItemFilingAsk: an item a supervisor files; the agent is the one its harness plugin was started for, and the
+/// room whose words asked for it and the messages it answers are named by the calling program's own run record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemFilingAsk {
   pub agent_name: String,
-  /// The key of the place the calling program stands in, which its harness plugin was started for: a room's own
-  /// program names it, so the call answers for that program's turn; left out, the supervisor's main program.
+  /// The room whose words asked for the item, read off the run standing in the place the calling program
+  /// stands in; none where its run answers no room.
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub place: Option<String>,
+  pub room: Option<i64>,
+  /// The messages the item was asked in, in the order the receiver numbered them, read off the run standing in
+  /// the place the calling program stands in; empty where its run answers none.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub messages: Vec<i64>,
   pub title: String,
   /// What the work is to reach, in the language the asker used.
   pub goal: String,
   /// What stands around the work; left out, the item has no background.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub background: Option<String>,
-  /// The words the item was asked in, in the order they were said; left out, the turn's own messages stand.
+  /// What was found of the work before filing it, as far as the filer looked: a fault's cause, the place, what it
+  /// was checked against. The investigation starts from it; left out, nothing was found.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub found: Option<String>,
+  /// The words the item was asked in, in the order they were said; left out, the `messages` named stand.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub conversation: Vec<ConversationPiece>,
   /// An item's one older text. Named on a filing it is refused with the goal's name, since nothing writes a brief
@@ -1627,8 +1695,13 @@ pub struct FileItem {
   /// What stands around the work, where the goal cannot hold it all; left out, the item has no background.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub background: Option<String>,
-  /// The words the item was asked in. Leave it out: agency writes the messages of the turn you call in, each with
-  /// who said it and when, as they were said. Name it only for words standing in no message of that turn.
+  /// What you found of the work before filing it, as far as you looked: a fault's cause, the place it stands (file
+  /// and line where you saw it), what you checked it against, a choice you already made. The investigation starts
+  /// from it instead of finding it again. Write what you saw, not guesses; left out, you found nothing.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub found: Option<String>,
+  /// The words the item was asked in. Leave it out: agency writes the messages your run answers, each with who
+  /// said it and when, as they were said. Name it only for words standing in no message of those.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub conversation: Vec<ConversationPiece>,
   /// An item's one older text, which nothing writes any more: named here the filing is refused with the goal's
@@ -1641,7 +1714,7 @@ pub struct FileItem {
   )]
   #[schemars(skip)]
   pub brief: Option<Option<String>>,
-  /// The queue it is filed in.
+  /// The queue it is filed in, unless the room's owning service answers a queue and scope of its own.
   pub queue_name: String,
   /// The repository the work is in, by its internal name, so only that repository's worker takes it;
   /// left out for host work, which is in no repository. One change that reaches two or more repositories is one
@@ -1672,8 +1745,8 @@ pub struct ItemFiled {
   pub scope: Option<String>,
   /// The item's labels, each a string.
   pub labels: Value,
-  /// The words the item was asked in, as the filing wrote them: the pieces named, or the turn's own messages read
-  /// off the receiver, in the order they were said. Empty where neither came.
+  /// The words the item was asked in, as the filing wrote them: the pieces named, or the messages the request
+  /// named, read off the receiver, in the order they were said. Empty where neither came.
   #[serde(default)]
   pub conversation: Vec<ConversationPiece>,
   /// Where `conversation` came back empty, the one piece the item was raised from: the filing itself, under the
@@ -1681,8 +1754,8 @@ pub struct ItemFiled {
   /// stands in the item.
   #[serde(default)]
   pub raised_from: Option<ConversationPiece>,
-  /// The sentence saying why the turn's messages could not be read; null where none was to be read or they all
-  /// came. The item is filed either way, with an empty conversation.
+  /// The sentence saying why the messages the request named could not be read; null where none was to be read or
+  /// they all came. The item is filed either way, with an empty conversation.
   #[serde(default)]
   pub words_refused: Option<String>,
 }
@@ -1694,10 +1767,14 @@ pub struct ItemFiled {
 #[serde(rename_all = "camelCase")]
 pub struct ItemRewriteAsk {
   pub agent_name: String,
-  /// The key of the place the calling program stands in, which its harness plugin was started for: a room's own
-  /// program names it, so the call answers for that program's turn; left out, the supervisor's main program.
+  /// The room whose words this instruction was said in, read off the run standing in the place the calling
+  /// program stands in; none where its run answers no room.
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub place: Option<String>,
+  pub room: Option<i64>,
+  /// The messages this instruction was said in, in the order the receiver numbered them, read off the run
+  /// standing in the place the calling program stands in; empty where its run answers none.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub messages: Vec<i64>,
   pub item_id: i64,
   /// What the work is to reach, rewritten; left out, the goal stands as it stood.
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1705,7 +1782,10 @@ pub struct ItemRewriteAsk {
   /// What stands around the work, rewritten; left out, the background stands as it stood.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub background: Option<String>,
-  /// The pieces this instruction adds, in the order they were said; left out, the turn's own messages stand.
+  /// What was found of the work, rewritten; left out, what stood stands.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub found: Option<String>,
+  /// The pieces this instruction adds, in the order they were said; left out, the messages your run answers stand.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub conversation: Vec<ConversationPiece>,
 }
@@ -1724,8 +1804,11 @@ pub struct ItemRewrite {
   /// What stands around the work; left out, the background stands.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub background: Option<String>,
-  /// The words this instruction was said in. Leave it out: agency adds the messages of the turn you call in, each
-  /// with who said it and when, as they were said.
+  /// What was found of the work, rewritten as it now stands; left out, what stood stands.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub found: Option<String>,
+  /// The words this instruction was said in. Leave it out: agency adds the messages your run answers, each with
+  /// who said it and when, as they were said.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub conversation: Vec<ConversationPiece>,
 }
@@ -1741,6 +1824,9 @@ pub struct ItemRewritten {
   pub goal: String,
   /// What stands around the work; none where the item says nothing.
   pub background: Option<String>,
+  /// What was found of the work before it was filed, as the save left it; none where nothing was.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub found: Option<String>,
   /// The words the item was asked in, whole as it now holds them: what stood, and this instruction's pieces behind
   /// them. The words a rewrite took out of the item stand in its history and are answered nowhere a job is launched
   /// from.
@@ -1749,7 +1835,7 @@ pub struct ItemRewritten {
   /// was stopped by nothing.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub running_work: Option<String>,
-  /// Where the turn's messages could not be read, why; null where they came or none was to be read.
+  /// Where the messages the request named could not be read, why; null where they came or none was to be read.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub words_refused: Option<String>,
   /// The judgements the save leaves to the orderer, said with the goal as it now stands.
@@ -1799,6 +1885,12 @@ pub struct ItemState {
   /// What the job of it under way waits on; none where it waits on nothing, or where the answer gives no facts of
   /// it (docs/api.md, 「item states」).
   pub job_waiting: Option<JobWaiting>,
+  /// Since when the job of it under way has made no progress, where it has made none for the stall span.
+  #[serde(default)]
+  pub job_stalled: Option<JobStalled>,
+  /// The check the job of it under way keeps running again over checkouts nobody changed, where one is marked.
+  #[serde(default)]
+  pub job_looping: Option<JobLooping>,
   /// The caller holding the item, as the job service names it.
   pub held_by: Option<String>,
   /// epoch milliseconds: the moment the state was reached where agency reads one — an ended item's end, a hold's
@@ -1839,10 +1931,11 @@ pub struct WaitPart {
 
 /// JobWaiting: what a job under way waits on, as one kind and its facts, never as a sentence (docs/api.md,
 /// 「assignments and jobs」, 「item states」). `for` is the kind: `background-work`, `command`, `answer`, `seat`,
-/// `road`, `card`, `supply` or `checkout`. `since` is the epoch milliseconds the wait began, where
-/// this server reads one. The kind's own value stands under the key that names the thing it names and under no
-/// other: `seat` for the agent or role behind a seat, `checkout` for the repository, `service` for the card
-/// service. `resting` tells a round resting on its own background work (`true`) from a turn holding its commands
+/// `road`, `card`, `supply`, `checkout` or `review`. `since` is the epoch milliseconds the wait began; a live job
+/// that is not on the model answers one for every kind. The kind's own value stands under the key that names the thing it names and under no
+/// other: `seat` for the agent or role behind a seat, beside `place`, the queue whose seat of a role is waited for, `checkout` for the repository, `service` for the card
+/// service, `check` and `orderer` for a report before its orderer and `owes` for the turn a review owes of its
+/// own (`close` or `live`). `resting` tells a round resting on its own background work (`true`) from a turn holding its commands
 /// open (`false`), and `waits` names each thing it stands on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1853,11 +1946,47 @@ pub struct JobWaiting {
   pub since: Option<i64>,
   pub resting: Option<bool>,
   pub seat: Option<String>,
+  #[serde(default)]
+  pub place: Option<String>,
   pub checkout: Option<String>,
   pub service: Option<String>,
   pub question: Option<i64>,
   pub parked: Option<bool>,
+  #[serde(default)]
+  pub check: Option<String>,
+  #[serde(default)]
+  pub orderer: Option<String>,
+  #[serde(default)]
+  pub owes: Option<String>,
   pub waits: Vec<JobWait>,
+}
+
+/// JobStalled: a job whose turn has made no progress for the stall span while it still works. `since` is the epoch
+/// milliseconds the progress stopped; the mark clears once the turn moves or ends (docs/api.md, 「assignments and
+/// jobs」).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobStalled {
+  /// epoch milliseconds.
+  pub since: i64,
+}
+
+/// JobLooping: a job whose turn holds its seat over one check failing again while no checkout it holds changed
+/// (docs/agent-control.md, 「A check run again over a checkout that did not change」). `command` is the check's
+/// command line before its first pipe, `runs` how many failed runs of it stand together, `failed` the cases the
+/// last of them counted failed (null where its runner counts none), `since` when the first of them began and
+/// `changed_at` when a checkout last changed, both in epoch milliseconds. The mark clears once a checkout changes,
+/// the check passes or the turn ends.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobLooping {
+  pub command: String,
+  pub runs: i64,
+  pub failed: Option<i64>,
+  /// epoch milliseconds.
+  pub since: i64,
+  /// epoch milliseconds.
+  pub changed_at: i64,
 }
 
 /// JobWait: one thing a job under way stands on, as the record of the program that made it says: its `id` and
@@ -1889,16 +2018,12 @@ pub struct WaitingCommit {
   pub commit: String,
 }
 
-/// JobReviewAsk: a supervisor's move on a job's report under review, for the turn it carries now; the agent is the
-/// one its harness plugin was started for (docs/job-review.md, 「What the orderer may do」).
+/// JobReviewAsk: a supervisor's move on a job's report under review; the agent is the one its harness plugin was
+/// started for (docs/job-review.md, 「What the orderer may do」).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobReviewAsk {
   pub agent_name: String,
-  /// The key of the place the calling program stands in, which its harness plugin was started for: a room's own
-  /// program names it, so the call answers for that program's turn; left out, the supervisor's main program.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub place: Option<String>,
   pub job_id: i64,
   /// `ask`, `correct`, `reject`, `pass` or `escalate`.
   pub action: String,
@@ -1933,16 +2058,255 @@ pub struct ReviewJob {
   pub report: Option<String>,
 }
 
-/// JobStopAsk: a job a supervisor stops for the turn it carries now, by its id or by its item; the agent is the
-/// one its harness plugin was started for, and whether the owner asked for the stop is agency's to read.
+/// JobMoveAsk: the seat of one stage of a running job changed as a supervisor asks, the job named by its id or by
+/// its item; the agent is the one its harness plugin was started for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobMoveAsk {
+  pub agent_name: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub job_id: Option<i64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub item_id: Option<i64>,
+  /// The stage's key in the job's plan; left out, the stage under way.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub stage: Option<String>,
+  /// The agent the stage runs on from now, a key or a label of an agent of the stage's role.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub agent: Option<String>,
+  /// The model the stage runs on from now, where it names no agent.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub model: Option<String>,
+}
+
+/// MoveJob: a stage's seat to change as the supervisor asks it, everything but the agent its plugin was started for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveJob {
+  /// The job, where the move names it by its id.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub job_id: Option<i64>,
+  /// The item whose starting, running or reviewing job is moved, where the move names it by its item.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub item_id: Option<i64>,
+  /// The stage's key in the job's plan (`investigation`, `implementation` or `verification`); left out, the stage
+  /// under way. The key of a stage the job has passed is refused.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub stage: Option<String>,
+  /// The agent the stage runs on from now, a key or a label of an agent of the stage's role. Name this or `model`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub agent: Option<String>,
+  /// The model the stage runs on from now, on a free agent of the stage's role. Name this or `agent`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub model: Option<String>,
+}
+
+/// JobMoved: what a job's stage names for its seat after a move, and what it named before.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobMoved {
+  pub job_id: i64,
+  pub item_id: i64,
+  /// The stage's key.
+  pub stage: String,
+  /// The role the stage runs as.
+  pub role: String,
+  /// The agent the stage now names; none where it names a model.
+  pub agent: Option<String>,
+  /// The model the stage now names; none where it names an agent.
+  pub model: Option<String>,
+  /// The agent the stage named before; none where it named a model or nothing.
+  pub previous_agent: Option<String>,
+  /// The model the stage named before; none where it named an agent or nothing.
+  pub previous_model: Option<String>,
+  /// Whether the stage is the one under way, whose turn at work is cut at once so the stage goes on at the new
+  /// seat.
+  pub under_way: bool,
+  /// What the turn at work does: `graceful-resume` where a turn was cut at once and the stage goes on at the new
+  /// seat from the words the turn went out with; left out where no turn carries the job, whose next turn goes out
+  /// on the new seat.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub running_work: Option<String>,
+}
+
+/// What a pipeline node does (docs of the job pipeline, 「Pipelines」): works, carries out an instruction on the report
+/// before it, calls a tool, has the report before it reviewed by the orderer, rules on the work before it, or waits
+/// for every branch that leads into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PipelineNodeKind {
+  Work,
+  Instruction,
+  Tool,
+  Review,
+  Check,
+  Join,
+}
+
+/// What a pipeline node runs once for each of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PipelineRepeat {
+  /// Once for each part the investigation divided the work into.
+  Parts,
+}
+
+/// When a pipeline's edge is taken: whatever the node's end, or its passed or its failed verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PipelineCondition {
+  Always,
+  Pass,
+  Fail,
+}
+
+/// PipelineTool: the tool a `tool` node calls, by its namespace and name as `bmo use` names it, and its input.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PipelineTool {
+  pub namespace: String,
+  pub name: String,
+  #[serde(default)]
+  pub input: serde_json::Map<String, Value>,
+}
+
+/// PipelineAgent: an agent a pipeline node declares in itself, registered with the agency under the pipeline's name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PipelineAgent {
+  /// The instructions the agent takes beside its role's.
+  pub prompt: String,
+  pub provider: String,
+  pub model: String,
+  #[serde(default)]
+  pub effort: Option<String>,
+}
+
+/// PipelineNode: one node of a pipeline's graph.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PipelineNode {
+  /// The key the node's labels and the edges name it by.
+  pub key: String,
+  /// The name the node is shown by.
+  pub name: String,
+  pub kind: PipelineNodeKind,
+  /// The role the node's run holds; empty for a node that takes the seat of the node before it or runs no turn.
+  #[serde(default)]
+  pub agent: String,
+  /// The words the node's turn works by; empty for a `tool` node.
+  #[serde(default)]
+  pub instruction: String,
+  /// The tool a `tool` node calls.
+  #[serde(default)]
+  pub tool: Option<PipelineTool>,
+  /// What the node runs once for each of; none for a node that runs once.
+  #[serde(default)]
+  pub repeat: Option<PipelineRepeat>,
+  /// Whether the node's work ends in commits; such a node runs beside no other.
+  #[serde(default)]
+  pub commits: bool,
+  /// An agent of the deployment the node's run takes, by its key or label.
+  #[serde(default)]
+  pub seat: Option<String>,
+  /// An agent the node declares in itself; a node names a `seat` or declares one, never both.
+  #[serde(default)]
+  pub declare: Option<PipelineAgent>,
+  /// Whether a `review` node stands aside: work that passes cleanly before it runs on past it, and only a report
+  /// that falls short is put to the orderer at it.
+  #[serde(default)]
+  pub aside: bool,
+}
+
+/// PipelineEdge: a way from one node to another, taken when the first ends as `when` says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PipelineEdge {
+  pub from: String,
+  pub to: String,
+  pub when: PipelineCondition,
+  /// The most times a `fail` edge may be taken before the failed verdict goes to the supervisor as a question;
+  /// every edge of a loop carries one.
+  #[serde(default)]
+  pub max: Option<i64>,
+}
+
+/// PipelineCreate: a pipeline's first definition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PipelineCreate {
+  pub name: String,
+  pub node: Vec<PipelineNode>,
+  pub edge: Vec<PipelineEdge>,
+}
+
+/// PipelineChange: a pipeline's next definition, which is written as its next version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PipelineChange {
+  pub node: Vec<PipelineNode>,
+  pub edge: Vec<PipelineEdge>,
+}
+
+/// PipelineVersion: one version a pipeline was written as.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineVersion {
+  pub version: i64,
+  /// `install` for the installation's own, else the caller that wrote it.
+  pub written_by: String,
+  /// Epoch milliseconds.
+  pub written_at: i64,
+}
+
+/// PipelineRecord: one version of a pipeline's definition, and every version it was written as.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineRecord {
+  pub name: String,
+  /// The version `node` and `edge` are.
+  pub version: i64,
+  /// Whether the pipeline is the one a job runs where its item names none.
+  pub default: bool,
+  pub node: Vec<PipelineNode>,
+  pub edge: Vec<PipelineEdge>,
+  pub versions: Vec<PipelineVersion>,
+}
+
+/// PipelineSummary: one pipeline's latest version, without its definition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineSummary {
+  pub name: String,
+  /// The latest version.
+  pub version: i64,
+  pub default: bool,
+  pub written_by: String,
+  /// Epoch milliseconds.
+  pub written_at: i64,
+}
+
+/// PipelineList: the pipelines that stand, and the name of the one a job runs where its item names none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineList {
+  pub default: String,
+  pub pipelines: Vec<PipelineSummary>,
+}
+
+/// PipelineDefaultChange: the pipeline a job runs where its item names none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineDefaultChange {
+  pub name: String,
+}
+
+/// JobStopAsk: a job a supervisor stops, by its id or by its item; the agent is the one its harness plugin was
+/// started for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobStopAsk {
   pub agent_name: String,
-  /// The key of the place the calling program stands in, which its harness plugin was started for: a room's own
-  /// program names it, so the call answers for that program's turn; left out, the supervisor's main program.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub place: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub job_id: Option<i64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2116,15 +2480,12 @@ pub struct Account {
   pub models: Option<EndpointModels>,
   /// The base prompt a worker's run on it opens with.
   pub base_prompt: Option<String>,
-  /// The person it belongs to, or null for the platform's.
+  /// The person it belongs to, or null for the deployment's own.
   #[serde(default)]
   pub user_id: Option<i64>,
   /// The node a person's login stands on, or null.
   #[serde(default)]
   pub node: Option<String>,
-  /// Whether the account goes out for another person's run on a platform source.
-  #[serde(default)]
-  pub lendable: bool,
 }
 
 /// Rest: the deployment's rest as it stands, or as a write or an end of it left it.
@@ -2168,6 +2529,10 @@ pub struct SupervisorRoad {
   /// `on`, `off`, or null for the provider's own
   #[serde(default)]
   pub thinking: Option<String>,
+  /// the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the
+  /// program's own
+  #[serde(default)]
+  pub thinking_budget: Option<i64>,
   /// its roads in order (docs/supervisors.md, 「What a supervisor row holds」)
   #[serde(default)]
   pub roads: Vec<AgentRoad>,
@@ -2239,12 +2604,6 @@ pub struct Settings {
   pub deepseek_login_secret: Option<String>,
   /// The minutes between two flushes of the deploy queue in force: the owner's, else the policy's.
   pub deploy_flush_minutes: i64,
-  /// The most waiting items the queue's standing lists, or null for every one.
-  #[serde(default)]
-  pub standing_most_items: Option<u64>,
-  /// How long the queue's standing a minute pass read is carried, in seconds.
-  #[serde(default)]
-  pub standing_fresh_seconds: Option<u64>,
   /// How long a standing notice waits after it was last told before it is told again, in seconds.
   #[serde(default)]
   pub notice_retell_seconds: Option<u64>,
@@ -2263,9 +2622,6 @@ pub struct Settings {
   /// How long a commit waits for its batch deployment before it is told as not going live, in minutes.
   #[serde(default)]
   pub deploy_stale_minutes: Option<u64>,
-  /// How many of a failed deployment's journal lines its notice carries.
-  #[serde(default)]
-  pub deploy_journal_lines: Option<u64>,
 }
 
 /// SupervisorSettings: a supervisor as its settings page shows it.
@@ -2289,7 +2645,8 @@ pub struct SupervisorSettings {
   pub entries: Vec<Value>,
   pub serving: Option<String>,
   pub model_use: Option<Value>,
-  /// `referenceOn`, `brainOn`, `toolsAllowed`, `persona`, `generation`, `updatedAt` and `updatedBy`.
+  /// `referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed`, `persona`, `generation`, `updatedAt` and
+  /// `updatedBy`.
   pub settings: Value,
   /// Every generation setting with its bounds.
   pub generation_settings: Vec<Value>,
@@ -2851,8 +3208,8 @@ pub struct AssignmentPage {
 
 /// JobItem: the item as the harness read it from the job service: its name, what its work is to reach and the
 /// stage of the plan it stands on, with the labels, the room and the repository a launch reads. Of the words an
-/// item holds of itself only the goal is handed: its conversation, its background and the rewrites a further
-/// instruction left behind stand where the job service keeps them and reach no launch.
+/// item holds of itself the goal opens every stage; its background and conversation are read from the job service
+/// for the investigation alone, and the rewrites a further instruction left behind reach no launch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobItem {
@@ -2932,10 +3289,21 @@ pub struct Job {
   /// no facts of the wait (docs/api.md, 「assignments and jobs」).
   #[serde(default)]
   pub job_waiting: Option<JobWaiting>,
+  /// Since when its turn has made no progress, where it has made none for the stall span while it still works
+  /// (docs/api.md, 「assignments and jobs」).
+  #[serde(default)]
+  pub job_stalled: Option<JobStalled>,
+  /// The check it keeps running again over checkouts nobody changed, where one is marked.
+  #[serde(default)]
+  pub job_looping: Option<JobLooping>,
   /// Why its turn last ended short, as a code: the engine's error kind (`rate_limit`, `overloaded`, ...), or
   /// `loop` for a job stopped for its loop; none where its turns ended as they should.
   #[serde(default)]
   pub end_cause: Option<String>,
+  /// The job this one took up again from the stage it stood at; none for a job launched from its
+  /// first stage.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub resumed_from: Option<i64>,
   /// What chose its provider and model; none for a job launched before it was kept.
   #[serde(default)]
   pub chosen_by: Option<JobChoice>,
@@ -2947,12 +3315,41 @@ pub struct Job {
   pub ended_at: Option<i64>,
 }
 
+/// JobStageSeat: one stage of a job's plan, as the plan's order answers it: what its turn runs as, and what it
+/// took as its seat once its turn opened (docs/job-review.md, 「Stages」).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobStageSeat {
+  /// The kind of stage it is: `investigation`, `implementation` or `verification`.
+  pub key: String,
+  /// The role it runs as: the one its seat names, else the one the plan's stage names.
+  pub role: Option<String>,
+  /// The agent its turn went out on; none until its turn settled a seat.
+  pub agent: Option<String>,
+  /// The provider of the road its turns went out on; none until its turn settled a seat.
+  pub provider: Option<String>,
+  /// The model its turns went out on; none until its turn settled a seat.
+  pub model: Option<String>,
+  /// Whether its turn has settled a seat. False for a stage the job has not reached.
+  pub taken: bool,
+  /// The part it works, where the investigation divided the work; none otherwise.
+  pub part: Option<String>,
+  /// Its part's place among the parts, counted from 1; none where it works no part.
+  pub part_index: Option<i64>,
+  /// How many parts the work was divided into; none where it was divided into none.
+  pub parts: Option<i64>,
+}
+
 /// JobReview: where a job's review stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobReview {
   /// The steps the job runs in order, empty for a job of one stage.
   pub stages: Vec<String>,
+  /// Every stage of the plan in its order, each with the role it runs as and the seat its turn took; empty for
+  /// a job of one stage, which runs no plan of stages (docs/job-review.md, 「Stages」).
+  #[serde(default)]
+  pub stage_seats: Vec<JobStageSeat>,
   /// The stage under way counted from 1, or none for the final report.
   pub stage: Option<i64>,
   pub round: i64,
@@ -3077,7 +3474,7 @@ pub struct Borrowing {
 }
 
 /// The body that says, from a running job, that the step its turn works is done: the job named by the run it works
-/// in, and the checks owed once the change is live.
+/// in, the checks owed once the change is live, and the parts an investigation divided its work into.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkDoneAsk {
@@ -3085,10 +3482,17 @@ pub struct WorkDoneAsk {
   /// checks owed once the change is live, each in a sentence
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub live_checks: Vec<String>,
+  /// the parts an investigation divides its work into, each in a sentence; two or more split the work
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub parts: Vec<String>,
+  /// a verification's word that the work cannot pass by any change to its code, and what stands outside the code
+  /// in its way; the work goes to the supervisor at once instead of back to its implementation
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub blocked: Option<String>,
 }
 
-/// The word that a job's work is done, as it was kept: the job, where each checkout it holds stood, and the checks
-/// owed once the change is live.
+/// The word that a job's work is done, as it was kept: the job, where each checkout it holds stood, the checks
+/// owed once the change is live, and the parts the investigation named.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkDone {
@@ -3096,6 +3500,11 @@ pub struct WorkDone {
   /// each checkout's repository and the commit it stood at
   pub heads: BTreeMap<String, String>,
   pub live_checks: Vec<String>,
+  #[serde(default)]
+  pub parts: Vec<String>,
+  /// what stands outside the code in the work's way, where the verification said it cannot pass
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub blocked: Option<String>,
 }
 
 /// The body that releases an assignment the harness will not run.
@@ -3125,6 +3534,10 @@ pub struct RunJob {
   /// The job's small-model instruction, over any its item carries.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub instruction: Option<JobInstruction>,
+  /// True to take up again the item's job that stopped or failed past its first stage, from that stage, or that is
+  /// past its verification without its close, from the verification.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub resume: Option<bool>,
 }
 
 /// The body that ends or stops a job.
@@ -3290,7 +3703,7 @@ pub struct SessionOptions {
 
 /// The body that starts a session: the agent, the scope, the room and the options, with the older
 /// top-level names read where the options name none.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStart {
   /// The token of the slot request a role's run was let in on: the run takes its role, provider, model, effort
@@ -3325,6 +3738,25 @@ pub struct SessionStart {
   /// The words a turn goes out with where the session `continues` names cannot be resumed; needs `continues`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub continues_else: Option<String>,
+  /// The key of the command the session `continues` names last went out under; needs `continues`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub continues_prefix: Option<String>,
+  /// Whether a start naming no session opens a new one rather than the one its agent kept.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub fresh: Option<bool>,
+  /// The parts of its road the caller resolved for the session's turns, in place of the role's order's.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub road: Option<RoadParts>,
+  /// False where the slot the start names stays unbound, so its lease outlives the session.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub bind_slot: Option<bool>,
+  /// True where a role's start is its caller's own composition: no slot and no seat is laid on it, the session
+  /// goes by the agent it names and its road is the body's own; the control token's holder's alone.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub composed: Option<bool>,
+  /// The effort a composed start's turns go out at.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub effort: Option<String>,
   /// What the session's record carries under each key of its labels, for the placed tools that read them.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub labels: Option<serde_json::Map<String, Value>>,
@@ -3412,7 +3844,7 @@ pub struct WorkPartsAsk {
 
 /// The body that sends a turn: its prompt, the context around it, and what a role's session's turn names of its
 /// own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnSend {
   pub prompt: String,
@@ -3429,8 +3861,6 @@ pub struct TurnSend {
   pub via: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub base_persona: Option<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub privileged: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub answers: Option<Vec<i64>>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3462,6 +3892,24 @@ pub struct TurnSend {
   pub hears_words: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub variables: Option<Value>,
+  /// The supervisor the run works for, whose own variables its program holds; the control token's holder alone.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub orderer: Option<String>,
+}
+
+/// The parts of a road a role's session's caller resolved: its answer ceiling, whether it thinks, the most its
+/// thinking may spend, and the accounts its turn walks, in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadParts {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub answer_tokens: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub thinking: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub thinking_budget: Option<i64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub accounts: Option<Vec<String>>,
 }
 
 /// The body that interrupts a turn.
@@ -3654,10 +4102,220 @@ pub struct ExecutionLaunch {
   pub command: ProgramAsk,
 }
 
-/// The body that cancels an execution or takes the cancel back, which reads nothing.
+/// The body that cancels an execution where `cancelled` is true, and takes the cancel back where it is not.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionChange {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cancelled: Option<bool>,
+}
+
+/// What a change of an execution came to: whether it was cancelled, or else the names whose cancellations
+/// were taken back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ExecutionChange {}
+pub struct ExecutionChanged {
+  pub id: String,
+  pub state: String,
+  pub cancelled: bool,
+  pub dropped: Vec<String>,
+}
+
+/// What one run's turn waits on, as agency's watches read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnWait {
+  pub run: String,
+  /// Which part holds the run: `work` where its program rests on its own background work, `command` where its
+  /// turn waits on shell commands alone, none where neither does.
+  pub holding: Option<String>,
+  pub parked: bool,
+  pub in_command: bool,
+  /// When the present rest began.
+  pub resting_since: Option<i64>,
+  /// The question of its own the turn was last seen waiting on.
+  pub answer: Option<TurnWaitAnswer>,
+  /// What the rest's watch last read of each background command's log, by the command's task.
+  pub logs: BTreeMap<String, TurnWaitLog>,
+  /// The shell commands the run rests on, oldest first.
+  pub rests: Vec<TurnWaitRest>,
+  /// The shell commands the run's turn stands in.
+  pub command_turn: Option<TurnWaitCommands>,
+}
+
+/// The question a turn waits on, and when its call was first seen waiting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnWaitAnswer {
+  pub question: i64,
+  pub since: i64,
+}
+
+/// What a background command's log said: when it last grew, and what its runner counted where it prints counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnWaitLog {
+  pub wrote_at: i64,
+  pub passed: Option<i64>,
+  pub failed: Option<i64>,
+}
+
+/// One shell command a resting round waits on, moved into the background at `at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnWaitRest {
+  pub task: String,
+  pub command: String,
+  pub description: Option<String>,
+  pub at: i64,
+}
+
+/// The shell commands a turn holds open, and when the oldest of them was made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnWaitCommands {
+  pub since: i64,
+  pub commands: Vec<TurnWaitCommand>,
+}
+
+/// One shell command a turn holds open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnWaitCommand {
+  pub command: String,
+  pub description: Option<String>,
+  pub at: i64,
+}
+
+/// The runs something waits for, as agency's process reads them now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnWaitList {
+  pub items: Vec<TurnWait>,
+}
+
+/// Whether the job pipeline carries a turn of a job now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobCarried {
+  pub carried: bool,
+}
+
+/// One ask of a job pipeline's hook point, as agency posts it to the address registered there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobHookAsk {
+  pub point: String,
+  pub ask: Value,
+}
+
+/// What the pipeline answers an ask of its hook point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobHookAnswered {
+  pub answer: Value,
+}
+
+/// The body that offers words to a run's working turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AsideAsk {
+  pub run: String,
+  pub words: String,
+}
+
+/// What became of words offered to a working turn: it has them, it stands on a person's answer, or they did
+/// not go in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum AsideSaid {
+  #[serde(rename = "delivered")]
+  Delivered,
+  #[serde(rename = "waiting")]
+  Waiting,
+  #[serde(rename = "refused")]
+  Refused,
+}
+
+/// The answer of words offered to a working turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AsideTaken {
+  pub said: AsideSaid,
+}
+
+/// The body that asks one tool called under a worker session of a job's run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallAsk {
+  /// The agent the run works for.
+  pub agent: String,
+  /// The role the run holds, whose bundles the session's record carries.
+  pub role: String,
+  /// The checkout the run works in.
+  pub checkout: String,
+  /// The run's name.
+  pub run: String,
+  pub namespace: String,
+  pub name: String,
+  /// The tool's own arguments.
+  pub input: serde_json::Map<String, Value>,
+}
+
+/// A tool's result, as the tool host answered it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallResult {
+  pub content: Vec<Value>,
+  /// Whether the tool says it failed.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub is_error: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub structured_content: Option<Value>,
+  /// Whatever else the tool wrote, kept as it wrote it.
+  #[serde(flatten)]
+  pub rest: serde_json::Map<String, Value>,
+}
+
+/// A tool call made, and the result as the tool answered it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCalled {
+  pub namespace: String,
+  pub name: String,
+  pub result: ToolCallResult,
+  /// How long the call took, in milliseconds.
+  pub spent_ms: u64,
+}
+
+/// Where a run's supply comes from (docs/supply.md, 「The sources」).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SupplySource {
+  Deployment,
+  Personal,
+  Owned,
+  Organisation { unit: i64, reservation: i64 },
+}
+
+/// The supply a run was chosen as it started, which its launch goes out on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SupplyChoice {
+  /// The key the run's asks of its supply are made under.
+  pub run: String,
+  pub account: Option<i64>,
+  pub provider: String,
+  pub model: String,
+  pub source: SupplySource,
+  /// The sources of the person's order, which a source that runs out hands on along.
+  pub order: Vec<String>,
+  /// The units whose own supply the run may take, the nearest first.
+  pub units: Vec<i64>,
+  /// The next step a money ask of the run takes.
+  pub step: i64,
+  /// The key row the run's road names, where it names one.
+  pub key: Option<i64>,
+}
 
 /// The body that answers an overtime request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -3850,6 +4508,9 @@ pub struct ProviderChange {
   /// A custom provider's models, the list replaced whole.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub models: Option<Vec<ProviderModelEntry>>,
+  /// A custom provider's headers, replaced whole; an empty object takes them all away.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub headers: Option<BTreeMap<String, String>>,
 }
 
 /// One address of a registration set, its key named by a file in the platform's space of the secret store.
@@ -3910,6 +4571,10 @@ pub struct ModelChange {
   /// stands where none is named.
   #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
   pub most_runs: Option<Option<i64>>,
+  /// Whether the registration is a reranker, which the model gateway serves on its rerank route. Left as it
+  /// stands where none is named.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reranker: Option<bool>,
   /// The user id the registration belongs to, or null to give it back to the platform; the owner's alone to
   /// set. Left as it stands where none is named.
   #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
@@ -4014,9 +4679,6 @@ pub struct FallbackChange {
   /// The base prompt the account names, `none` or null to let it go.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub base_prompt: Option<String>,
-  /// Whether the account goes out for another person's run on a platform source; the administrator's alone.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub lendable: Option<bool>,
   /// `update-account`: the organisation unit a platform account is given to, null to give it back; the owner's
   /// alone.
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4094,12 +4756,6 @@ pub struct SettingsAsk {
   /// The minutes between two flushes of the deploy queue, a positive whole number, or null for the policy's.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub deploy_flush_minutes: Option<Value>,
-  /// The most waiting items the queue's standing lists, or null for every one: a whole number no smaller than its least, or null for its default.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub standing_most_items: Option<Value>,
-  /// How long the queue's standing a minute pass read is carried, in seconds: a whole number no smaller than its least, or null for its default.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub standing_fresh_seconds: Option<Value>,
   /// How long a standing notice waits after it was last told before it is told again, in seconds: a whole number no smaller than its least, or null for its default.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub notice_retell_seconds: Option<Value>,
@@ -4118,9 +4774,6 @@ pub struct SettingsAsk {
   /// How long a commit waits for its batch deployment before it is told as not going live, in minutes: a whole number no smaller than its least, or null for its default.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub deploy_stale_minutes: Option<Value>,
-  /// How many of a failed deployment's journal lines its notice carries: a whole number no smaller than its least, or null for its default.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub deploy_journal_lines: Option<Value>,
 }
 
 /// A supervisor's sleep setting (docs/sleep.md, 「Its setting」): whether it sleeps and its own hour, none for the
@@ -4205,6 +4858,9 @@ pub struct SupervisorSettingsChange {
   /// Whether the supervisor's brain reaches its turns.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub brain_on: Option<bool>,
+  /// Whether the supervisor's brain is asked again after each step of its turns.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub loop_recall_on: Option<bool>,
   /// The capabilities its sessions keep, a list, or null for everything they are given.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tools_allowed: Option<Value>,
@@ -4417,16 +5073,22 @@ pub struct Supervisor {
   /// `on`, `off`, or null for the provider's own
   #[serde(default)]
   pub thinking: Option<String>,
+  /// the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the
+  /// program's own
+  #[serde(default)]
+  pub thinking_budget: Option<i64>,
   /// on the registry's provider, the answer ceiling; null for the registration's own
   #[serde(default)]
   pub answer_tokens: Option<i64>,
   /// the model its program may consult, a model of the provider or a family word; null for none
   #[serde(default)]
   pub advisor: Option<String>,
-  /// its roads in order, a turn going out on the first that can answer (docs/supervisors.md, 「What a supervisor row
-  /// holds」)
+  /// its roads by rank (docs/supervisors.md, 「What a supervisor row holds」)
   #[serde(default)]
   pub roads: Vec<AgentRoad>,
+  /// the position in `roads` of the road in use, which a turn tries first before the others from the top
+  #[serde(default)]
+  pub road_in_use: i64,
   /// for each provider, whether its prefix is kept warm there
   pub warming: BTreeMap<String, bool>,
   /// its compaction threshold
@@ -4505,6 +5167,8 @@ pub struct SupervisorAsk {
   pub effort: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub thinking: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub thinking_budget: Option<i64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub answer_tokens: Option<i64>,
   /// the model its program may consult, on a provider that takes an advisor
@@ -4818,6 +5482,10 @@ pub struct RoleAgent {
   pub effort: Option<String>,
   /// `on`, `off`, or null for the provider's own
   pub thinking: Option<String>,
+  /// the most tokens its runs' thinking may spend, where the provider's program reads a cap; null for the
+  /// program's own
+  #[serde(default)]
+  pub thinking_budget: Option<i64>,
   pub answer_tokens: Option<i64>,
   /// the model its program may consult, or null for none
   #[serde(default)]
@@ -4832,6 +5500,9 @@ pub struct RoleAgent {
   /// whether it rests: a resting seat asks for no item of its own, and still takes a run that names it
   #[serde(default)]
   pub rest: bool,
+  /// whether it is used in projects: off, it is copied into no project and its copies take no work
+  #[serde(default = "project_use_by_default")]
+  pub project_use: bool,
   /// a declaration the agents people are given are made from: it names no owner, takes no run and is taken by no launch
   #[serde(default)]
   pub declared: bool,
@@ -4849,6 +5520,13 @@ pub struct RoleAgent {
   /// the declaration an agent was given of, null for one given of none
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub declared_from: Option<String>,
+  /// the service that brought a declaration, or a seat given of one, and removes it; null for a row of a link or of
+  /// a person
+  #[serde(default)]
+  pub declared_by: Option<String>,
+  /// the seat it was copied of into its place, or null where it is no copy
+  #[serde(default)]
+  pub copied_from: Option<String>,
   /// whether its runs keep their sessions
   pub sessions: RoleSessions,
   /// its compaction threshold, or null where the ratio its provider declares stands
@@ -4906,6 +5584,14 @@ pub struct RoleAgentAsk {
   pub fields: RoleAgentChange,
 }
 
+/// RoleAgentCopyAsk: the body that copies a seat into a place.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleAgentCopyAsk {
+  /// the queue the copy takes work of its own from
+  pub place: String,
+}
+
 /// AgentRoad: one road of a supervisor's or an agent's list (docs/role-agents.md, 「An agent's roads」).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -4920,6 +5606,10 @@ pub struct AgentRoad {
   pub effort: Option<String>,
   #[serde(default)]
   pub thinking: Option<String>,
+  /// the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the
+  /// program's own
+  #[serde(default)]
+  pub thinking_budget: Option<i64>,
   #[serde(default)]
   pub answer_tokens: Option<i64>,
   #[serde(default)]
@@ -4952,6 +5642,8 @@ pub struct RoadChange {
   #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
   pub thinking: Option<Option<String>>,
   #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+  pub thinking_budget: Option<Option<i64>>,
+  #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
   pub answer_tokens: Option<Option<i64>>,
   #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
   pub advisor: Option<Option<String>>,
@@ -4983,6 +5675,9 @@ pub struct RoleAgentChange {
   pub effort: Option<Option<String>>,
   #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
   pub thinking: Option<Option<String>>,
+  /// the most tokens its runs' thinking may spend; null for the program's own
+  #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+  pub thinking_budget: Option<Option<i64>>,
   #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
   pub answer_tokens: Option<Option<i64>>,
   /// the model its program may consult, a model of the provider or a family word; null for none
@@ -4998,6 +5693,9 @@ pub struct RoleAgentChange {
   /// whether the seat rests: it asks for no item of its own while it does
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub rest: Option<bool>,
+  /// whether the seat is used in projects: off, it is copied into no project and its copies take no work
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub project_use: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub declared: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5221,6 +5919,28 @@ pub struct PersonNodeList {
 #[serde(rename_all = "camelCase")]
 pub struct PersonGround {
   pub account: i64,
+  pub folders: Vec<String>,
+}
+
+/// RunGround: the ground the job running now on a worker stands on: the ground of the account its run acts
+/// for, then the worker's own work folder and its workbench folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunGround {
+  pub worker: String,
+  pub job: i64,
+  /// The item the job works.
+  pub item: i64,
+  pub account: i64,
+  pub folders: Vec<String>,
+}
+
+/// UnitGround: the folders of an organisation unit's own ground that agency keeps: the work folder kept for
+/// every agent filed under the unit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitGround {
+  pub unit: i64,
   pub folders: Vec<String>,
 }
 
@@ -6080,7 +6800,19 @@ pub struct SlotRequest {
   pub session: Option<String>,
   pub title: Option<String>,
   pub asked_by: Option<String>,
+  /// the account it belongs to, or null for the deployment's own
+  #[serde(default)]
+  pub account: Option<String>,
   pub agent_name: Option<String>,
+  /// the one agent of its role it asks to be let in on, or null
+  #[serde(default)]
+  pub agent_wanted: Option<String>,
+  /// the queue whose run it is, or null for the global place
+  #[serde(default)]
+  pub seat_place: Option<String>,
+  /// the agent of its role it was let in on; null until it is
+  #[serde(default)]
+  pub seat: Option<String>,
   /// why it waits where its provider has no quota, or null
   pub held_for: Option<String>,
   /// who gave it back — `holder`, `owner` or `run-ended` — or null while it stands
@@ -6144,6 +6876,9 @@ pub struct OwnerRelease {
 #[serde(rename_all = "camelCase")]
 pub struct OwnerReleaseQuery {
   pub owner: String,
+  /// the words each request and reservation given back is kept with
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub outcome: Option<String>,
 }
 
 /// SlotRequestAsk: the body that asks a slot of a role.
@@ -6163,8 +6898,20 @@ pub struct SlotRequestAsk {
   pub provider: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub model: Option<String>,
+  /// the effort of the named road in place of the role order's, an empty text for none
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub effort: Option<String>,
+  /// the one agent of the role it is to be let in on
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub agent: Option<String>,
+  /// the account it belongs to in place of its supervisor's, the control token's holder alone
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub account: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub place_key: Option<String>,
+  /// the queue whose seats take an ask naming no agent
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub seat_place: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub yielding: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6175,6 +6922,13 @@ pub struct SlotRequestAsk {
   pub title: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub asked_by: Option<String>,
+}
+
+/// SlotJudgement: whether a slot asked so would wait at its first ask.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotJudgement {
+  pub waits: bool,
 }
 
 /// SlotRequestMove: a slot request asked for its admission, bound to its run, or given back.
@@ -6224,11 +6978,13 @@ pub struct SlotRequestsQuery {
   pub waiting: Option<bool>,
 }
 
-/// SlotRun: one run let in on a role's slot.
+/// SlotRun: one run let in on a role's slot, or one seated run that holds none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SlotRun {
-  pub token: String,
+  /// the slot's token, null for a seated run
+  #[serde(default)]
+  pub token: Option<String>,
   pub role: String,
   pub path: Option<String>,
   pub provider: String,
@@ -6239,6 +6995,9 @@ pub struct SlotRun {
   /// the agent of the role it was let in on, or null where none is named
   #[serde(default)]
   pub agent: Option<String>,
+  /// the place of the agent it was let in on, or null where it names none or a seat of no place
+  #[serde(default)]
+  pub place: Option<String>,
   /// the run a binding named since the slot's last start; else, for a slot bound to a role session, the run
   /// name of that session's running turn, null while none runs; else the child it is bound to, null until bound
   pub run_name: Option<String>,
@@ -6425,7 +7184,8 @@ pub struct OwnAgentAsk {
   pub effort: Option<String>,
 }
 
-/// A change of a person's agent: its road, a provider with a model or both null to follow the asker, or its switch.
+/// A change of a person's agent: its road, a provider with a model or both null to follow the asker, its switch, or
+/// whether it is used in projects.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnAgentChange {
@@ -6437,6 +7197,8 @@ pub struct OwnAgentChange {
   pub effort: Option<String>,
   #[serde(default)]
   pub enabled: Option<bool>,
+  #[serde(default)]
+  pub project_use: Option<bool>,
 }
 
 /// A model a person may stand an agent on.
@@ -6573,6 +7335,11 @@ pub struct RemoveSupervisorAccount {
 
 // A declaration lets its people change the agents given of it unless it says otherwise.
 fn editable_by_default() -> bool {
+  true
+}
+
+// An agent is used in projects unless it says otherwise.
+fn project_use_by_default() -> bool {
   true
 }
 

@@ -298,13 +298,13 @@ async fn get(
   address: &str,
   query: &[(&str, &str)],
 ) -> Result<Value, String> {
-  let answer = client
-    .get(address)
-    .bearer_auth(&service.token)
-    .query(query)
-    .send()
-    .await
-    .map_err(|why| format!("the account service was not reached: {why}"))?;
+  let mut ask = client.get(address).bearer_auth(&service.token).query(query);
+
+  if let Some(key) = &service.key {
+    ask = ask.header(bmo_chain::CALLER_KEY, key);
+  }
+
+  let answer = ask.send().await.map_err(|why| format!("the account service was not reached: {why}"))?;
   let status = answer.status();
 
   if !status.is_success() {
@@ -317,9 +317,9 @@ async fn get(
     .map_err(|why| format!("the account service's answer does not read: {why}"))
 }
 
-/// The account service as agency reaches it.
+/// The account service as agency reaches it, in the platform mode the ground holds.
 pub fn service(ground: &Ground) -> AccountService {
-  AccountService::read(&ground.roots.data, |name| ground.vars().get(name).cloned())
+  AccountService::read(&ground.roots.data, ground.mode, |name| ground.vars().get(name).cloned())
 }
 
 /// The file written for `person` before a record naming it is issued; where the account service cannot be asked,
@@ -477,14 +477,14 @@ pub fn changed_fact(changed: &Changed) -> String {
 
 /// The instruction a session in a room is told of a change of its apps by: the fact of it, with no instruction.
 pub fn changed_instruction(agent: &str, room: i64, changed: &Changed) -> Value {
-  serde_json::json!({
+  crate::outbox::tagged(serde_json::json!({
     "agentName": agent,
     "room": room,
-    "said": { "fact": changed_fact(changed) },
+    "said": { "fact": crate::outbox::one_line(changed_fact(changed)) },
     "sort": "notice",
     "kind": "session-apps",
     "summary": policy::chat_line::CHAT_LINE.tools.apps_changed_summary,
-  })
+  }))
 }
 
 /// As a chat program's turn in a room begins: its apps resolved again, and a change owed to its session in agency's

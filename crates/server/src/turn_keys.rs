@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use agent_session::{Delivery, Fault, Outcome, TurnAnswer, TurnEnd};
+use agent_session::{Delivery, Fault, FaultKind, Outcome, TurnAnswer, TurnEnd};
 use policy::turn_keys::TURN_KEYS;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -42,12 +42,20 @@ pub struct KeptEnd {
   /// The program's own session the turn answered on, which a later start names to continue it.
   #[serde(default)]
   pub harness_session: Option<String>,
+  /// The whole end as `turn.ended` carries it, with the command's `prefix` beside; null in a row kept before it was.
+  #[serde(default)]
+  pub end: Value,
   pub at: i64,
 }
 
 impl KeptEnd {
   /// A turn's end as it is kept under its session and key.
   pub fn of(session: &str, key: &str, end: &TurnEnd) -> Self {
+    let mut whole = serde_json::to_value(end).unwrap_or_default();
+
+    // The event's form of an end leaves the prefix out.
+    whole["prefix"] = json!(end.prefix);
+
     Self {
       session: session.to_owned(),
       key: key.to_owned(),
@@ -59,8 +67,16 @@ impl KeptEnd {
       answer: end.answer.clone(),
       answers: end.answers.clone(),
       harness_session: end.reply.as_ref().and_then(|reply| reply.session_id.clone()),
+      end: whole,
       at: now_ms(),
     }
+  }
+
+  /// The end of a turn the backend refused once it had begun, its `end` naming the fault's code under `refused`,
+  /// so a caller of the send tells the refusal from a turn that ran and failed.
+  pub fn refused(mut self, kind: FaultKind) -> Self {
+    self.end["refused"] = json!(kind.code());
+    self
   }
 
   /// The send's answer for this end, echoing the prompt and the context of the send it answers.
@@ -78,6 +94,7 @@ impl KeptEnd {
       "answer": self.answer,
       "answers": self.answers,
       "harnessSession": self.harness_session,
+      "end": self.end,
       "text": self.answer.as_ref().map(|answer| json!([answer])).unwrap_or_else(|| json!([])),
       "waiting": Value::Null,
     })
@@ -92,7 +109,7 @@ pub fn outcome_word(outcome: Outcome) -> String {
 /// How a turn standing under a key settled: its end, or the refusal its send met before it began.
 #[derive(Clone, Debug)]
 pub enum Settled {
-  Ended(KeptEnd),
+  Ended(Box<KeptEnd>),
   Refused(Fault),
 }
 
@@ -100,7 +117,7 @@ pub enum Settled {
 /// turn this send now begins, whose settling it waits on.
 pub enum Claim {
   Standing(Waiting),
-  Kept(KeptEnd),
+  Kept(Box<KeptEnd>),
   New(Waiting),
 }
 
@@ -151,6 +168,8 @@ impl TurnKeys {
 
     match kept(db, session, key).await {
       Some(end) => {
+        let end = Box::new(end);
+
         self.settle(session, key, Settled::Ended(end.clone()));
         Claim::Kept(end)
       }
@@ -179,17 +198,22 @@ impl TurnKeys {
     }
   }
 
+  /// A keyed turn's end kept and handed on under its session and key.
+  pub async fn ended(&self, db: &sea_orm::DatabaseConnection, session: &str, key: &str, end: &TurnEnd) {
+    self.keep(db, KeptEnd::of(session, key, end)).await;
+  }
+
   /// A keyed turn's end kept in the store and handed to every caller waiting on its key. A store that would
   /// not take it is said and never fails the turn: the callers waiting now are answered all the same.
-  pub async fn ended(&self, db: &sea_orm::DatabaseConnection, session: &str, key: &str, end: &TurnEnd) {
-    let kept = KeptEnd::of(session, key, end);
+  pub async fn keep(&self, db: &sea_orm::DatabaseConnection, kept: KeptEnd) {
+    let (session, key) = (kept.session.clone(), kept.key.clone());
     let text = serde_json::to_string(&kept).unwrap_or_default();
 
-    if let Err(why) = settings::set(db, &setting(session, key), &text).await {
+    if let Err(why) = settings::set(db, &setting(&session, &key), &text).await {
       eprintln!("{session}: the end of the turn under key {key} was not kept: {}", why.detail);
     }
 
-    self.settle(session, key, Settled::Ended(kept));
+    self.settle(&session, &key, Settled::Ended(Box::new(kept)));
   }
 }
 

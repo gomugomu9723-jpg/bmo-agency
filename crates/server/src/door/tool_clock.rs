@@ -39,7 +39,6 @@
 //! and its end with its duration and outcome. Each is a `ClockNote`, its facts kept beside its sentence.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
@@ -52,6 +51,7 @@ pub mod notes;
 pub mod rest;
 pub mod runlog;
 
+use super::record::blocks_of;
 use super::stall::{Progress, StallChange, StallClock, Waits};
 
 pub use notes::{ClockEvent, ClockNote, Cut, Outcome};
@@ -67,6 +67,9 @@ const TERM_GRACE: Duration = Duration::from_millis(250);
 
 /// How much of the end of a silent call's output is read for its last line.
 const TAIL_BYTES: u64 = 4_096;
+
+/// The tool a shell command is called by: every command of a program is its command line, run by its shell.
+const SHELL: &str = "Bash";
 
 /// How many characters of a call's command its lines carry.
 const LINE_CHARS: usize = 160;
@@ -131,6 +134,20 @@ impl From<&CallClock> for ToolClock {
   }
 }
 
+impl ToolClock {
+  /// The clock a chat's turn is held to: the same bounds, and the words put into the turn where a call is cut as the
+  /// one lines the chat page reads (`policy/tool-clock.toml`, `[chat]`).
+  pub fn chat() -> Self {
+    let words = &policy::tool_clock::TOOL_CLOCK.chat;
+    let mut clock = Self::from(&policy::tool_clock::TOOL_CLOCK.call);
+
+    clock.in_process_cut = words.in_process_cut.clone();
+    clock.silent.cut = words.cut.clone();
+    clock.silent.cut_background = words.cut_background.clone();
+    clock
+  }
+}
+
 /// One tool call as the record names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolUse {
@@ -145,6 +162,20 @@ impl ToolUse {
   /// or the path, flattened and cut.
   pub fn summary(&self) -> String {
     self.summary_of(LINE_CHARS)
+  }
+
+  /// The whole command line a shell call was handed; none for any other tool.
+  pub fn command(&self) -> Option<String> {
+    if self.name != SHELL {
+      return None;
+    }
+
+    self
+      .input
+      .get("command")
+      .and_then(Value::as_str)
+      .filter(|one| !one.trim().is_empty())
+      .map(str::to_owned)
   }
 
   /// The summary cut at `chars` characters.
@@ -209,6 +240,8 @@ enum Asking {
 struct Call {
   name: String,
   summary: String,
+  // The whole command line of a shell call, as its record names it; none for any other tool.
+  command: Option<String>,
   // What an ask carries of the call: its tool and its command, cut to the ask's length.
   asked_as: String,
   started_at: i64,
@@ -380,11 +413,40 @@ impl QuestionWait for NoQuestion {
   }
 }
 
+/// One shell command of a job's turn that came to its end, as the record or the rest's log says how: what it
+/// ran, when it ended and what it came to. A run read in the turn says whether its program counted it an error
+/// (a nonzero exit) and what the runner counted in the output; a command the round rested on says only what its
+/// log counted, since the program's own notice of it holds no status the clock reads.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishedRun {
+  pub command: String,
+  pub started_at: i64,
+  pub at: i64,
+  pub rested: bool,
+  pub errored: Option<bool>,
+  pub counts: Option<Counts>,
+}
+
+impl FinishedRun {
+  /// Whether the run failed: its program counted it an error, or its runner counted a failed case.
+  pub fn failed(&self) -> bool {
+    self.errored == Some(true) || self.counts.is_some_and(|counts| counts.failed > 0)
+  }
+
+  /// Whether the run passed: nothing failed, and either its runner counted passed cases or its program counted
+  /// it no error. A run that says neither is read as neither.
+  pub fn passed(&self) -> bool {
+    !self.failed() && (self.counts.is_some() || self.errored == Some(false))
+  }
+}
+
 /// A turn's tool calls watched over a turn.
 #[derive(Debug)]
 pub struct Watch {
   clock: ToolClock,
   calls: BTreeMap<String, Call>,
+  finished: VecDeque<FinishedRun>,
   last_look: i64,
   in_process: VecDeque<InProcessCut>,
   silent: VecDeque<SilentCall>,
@@ -409,6 +471,7 @@ impl Watch {
     Self {
       clock,
       calls: BTreeMap::new(),
+      finished: VecDeque::new(),
       last_look: i64::MIN / 2,
       in_process: VecDeque::new(),
       silent: VecDeque::new(),
@@ -421,6 +484,11 @@ impl Watch {
   /// What became of the turn's progress since this was last asked: a stall, or a move after one.
   pub fn take_stall(&mut self) -> Option<StallChange> {
     self.progress.take()
+  }
+
+  /// The next shell command of the turn that came to its end, oldest first.
+  pub fn take_finished(&mut self) -> Option<FinishedRun> {
+    self.finished.pop_front()
   }
 
   /// The next run of alike tool calls to tell in the turn, by how many it holds.
@@ -558,6 +626,7 @@ impl Watch {
   ) -> Vec<ClockNote> {
     let uses = tool_uses(records, from);
     let results = tool_results(records, from);
+    let outputs = shell_outputs(records, from);
     let mut lines = vec![];
 
     self.progress.records(records, from, now);
@@ -569,6 +638,7 @@ impl Watch {
           Call {
             name: used.name.clone(),
             summary: used.summary(),
+            command: used.command(),
             asked_as: format!("{} {}", used.name, used.summary_of(self.clock.silent.ask_chars))
               .trim_end()
               .to_owned(),
@@ -605,6 +675,21 @@ impl Watch {
       };
 
       lines.push(call.note(name, id, Some(now - call.started_at), ClockEvent::Ended(outcome)));
+
+      // A call answered with its launch into the background has not ended what it ran: that run is handed over
+      // where the round rests on it, once it ends, and never as a pass here.
+      if let (Some(command), Some(output)) = (&call.command, outputs.get(id))
+        && !output.launched
+      {
+        self.finished.push_back(FinishedRun {
+          command: command.clone(),
+          started_at: call.started_at,
+          at: now,
+          rested: false,
+          errored: Some(output.errored),
+          counts: runlog::counts_in(&output.lines),
+        });
+      }
 
       false
     });
@@ -979,6 +1064,19 @@ fn scan() -> Vec<Proc> {
     .collect()
 }
 
+// A call stands on the processes it owns now, progress marked where one is new or burned processor time.
+fn cpu_read(call: &mut Call, owned: &[Proc], now: i64) {
+  for proc in owned {
+    if call.cpu.get(&proc.pid).is_none_or(|cpu| proc.cpu > *cpu) {
+      call.last_progress_at = now;
+    }
+
+    call.cpu.insert(proc.pid, proc.cpu);
+  }
+
+  call.pids = owned.iter().map(|proc| proc.pid).collect();
+}
+
 // What a call's processes did since the last read: the processor time they and the children they reaped
 // burned, kept across the silent window, and whether the files they write their output to changed.
 fn read_activity(call: &mut Call, owned: &[Proc], now: i64, window_ms: i64) {
@@ -1187,27 +1285,9 @@ fn last_line(call: &Call, chars: usize) -> Option<String> {
 // The last `count` lines that hold anything at the end of a file, oldest first, each with its control characters
 // taken out and cut at `chars` characters; none where it cannot be read.
 fn tail_lines(path: &Path, count: usize, chars: usize) -> Vec<String> {
-  let Ok(mut file) = std::fs::File::open(path) else { return vec![] };
-  let Ok(meta) = file.metadata() else { return vec![] };
-  let mut tail = vec![];
+  let mut lines = runlog::tail(path, TAIL_BYTES, chars);
 
-  if file.seek(SeekFrom::Start(meta.len().saturating_sub(TAIL_BYTES))).is_err()
-    || file.read_to_end(&mut tail).is_err()
-  {
-    return vec![];
-  }
-
-  let text = String::from_utf8_lossy(&tail);
-  let mut lines: Vec<String> = text
-    .lines()
-    .rev()
-    .map(|line| line.trim().chars().filter(|one| !one.is_control()).take(chars).collect::<String>())
-    .filter(|line| !line.is_empty())
-    .take(count)
-    .collect();
-
-  lines.reverse();
-  lines
+  lines.split_off(lines.len().saturating_sub(count))
 }
 
 // A call's processes stopped: a polite end first, then the kill for what a blocked read will not take.
@@ -1260,7 +1340,7 @@ fn uses_in(records: &[Value], from: usize, side_chain: bool) -> Vec<ToolUse> {
       .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
       .map(|stamp| stamp.timestamp_millis());
 
-    for block in blocks(record) {
+    for block in blocks_of(record) {
       if block.get("type").and_then(Value::as_str) != Some("tool_use") {
         continue;
       }
@@ -1287,7 +1367,7 @@ fn tool_results(records: &[Value], from: usize) -> HashMap<String, bool> {
   let mut results = HashMap::new();
 
   for record in records.get(from..).unwrap_or_default() {
-    for block in blocks(record) {
+    for block in blocks_of(record) {
       if block.get("type").and_then(Value::as_str) != Some("tool_result") {
         continue;
       }
@@ -1300,8 +1380,55 @@ fn tool_results(records: &[Value], from: usize) -> HashMap<String, bool> {
   results
 }
 
-fn blocks(record: &Value) -> &[Value] {
-  record.pointer("/message/content").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+/// What a shell call's answer holds in the record: whether the program counted it an error, and its last lines.
+struct ShellOutput {
+  errored: bool,
+  // The answer announces a background launch: the call is answered but what it ran has not ended.
+  launched: bool,
+  lines: Vec<String>,
+}
+
+// The answer of every call the record holds after `from`, by the call it answers: its text read as lines, trimmed,
+// the last of them kept up to the policy's bound, which is what the runner's summary stands in.
+fn shell_outputs(records: &[Value], from: usize) -> HashMap<String, ShellOutput> {
+  let mut outputs = HashMap::new();
+  let keep = policy::job_checks::JOB_CHECKS.output_lines;
+  let chars = policy::job_checks::JOB_CHECKS.line_chars;
+
+  for record in records.get(from..).unwrap_or_default() {
+    for block in blocks_of(record) {
+      if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+        continue;
+      }
+      let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else { continue };
+      let text = match block.get("content") {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(parts)) => parts
+          .iter()
+          .filter_map(|part| part.get("text").and_then(Value::as_str))
+          .collect::<Vec<_>>()
+          .join("\n"),
+        _ => String::new(),
+      };
+      let lines: Vec<String> = text
+        .lines()
+        .map(|line| line.trim().chars().filter(|one| !one.is_control()).take(chars).collect::<String>())
+        .filter(|line| !line.is_empty())
+        .collect();
+      let skip = lines.len().saturating_sub(keep);
+
+      outputs.insert(
+        id.to_owned(),
+        ShellOutput {
+          errored: block.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+          launched: super::record::announces_launch(&text),
+          lines: lines.into_iter().skip(skip).collect(),
+        },
+      );
+    }
+  }
+
+  outputs
 }
 
 /// How a call of a program's background work is found in the program's process tree.
@@ -1399,15 +1526,7 @@ impl BackgroundClock {
         continue;
       }
 
-      for proc in &owned {
-        if call.cpu.get(&proc.pid).is_none_or(|cpu| proc.cpu > *cpu) {
-          call.last_progress_at = now;
-        }
-
-        call.cpu.insert(proc.pid, proc.cpu);
-      }
-
-      call.pids = owned.iter().map(|proc| proc.pid).collect();
+      cpu_read(call, &owned, now);
       read_activity(call, &owned, now, self.clock.silent.window_ms);
 
       let elapsed = now - call.started_at;

@@ -36,6 +36,7 @@ use super::liveness::{
   Judge, Liveness, Lost, Peer, Phase, Program, Signals, own_peer, program_of_session, signals_of,
   standing_peer,
 };
+use super::local_take::LocalTake;
 use super::looks::{
   GoneConfirm, Look, api_key_keys, folder_trust_keys, is_blocked, pane_listed, plugin_offer_keys, prompt,
   prompt_with_lead, screen_of, send_keys, status_of,
@@ -106,7 +107,10 @@ impl Default for Timings {
 #[derive(Clone, Debug)]
 pub enum Seat {
   Standing(Home),
-  Own(Herdr),
+  /// The herdr the pane is opened on, and the place the program's hooks write into where its line holds
+  /// the turn's end (docs/agent-control.md, 「What a resident turn reads」): the door reads the failure a
+  /// turn ended on from there, as it does from a standing program's place.
+  Own(Herdr, Option<PathBuf>),
 }
 
 impl Seat {
@@ -114,7 +118,7 @@ impl Seat {
   pub fn herdr(&self) -> &Herdr {
     match self {
       Self::Standing(home) => &home.herdr,
-      Self::Own(herdr) => herdr,
+      Self::Own(herdr, _) => herdr,
     }
   }
 }
@@ -267,6 +271,12 @@ pub trait Watch {
     false
   }
 
+  /// Whether a stop or a move cuts this turn at once with the surface's interrupt, rather than asking it
+  /// to write its handoff and end: a job's turn is cut at once, working or resting, and no other turn is.
+  fn cuts_on_stop(&self) -> bool {
+    false
+  }
+
   /// The clock the turn's tool calls are held to, where its caller keeps one: a job's turn and a role
   /// session's turn do, and no other turn does.
   fn tool_clock(&self) -> Option<super::tool_clock::ToolClock> {
@@ -315,6 +325,16 @@ pub trait Watch {
   /// that run has ended: the caller that tells anyone tells whoever ordered the work.
   fn run_failing(&mut self, _one: &super::tool_clock::FailingCommand) -> impl Future<Output = ()> + Send {
     async {}
+  }
+
+  /// A shell command of the turn that came to its end, in the turn or while its round rested on it: the caller
+  /// that keeps a job's checks keeps it, and answers the mark its check put where the same check failed again over
+  /// checkouts that did not change, for the turn to be told.
+  fn run_finished(
+    &mut self,
+    _run: &super::tool_clock::FinishedRun,
+  ) -> impl Future<Output = Option<crate::job_listener::Marked>> + Send {
+    async { None }
   }
 
   /// The alike-call run an earlier turn of the caller's job left, so the clock counts on from it across the
@@ -589,7 +609,8 @@ pub fn kill_line(owed: &Owed, ended: usize) -> String {
 }
 
 /// What a round's wait counted when it came to one of its moments, for whoever is told of it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RoundStanding {
   /// How long the program had rested on a record that wrote nothing new, in seconds.
   pub waited: u64,
@@ -701,6 +722,47 @@ pub fn run_header(name: &str, title: &str, at: i64) -> String {
     .map_or_else(String::new, |at| at.format("%H:%M").to_string());
 
   format!("[{name} · {title} · {clock}]")
+}
+
+/// A moment as the line grammar shows it: month-day and hour-minute on the deployment's clock (UTC+9).
+pub fn line_time(at: i64) -> String {
+  let seoul = FixedOffset::east_opt(9 * 3600).expect("a fixed offset");
+
+  seoul
+    .timestamp_millis_opt(at)
+    .single()
+    .map_or_else(String::new, |at| at.format("%m-%d %H:%M").to_string())
+}
+
+/// Words put into a chat's working turn as the one line the chat page reads, which goes in at `at`: words that
+/// stand on several lines are joined into one.
+pub fn chat_line(words: &str, at: i64) -> String {
+  let one = words
+    .lines()
+    .map(str::trim)
+    .filter(|line| !line.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+
+  fill_marks(&DOOR_WORDS.chat.line, &[("time", &line_time(at)), ("words", &one)])
+}
+
+impl Turn {
+  /// Whether the turn is the chat line's, whose words the door puts in as lines of the chat page's grammar.
+  pub fn on_chat(&self) -> bool {
+    self.line == crate::lines::chat::LINE
+  }
+
+  /// The words the door puts into this working turn: the job's own where the turn is no chat's, else the chat's
+  /// one line, `chat` standing for the words of the chat's keys.
+  pub fn spoken(&self, job: &str, chat: &str) -> String {
+    if self.on_chat() { chat_line(chat, now_ms()) } else { job.to_owned() }
+  }
+
+  /// Words already worded for this turn, in the chat's line where the turn is a chat's.
+  pub fn wrapped(&self, words: &str) -> String {
+    if self.on_chat() { chat_line(words, now_ms()) } else { words.to_owned() }
+  }
 }
 
 /// The login a program runs under, as its environment names it: the configuration home it reads its
@@ -826,6 +888,8 @@ struct Door<'a, W: Watch> {
   judge: Judge,
   // The bound a standing program on a node is held to until it takes the turn; none here and once it has.
   node_take: Option<NodeTake>,
+  // The bound a program on this machine is held to until it takes the turn; none on a node and once it has.
+  local_take: Option<LocalTake>,
   // How the turn's rounds read the turns its program opens on its own, as its line declares.
   notices: Notices,
   // When the run's window opens, clock ticks since boot: once its program stands, after any person's turn
@@ -893,10 +957,20 @@ impl<W: Watch> Door<'_, W> {
     own_peer(self.program.as_ref())
   }
 
+  // The place whose status-line and hook records the door reads beside the session's: the standing
+  // program's place, or the place a pane of the turn's own was stood with its hooks on, where its line
+  // holds the turn's end.
+  fn hook_place(&self) -> Option<&Path> {
+    match (&self.standing, &self.turn.seat) {
+      (Some((place, _)), _) => Some(place.path.as_path()),
+      (None, Seat::Own(_, place)) => place.as_deref(),
+      (None, Seat::Standing(_)) => None,
+    }
+  }
+
   // The program's own signals now: its record's length, and its place's status-line calls and hook events.
   fn signals(&mut self) -> Signals {
-    let signals =
-      signals_of(self.tail.path(), self.standing.as_ref().map(|(place, _)| place.path.as_path()));
+    let signals = signals_of(self.tail.path(), self.hook_place());
 
     self.liveness.signals(&signals);
     signals
@@ -956,10 +1030,20 @@ impl<W: Watch> Door<'_, W> {
     self.tail.look()
   }
 
-  // The bound a program on a node is held to before it takes the turn, looked at once: the turn's waiting told, its
-  // log and agency's written, as the notice passes, and why the turn ends once the bound has; none here, within it
-  // and once the words are taken.
-  async fn node_overdue(&mut self) -> Option<String> {
+  // The bound a program is held to before it takes the turn, looked at once. On a node: the turn's waiting told, its
+  // log and agency's written, as the notice passes, and why the turn ends once the bound has. Here: why the turn
+  // ends once the record has gained no line for the bound. None within the bound and once the words are taken.
+  async fn take_overdue(&mut self) -> Option<String> {
+    if let Some(take) = self.local_take.as_mut() {
+      let lines = self.tail.count();
+      let why = take.look(lines, tokio::time::Instant::now())?;
+
+      eprintln!("{}: {why}", self.turn.name);
+      self.watch.note(&why).await;
+
+      return Some(why);
+    }
+
     let take = self.node_take.as_mut()?;
     let node = take.node().to_owned();
     let heard = crate::watches::links::link_heard(&self.ground.roots.data, &node);
@@ -1004,7 +1088,9 @@ impl<W: Watch> Door<'_, W> {
   }
 
   // The turn's words taken, or the turn ended: no bound reads the program any more, and a waiting told is cleared.
-  async fn node_settled(&mut self) {
+  async fn take_settled(&mut self) {
+    self.local_take = None;
+
     if self.node_take.take().is_some_and(|take| take.noticed()) {
       self.watch.waiting(None).await;
     }
@@ -1012,17 +1098,19 @@ impl<W: Watch> Door<'_, W> {
 
   // The turn ended on its program's bound: the program ended, so the next turn stands a new one, and the words that
   // never became a turn said so.
-  async fn node_cut(&mut self, pane: &str, why: String) -> Ending {
+  async fn take_cut(&mut self, pane: &str, why: String) -> Ending {
     // What the program stood at, read before it is ended: a login is marked waiting for its person only where the
     // screen asks for one.
-    let stood_at = self.screen(pane).await;
+    if self.node_take.is_some() {
+      let stood_at = self.screen(pane).await;
 
-    if crate::keepalive::logins::asks_for_login(&stood_at) {
-      crate::keepalive::logins::node_program_stood(self.ground, &self.turn.env).await;
+      if crate::keepalive::logins::asks_for_login(&stood_at) {
+        crate::keepalive::logins::node_program_stood(self.ground, &self.turn.env).await;
+      }
     }
 
     self.interrupt(pane, &Interrupt::EndProgram).await;
-    self.node_settled().await;
+    self.take_settled().await;
 
     let shown = self.screen(pane).await;
     let screen = self.kept_screen(&why, shown).await;
@@ -1307,10 +1395,11 @@ impl<W: Watch> Door<'_, W> {
     }
   }
 
-  // The failure a failed request ended the program's latest turn with since a moment, where it ended so; a
-  // pane of the turn's own has no place, and its record alone says how its turn ended.
+  // The failure a failed request ended the program's latest turn with since a moment, where it ended so:
+  // read from the standing program's place, or from the place a pane of the turn's own was stood with its
+  // hooks on, whose StopFailure the door otherwise never sees.
   fn failure_since(&self, since: i64) -> Option<HookRecord> {
-    self.standing.as_ref().and_then(|(place, _)| latest_failure(&place.path, since))
+    self.hook_place().and_then(|place| latest_failure(place, since))
   }
 
   // Bringing a wedged program back to rest: it is ended, its loop starts it again on the same session
@@ -1502,7 +1591,7 @@ impl<W: Watch> Door<'_, W> {
     loop {
       self.check_launch().await?;
 
-      if let Some(why) = self.node_overdue().await {
+      if let Some(why) = self.take_overdue().await {
         return Ok(Rest::Overdue(why));
       }
 
@@ -1591,7 +1680,9 @@ impl<W: Watch> Door<'_, W> {
     }
   }
 
-  // A word pushed into the working turn. herdr's working can trail the turn's real end by a look, and
+  // A word pushed into the working turn, typed as it is handed: the door's own words are worded for the turn's line
+  // by their callers (`Turn::spoken`, `Turn::wrapped`), and a room's words are lines of the room's own already.
+  // herdr's working can trail the turn's real end by a look, and
   // making the push takes seconds more, so whether the turn still works is read again just before the
   // keys go: off the place, whose stop hook closes the run at the end, and off the record. The run is
   // marked as handed the word first, so an end landing between that reading and the keys still finds
@@ -1645,9 +1736,11 @@ impl<W: Watch> Door<'_, W> {
     listening: Option<&aside::Listening>,
   ) -> Result<(), String> {
     let offered = listening.and_then(aside::Listening::take);
+    // A word offered from outside is typed as the consumer composed it, a room's lines among them; the watch's
+    // own words are worded for the turn's line.
     let words = match &offered {
       Some(offered) => Some(offered.words.clone()),
-      None => self.watch.words().await,
+      None => self.watch.words().await.map(|words| self.turn.wrapped(&words)),
     };
 
     let Some(words) = words else { return Ok(()) };
@@ -1775,7 +1868,7 @@ pub async fn put<W: Watch>(ground: &Ground, turn: &Turn, watch: &mut W) -> Resul
       .env
       .get("CLAUDE_CONFIG_DIR")
       .filter(|dir| !dir.is_empty())
-      .map_or_else(|| PathBuf::from(machine.var("HOME").unwrap_or_default()), PathBuf::from),
+      .map_or_else(|| machine.home().to_path_buf(), PathBuf::from),
   );
   let mut tail = Tail::at_end(&record);
   let from = tail.count();
@@ -1783,7 +1876,7 @@ pub async fn put<W: Watch>(ground: &Ground, turn: &Turn, watch: &mut W) -> Resul
   let identity = Identity {
     agent: turn.identity.agent.clone().or_else(|| match &turn.seat {
       Seat::Standing(home) => Some(home.agent.clone()),
-      Seat::Own(_) => None,
+      Seat::Own(..) => None,
     }),
     ..turn.identity.clone()
   };
@@ -1804,14 +1897,19 @@ pub async fn put<W: Watch>(ground: &Ground, turn: &Turn, watch: &mut W) -> Resul
 
   let standing = match &turn.seat {
     Seat::Standing(home) => Some((Place::of(&ground.roots.data, &home.agent), home)),
-    Seat::Own(_) => None,
+    Seat::Own(..) => None,
   };
-  // The turn's liveness row names every record its wait reads: the session's, and a standing program's
-  // status line and hooks in its place.
+  // The turn's liveness row names every record its wait reads: the session's, and the status line and
+  // hooks of the place the program answers to — a standing program's own, or the place a pane of the
+  // turn's own was stood with its hooks on.
   let mut read = vec![record.clone()];
 
   if let Some((place, _)) = &standing {
     read.extend([status_file(&place.path), hooks_file(&place.path)]);
+  }
+
+  if let Seat::Own(_, Some(place)) = &turn.seat {
+    read.extend([status_file(place), hooks_file(place)]);
   }
 
   let mut liveness = Liveness::new(row.id(), &turn.name, &turn.line, &turn.session, read);
@@ -1840,6 +1938,7 @@ pub async fn put<W: Watch>(ground: &Ground, turn: &Turn, watch: &mut W) -> Resul
     program: None,
     judge: Judge::default(),
     node_take: None,
+    local_take: None,
     notices: Notices::of_line(&turn.line),
     began: 0,
   };
@@ -1849,9 +1948,14 @@ pub async fn put<W: Watch>(ground: &Ground, turn: &Turn, watch: &mut W) -> Resul
     .as_ref()
     .and_then(|(place, _)| place.node())
     .map(|node| NodeTake::of_policy(&node));
+
+  if door.node_take.is_none() {
+    door.local_take = Some(LocalTake::of_policy());
+  }
+
   let opened = match &turn.seat {
     Seat::Standing(home) => stand(&mut door, home).await,
-    Seat::Own(_) => open_own(&mut door).await,
+    Seat::Own(..) => open_own(&mut door).await,
   };
   // Whatever the run starts once its program stands is the run's (docs/run-groups.md, 「A run in a standing
   // program」); a person's turn waited out before it is not.
@@ -1859,7 +1963,7 @@ pub async fn put<W: Watch>(ground: &Ground, turn: &Turn, watch: &mut W) -> Resul
   let pane = match opened {
     Ok(pane) => pane,
     Err(why) => {
-      door.node_settled().await;
+      door.take_settled().await;
       door.close("launch-error").await;
       door.liveness.close(&ground.db, "failed", &why).await;
 
@@ -1893,7 +1997,7 @@ pub async fn put<W: Watch>(ground: &Ground, turn: &Turn, watch: &mut W) -> Resul
 
   // The asks opened on the turn's calls close with it, and so does a wait it told.
   door.watch.call_ended(None).await;
-  door.node_settled().await;
+  door.take_settled().await;
 
   let watched = match watched {
     Ok(done) => Ok(done),
@@ -1951,7 +2055,7 @@ pub async fn put<W: Watch>(ground: &Ground, turn: &Turn, watch: &mut W) -> Resul
       // A label that named the run goes back to what the agent is, once the row is closed.
       home.rest(&pane).await;
     }
-    Seat::Own(_) => {
+    Seat::Own(..) => {
       // Closed before the archive's writes, so a broken archive never strands the program.
       let _ = herdr.call("pane.close", json!({ "pane_id": pane }), None).await;
 
@@ -2009,7 +2113,7 @@ async fn stand<W: Watch>(door: &mut Door<'_, W>, home: &Home) -> Result<String, 
     tokio::select! {
       stood = &mut standing => break stood,
       () = tokio::time::sleep(turn.timings.poll) => {
-        if let Some(why) = door.node_overdue().await {
+        if let Some(why) = door.take_overdue().await {
           return Err(why);
         }
       }
@@ -2192,10 +2296,29 @@ pub fn missing_paths(command: &[String], cwd: &str) -> Vec<String> {
   missing
 }
 
-pub(crate) fn takes_words_mid_turn(provider: &str) -> bool {
+pub fn takes_words_mid_turn(provider: &str) -> bool {
   harness_providers::provider(provider)
     .and_then(|declared| declared.declared().resident.as_ref())
     .is_some_and(|resident| resident.words_mid_turn)
+}
+
+// The turn interrupted for the reason said: overran where the watch gave that reason, else stopped.
+async fn stopped_over<W: Watch>(
+  door: &mut Door<'_, W>,
+  pane: &str,
+  said: &str,
+  overran: bool,
+  ending: &mut End,
+) -> Ending {
+  println!("{said}");
+  door.watch.note(said).await;
+  door.interrupt(pane, &door.turn.interrupt).await;
+  *ending = End::Cancelled;
+
+  let shown = door.screen(pane).await;
+  let screen = door.kept_screen(said, shown).await;
+
+  if overran { Ending::Overran { screen } } else { Ending::Stopped { screen } }
 }
 
 async fn watch_turn<W: Watch>(
@@ -2241,7 +2364,7 @@ async fn watch_turn<W: Watch>(
       Rest::Overdue(why) => {
         *ending = End::Cancelled;
 
-        return Ok(door.node_cut(pane, why).await);
+        return Ok(door.take_cut(pane, why).await);
       }
     };
 
@@ -2351,10 +2474,13 @@ async fn watch_turn<W: Watch>(
     let sent = if turn.prompt.starts_with('/') {
       prompt(door.herdr, pane, &turn.prompt).await
     } else if door.standing.is_some() {
-      // A resident program's turn is typed behind the line naming the run. A round's lead is nothing, so
-      // the head line is the whole of what is typed before its words are pasted.
-      let header = run_header(&turn.name, &turn.title, prompted_at);
-      let lead = if turn.lead.is_empty() { header } else { format!("{header} {}", turn.lead) };
+      // A resident program's turn is typed behind the line naming the run. A chat round's lead is nothing and
+      // so is its head: the lines it pastes are all it is handed.
+      let lead = if turn.lead.is_empty() {
+        String::new()
+      } else {
+        format!("{} {}", run_header(&turn.name, &turn.title, prompted_at), turn.lead)
+      };
 
       prompt_with_lead(door.herdr, pane, &lead, &turn.prompt).await
     } else {
@@ -2422,10 +2548,10 @@ async fn watch_turn<W: Watch>(
       return Ok(door.lost(pane, Lost::Program, "unsubmitted").await);
     }
 
-    if let Some(why) = door.node_overdue().await {
+    if let Some(why) = door.take_overdue().await {
       *ending = End::Cancelled;
 
-      return Ok(door.node_cut(pane, why).await);
+      return Ok(door.take_cut(pane, why).await);
     }
 
     door.watch.note(&DOOR_WORDS.notes.enter_pressed).await;
@@ -2436,7 +2562,7 @@ async fn watch_turn<W: Watch>(
   door.row.set("state", json!("running"));
   door.save().await;
   door.fed = Some(from);
-  door.node_settled().await;
+  door.take_settled().await;
   door.liveness.phase(Phase::Working);
   door.liveness.write(&door.ground.db).await;
 
@@ -2476,7 +2602,7 @@ async fn watch_turn<W: Watch>(
 
       // A turn waiting on shell commands alone asks nothing of the model (docs/role-agents.md, 「When an agent is
       // busy」).
-      crate::watches::machine_turn::read_calls(&turn.name, records, from);
+      crate::turn_waits::read_calls(&turn.name, records, from);
 
       for note in &said {
         let sentence = note.sentence();
@@ -2494,7 +2620,7 @@ async fn watch_turn<W: Watch>(
         compact_said = boundaries;
 
         if takes_words_mid_turn(&turn.provider) {
-          let words = DOOR_WORDS.notes.compacted.clone();
+          let words = turn.spoken(&DOOR_WORDS.notes.compacted, &DOOR_WORDS.chat.compacted);
           let said = match prompt_with_lead(door.herdr, pane, &turn.lead, &words).await {
             Ok(_) => format!("{}: its session was compacted, its words put into the turn", turn.name),
             Err(fault) => format!(
@@ -2517,7 +2643,7 @@ async fn watch_turn<W: Watch>(
       // the record as they went in.
       while let Some(cut) = watching.take_in_process_cut() {
         if takes_words_mid_turn(&turn.provider) {
-          let said = match prompt_with_lead(door.herdr, pane, &turn.lead, &cut.words).await {
+          let said = match prompt_with_lead(door.herdr, pane, &turn.lead, &turn.wrapped(&cut.words)).await {
             Ok(_) => format!(
               "{}: the call {} was cut, its words put into the turn: {}",
               turn.name, cut.tool, cut.words
@@ -2566,7 +2692,7 @@ async fn watch_turn<W: Watch>(
         if let Some(words) = answered.words
           && takes_words_mid_turn(&turn.provider)
         {
-          let said = match prompt_with_lead(door.herdr, pane, &turn.lead, &words).await {
+          let said = match prompt_with_lead(door.herdr, pane, &turn.lead, &turn.wrapped(&words)).await {
             Ok(_) => format!(
               "{}: the call {} was cut on its ask, its words put into the turn: {words}",
               turn.name, silent.tool
@@ -2590,6 +2716,26 @@ async fn watch_turn<W: Watch>(
         door.watch.stalled(&change).await;
       }
 
+      // A check that came to its end is kept with the state of the job's checkouts; one that failed again over
+      // checkouts nobody changed marks the job, and its turn is told the same facts.
+      while let Some(done) = watching.take_finished() {
+        if let Some(looping) = door.watch.run_finished(&done).await {
+          let said = match takes_words_mid_turn(&turn.provider) {
+            true => match prompt_with_lead(door.herdr, pane, &turn.lead, &looping.words).await {
+              Ok(_) => format!("{}: {}, its words put into the turn", turn.name, looping.note),
+              Err(fault) => format!(
+                "{}: the words on its looping check did not go in: {}: {}",
+                turn.name, fault.code, fault.message
+              ),
+            },
+            false => format!("{}: {}", turn.name, looping.note),
+          };
+
+          println!("{said}");
+          door.watch.note(&said).await;
+        }
+      }
+
       // The alike-call run goes back to its job whenever a pair moved it, so the count stands across the
       // job's turns and across a restart taken up.
       if let Some(run) = watching.take_call_run() {
@@ -2609,23 +2755,19 @@ async fn watch_turn<W: Watch>(
             }
           };
 
-          println!("{said}");
-          door.watch.note(&said).await;
-          door.interrupt(pane, &turn.interrupt).await;
-          *ending = End::Cancelled;
-
-          let shown = door.screen(pane).await;
-          let screen = door.kept_screen(&said, shown).await;
-
-          return Ok(if why.is_some() { Ending::Overran { screen } } else { Ending::Stopped { screen } });
+          return Ok(stopped_over(door, pane, &said, why.is_some(), ending).await);
         }
 
         if takes_words_mid_turn(&turn.provider) {
           let words = policy::fill_marks(
-            &policy::tool_clock::TOOL_CLOCK.stall.repeat_words,
+            if turn.on_chat() {
+              &TOOL_CLOCK.chat.repeat_words
+            } else {
+              &TOOL_CLOCK.stall.repeat_words
+            },
             &[("count", &count.to_string())],
           );
-          let said = match prompt_with_lead(door.herdr, pane, &turn.lead, &words).await {
+          let said = match prompt_with_lead(door.herdr, pane, &turn.lead, &turn.wrapped(&words)).await {
             Ok(_) => format!("{}: {count} alike tool calls in a row told in its turn: {words}", turn.name),
             Err(fault) => format!(
               "{}: the alike-call words did not go in: {}: {}",
@@ -2649,13 +2791,13 @@ async fn watch_turn<W: Watch>(
       door.cut(pane, &turn.interrupt).await;
     }
 
-    // Stopped from outside while the turn was running. A job is asked to end its work and waited on
-    // until it has; a chat round has no work of its own to wind down and is cut short at once. A pane of
-    // the turn's own is closed with the turn, which ends its program.
+    // Stopped from outside while the turn was running. A job's turn and a chat round are cut short at once;
+    // a role session's turn is asked to end its work and waited on until it has. A pane of the turn's own is
+    // closed with the turn, which ends its program.
     if door.watch.stopping() || door.cancelled().await {
       let now = now_ms();
       let seen = *stop_seen_at.get_or_insert(now);
-      let asks_first = turn.line != "chat";
+      let asks_first = !turn.on_chat() && !door.watch.cuts_on_stop();
 
       // A call blocked on a read or a write cannot take the stop's words; its processes are cut so the
       // words are read at the next boundary. A call still burning processor time is left to the bound.
@@ -2704,8 +2846,13 @@ async fn watch_turn<W: Watch>(
             return Err(why);
           }
 
-          let _ =
-            prompt_with_lead(door.herdr, pane, &turn.lead, &policy::run_stop::RUN_STOP.instruction).await;
+          let _ = prompt_with_lead(
+            door.herdr,
+            pane,
+            &turn.lead,
+            &turn.spoken(&policy::run_stop::RUN_STOP.instruction, &DOOR_WORDS.chat.stop),
+          )
+          .await;
           tokio::time::sleep(every).await;
           continue;
         }
@@ -2768,15 +2915,7 @@ async fn watch_turn<W: Watch>(
         ),
       };
 
-      println!("{said}");
-      door.watch.note(&said).await;
-      door.interrupt(pane, &turn.interrupt).await;
-      *ending = End::Cancelled;
-
-      let shown = door.screen(pane).await;
-      let screen = door.kept_screen(&said, shown).await;
-
-      return Ok(if why.is_some() { Ending::Overran { screen } } else { Ending::Stopped { screen } });
+      return Ok(stopped_over(door, pane, &said, why.is_some(), ending).await);
     }
 
     // Past its clock the caller's policy is asked, and only its verdict cuts the turn.
@@ -2961,7 +3100,12 @@ async fn watch_turn<W: Watch>(
       door.check_launch().await?;
       door.hand(true);
 
-      let told = prompt_with_lead(door.herdr, pane, &turn.lead, &owed).await;
+      let owed = if turn.on_chat() {
+        fill_marks(&DOOR_WORDS.chat.refused, &[("what", &owed)])
+      } else {
+        owed
+      };
+      let told = prompt_with_lead(door.herdr, pane, &turn.lead, &turn.wrapped(&owed)).await;
 
       door.questions.paid();
 
@@ -3115,7 +3259,9 @@ async fn watch_turn<W: Watch>(
         )
       };
 
-      if !working {
+      // The round is over once its last turn wrote its end — or once it stands on the program's own error,
+      // which the program ends without writing a closing line at all, as on a full window.
+      if !working || rests_on_error(door.lines(), answer_from) {
         break;
       }
 
@@ -3129,10 +3275,12 @@ async fn watch_turn<W: Watch>(
         door.watch.note(&said).await;
       }
 
-      // A stop that came while the program rests on background work of its round is no end of the round: the
-      // stop's words go into the program for one turn of its own, whose answer is what the job's handoff is
-      // written from (docs/sessions.md, 「The handoff a job's session leaves」). The working loop's stop path
-      // stands behind this wait, so a stop seen here would otherwise end the turn with no turn having read it.
+      // A stop that came while the program rests on background work of its round is no end of the round: for
+      // a caller that asks its turn, the stop's words go into the program for one turn of its own, whose
+      // answer is what the job's handoff is written from (docs/sessions.md, 「The handoff a job's session
+      // leaves」). A caller that cuts its turn on a stop ends it stopped here at once, with no turn woken. The
+      // working loop's stop path stands behind this wait, so a stop seen here would otherwise end the turn
+      // with no turn having read it.
       if door.watch.stopping() || door.cancelled().await {
         // A word standing for this run is answered as kept rather than put in beside the stop's: the stop's
         // turn ends this round, and the word belongs to the turn after it.
@@ -3140,9 +3288,20 @@ async fn watch_turn<W: Watch>(
           listening.answer_standing(standing_outcome(false));
         }
 
-        let woke = stop_while_resting(door, pane, from, turn, stop_bound_ms, prompted_at, every).await;
-
         *ending = End::Cancelled;
+
+        if door.watch.cuts_on_stop() {
+          let shown = door.screen(pane).await;
+          let screen = door.kept_screen(&DOOR_WORDS.screens.stopped, shown).await;
+
+          if door.notices == Notices::Apart {
+            door.end_background().await;
+          }
+
+          return Ok(Ending::Stopped { screen });
+        }
+
+        let woke = stop_while_resting(door, pane, from, turn, stop_bound_ms, prompted_at, every).await;
 
         let Some(at) = woke else {
           let shown = door.screen(pane).await;
@@ -3166,7 +3325,7 @@ async fn watch_turn<W: Watch>(
       // A program resting while the round waits only for its own background work is no work of its agent's: the
       // job stands in the machine's turn, and its agent may take another (docs/role-agents.md, 「When an agent is
       // busy」).
-      crate::watches::machine_turn::park(&door.turn.name, going && now.at_rest());
+      crate::turn_waits::park(&door.turn.name, going && now.at_rest());
 
       // A word for the job goes into a program resting on its own background work at once, as it goes into a
       // working one: this turn still holds the round, and a word that asks the job to stop the run it waits on
@@ -3187,6 +3346,11 @@ async fn watch_turn<W: Watch>(
         && let (Some(resting), Some(program)) = (resting.as_mut(), program)
       {
         rest_watch(door, pane, &turn.name, from, program, &shells, resting).await;
+      } else if let Some(resting) = resting.as_mut() {
+        // A command that ended while the program woke, or with nothing of the round going, is over: it is
+        // handed over now, since no later rest may come to look.
+        resting.retire(&shells, now_ms());
+        rest_finished(door, pane, &turn.name, from, resting).await;
       }
 
       // A subagent or workflow the round launched writes into a record of its own while it goes, and a shell it
@@ -3213,7 +3377,8 @@ async fn watch_turn<W: Watch>(
         }
         RestStep::Wake => {
           let woke = wake_line(&owed, ended);
-          let went_in = match door.push_word(pane, from, &TOOL_CLOCK.round.wake_words).await {
+          let wake = door.turn.spoken(&TOOL_CLOCK.round.wake_words, &TOOL_CLOCK.chat.wake_words);
+          let went_in = match door.push_word(pane, from, &wake).await {
             Ok(_) => {
               let said = format!("{}: {woke}", turn.name);
 
@@ -3275,12 +3440,18 @@ async fn watch_turn<W: Watch>(
 
       tokio::time::sleep(every).await;
     }
+
+    // The round is over: whatever it still rested on has come to its end, and is handed over.
+    if let Some(resting) = resting.as_mut() {
+      resting.retire(&[], now_ms());
+      rest_finished(door, pane, &turn.name, from, resting).await;
+    }
   }
 
   // The round is read to its end, so no word of it is still to arrive, and a mark left by a word whose
   // submit never came would take the next person's line for the bot's.
   door.hand(false);
-  crate::watches::machine_turn::released(&door.turn.name);
+  crate::turn_waits::released(&door.turn.name);
 
   // The turn's lines as they stand at its end, read across the waits below: the reader holds them from the
   // turn's beginning, so this is the one copy a turn makes of them.
@@ -3448,9 +3619,35 @@ fn rest_shells(round: &[Value]) -> Vec<RestCall> {
     .map(|shell| RestCall {
       task: shell.task,
       command: shell.command,
+      description: shell.description,
       started_at: shell.at,
     })
     .collect()
+}
+
+// The commands the round rested on that came to their end, kept with the job's checks; one that failed again over
+// checkouts nobody changed marks the job, and the resting program is told the same facts.
+async fn rest_finished<W: Watch>(
+  door: &mut Door<'_, W>,
+  pane: &str,
+  name: &str,
+  from: usize,
+  resting: &mut RestClock,
+) {
+  while let Some(done) = resting.take_finished() {
+    if let Some(looping) = door.watch.run_finished(&done).await {
+      let said = match door.push_word(pane, from, &door.turn.wrapped(&looping.words)).await {
+        Ok(_) => format!("{name}: {}, its words put into the program", looping.note),
+        Err(fault) => format!(
+          "{name}: the words on its looping check did not go in: {}: {}",
+          fault.code, fault.message
+        ),
+      };
+
+      println!("{said}");
+      door.watch.note(&said).await;
+    }
+  }
 }
 
 // The round's background commands read once, and what came of it carried out: its lines to the log, each
@@ -3494,7 +3691,7 @@ async fn rest_watch<W: Watch>(
     }
 
     if let Some(words) = answered.words {
-      let said = match door.push_word(pane, from, &words).await {
+      let said = match door.push_word(pane, from, &door.turn.wrapped(&words)).await {
         Ok(_) => {
           format!("{name}: its background command was cut on its ask, its words put into the program")
         }
@@ -3517,11 +3714,17 @@ async fn rest_watch<W: Watch>(
     door.watch.stalled(&change).await;
   }
 
+  rest_finished(door, pane, name, from, resting).await;
+
   while let Some(one) = resting.take_failing() {
     let counts = one.log.counts.unwrap_or_default();
     let lines = resting_lines(&one.log.lines);
     let words = fill_marks(
-      &TOOL_CLOCK.round.failing_words,
+      if door.turn.on_chat() {
+        &TOOL_CLOCK.chat.failing_words
+      } else {
+        &TOOL_CLOCK.round.failing_words
+      },
       &[
         ("command", &one.command),
         ("minutes", &one.minutes.max(1).to_string()),
@@ -3536,7 +3739,7 @@ async fn rest_watch<W: Watch>(
 
     // The command runs on: what the telling is there to stop is the program waiting it out in silence without
     // ever reading what its own log says, so the words go into the resting round with the orderer told.
-    let said = match door.push_word(pane, from, &words).await {
+    let said = match door.push_word(pane, from, &door.turn.wrapped(&words)).await {
       Ok(_) => format!(
         "{name}: its failing background run was told to its orderer, its words put into the program"
       ),
@@ -3597,7 +3800,8 @@ async fn stop_while_resting<W: Watch>(
     }
     None => {
       let at = door.lines().len();
-      let went_in = match door.push_word(pane, from, &policy::run_stop::RUN_STOP.instruction).await {
+      let stop = door.turn.spoken(&policy::run_stop::RUN_STOP.instruction, &DOOR_WORDS.chat.stop);
+      let went_in = match door.push_word(pane, from, &stop).await {
         Ok(_) => {
           let said = format!(
             "{}: stopped while it rests, so its stop words were put into the program for a turn of its own",

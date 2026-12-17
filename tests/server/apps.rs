@@ -10,7 +10,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use agency_server::apps::{self, AppsOf, Changed, Personal, Withheld};
+use agency_server::apps;
+use agency_server::apps::{AppsOf, Changed, Personal, Withheld};
+use agency_server::control::supervisor_settings::saved;
+use agency_server::lines::token;
 use agency_server::person_nodes::Caller;
 use axum::extract::{Path, Query, State};
 use serde_json::{Value, json};
@@ -60,6 +63,11 @@ fn routes(table: Table) -> axum::Router {
         async move {
           match headers.get("authorization").and_then(|value| value.to_str().ok()) {
             Some("Bearer chain-token") => (axum::http::StatusCode::OK, axum::Json(kinds)),
+            Some("Bearer keyed-token")
+              if headers.get("caller-key").is_some_and(|key| key == "agency-key") =>
+            {
+              (axum::http::StatusCode::OK, axum::Json(kinds))
+            }
             _ => (axum::http::StatusCode::UNAUTHORIZED, axum::Json(json!({ "code": "unauthorized" }))),
           }
         }
@@ -103,6 +111,7 @@ fn reached(address: &str) -> AccountService {
   AccountService {
     address: address.to_owned(),
     token: "chain-token".to_owned(),
+    ..AccountService::default()
   }
 }
 
@@ -120,6 +129,18 @@ async fn an_app_not_both_offered_and_on_for_the_person_is_withheld() {
 
   assert_eq!(apps::resolve(&service, COMPANY_PERSON).await.unwrap(), keys(&[]));
   assert_eq!(apps::resolve(&service, OTHER_PERSON).await.unwrap(), keys(&["almanac", "ledger"]));
+
+  let keyed = AccountService {
+    token: "keyed-token".to_owned(),
+    key: Some("agency-key".to_owned()),
+    ..service.clone()
+  };
+
+  assert_eq!(
+    apps::resolve(&keyed, COMPANY_PERSON).await.unwrap(),
+    keys(&[]),
+    "agency's key goes beside"
+  );
 
   let refused = apps::resolve(
     &AccountService {
@@ -204,7 +225,7 @@ async fn a_turn_resolves_its_place_s_apps_again_and_says_what_changed() {
     }
   );
   assert_eq!(apps::read(&file).unwrap().apps, Some(keys(&["almanac"])));
-  assert!(apps::changed_fact(&changed).contains("turned off: almanac; turned on: none"));
+  assert!(apps::changed_fact(&changed).contains("apps changed: off almanac; on none"));
 
   let instruction = apps::changed_instruction("u7", 42, &changed);
 
@@ -599,4 +620,53 @@ async fn a_person_whose_chain_turns_the_base_off_has_their_record_say_so() {
 
     assert_eq!(record["variables"]["BMO_BRAIN_BASE"].as_str(), said, "{agent}: {record}");
   }
+}
+
+// A record names `BMO_BRAIN_LOOP_RECALL` `off` where the supervisor whose brain its tools read has the step recall
+// switch off, whether that is the turn's agent or the one `BMO_BRAIN_AGENT` names, and names none otherwise
+// (docs/supervisors.md, 「Its settings」).
+#[tokio::test]
+async fn a_supervisor_with_step_recall_off_has_the_records_working_for_its_brain_say_so() {
+  let scratch = Scratch::new().await;
+  let db = scratch.db();
+  let home = tempfile::tempdir().unwrap();
+  let socket = home.path().join("mcp-host.sock");
+  let issued = issuing_host(&socket);
+  let more = BTreeMap::from([
+    ("BMO_MCP_HOST_SOCKET".to_owned(), socket.to_string_lossy().into_owned()),
+    ("BMO_MCP_HOST_ISSUER_TOKEN".to_owned(), "issuer".to_owned()),
+  ]);
+  let ground = seeded_with(db, home.path(), &more).await;
+  let said = || {
+    let record = issued.lock().unwrap().pop().expect("a record was issued");
+
+    record["variables"]["BMO_BRAIN_LOOP_RECALL"].as_str().map(str::to_owned)
+  };
+
+  rows::supervisor(db, "quiet", &[]).await;
+  rows::supervisor(db, "loud", &[]).await;
+  saved(db, &json!({ "agent": "quiet", "loopRecallOn": false }), "tester").await.unwrap();
+
+  for (agent, expected) in [("quiet", Some("off")), ("loud", None)] {
+    let env = BTreeMap::from([("BMO_TURN_AGENT".to_owned(), agent.to_owned())]);
+
+    token::issue_for_run(&ground, "chat", agent, "/tmp", &env, None, u64::MAX)
+      .await
+      .unwrap();
+    assert_eq!(said().as_deref(), expected, "{agent}'s turn");
+
+    token::issue(&ground, "chat", agent, home.path(), home.path(), None).await.unwrap();
+    assert_eq!(said().as_deref(), expected, "{agent}'s resident program");
+  }
+
+  agency_server::queue::settings::set(db, token::RESEARCH_SUPERVISOR, "quiet")
+    .await
+    .unwrap();
+
+  let env = BTreeMap::from([("BMO_TURN_ROLE".to_owned(), "coder".to_owned())]);
+
+  token::issue_for_run(&ground, "worker", "some-checkout", "/tmp", &env, None, u64::MAX)
+    .await
+    .unwrap();
+  assert_eq!(said().as_deref(), Some("off"), "a run working for that brain");
 }

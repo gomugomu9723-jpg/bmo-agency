@@ -8,9 +8,11 @@ carries both.
   accumulated context as material it must refuse. The demotion happens at the provider's side, at run
   time, with no advance signal; agency catches it after the fact by comparing the model a run reported
   against the model it launched.
-- When an account answers nothing at all, the run goes on on the next road of its row's list, each road
-  naming its own account; no account is walked to by itself (`docs/provider-order.md`, 「A row's roads, in
-  their order」).
+- When a login answers nothing at all, the same turn is carried by the next login its road offers: the
+  accounts its row's consecutive roads on one provider and model name, or, on a road naming none, the logins
+  of the person the run is for in the order their supply gives them. Once none of those can answer, the run
+  goes on on the next road of its row's list (「The accounts are registered; a road's logins carry a turn」;
+  `docs/provider-order.md`, 「A row's roads, in their order」).
 
 No sanitiser reads the words that cross a session boundary agency owns
 (「No sanitiser stands on a session's boundary」 below), so a passage the safeguard catches is answered
@@ -152,13 +154,22 @@ When a demotion first catches — when a healthy session first drops — two thi
   misread costs only one new session — the answer is not wrong — where a job quietly answering on a
   lower model and ending costs more.
 
-## The accounts are registered, never walked
+## The accounts are registered; a road's logins carry a turn
 
 - **Above demotion, one more layer.** Demotion is an account still answering, at a lower sibling. This layer is
-  an account answering nothing at all: the run then goes on on the next road of its row's list
-  (`docs/provider-order.md`, 「A row's roads, in their order」). Once no road of the list can answer, the run
-  fails or waits as its line says; no row's run walks from one account to another by itself. A person's run on
-  a road that names no account takes that person's own accounts as their supply orders them (`docs/supply.md`).
+  a login answering nothing at all, which the run's Claude walk carries past
+  (`crates/server/src/job_run/claude/walk.rs`):
+  - **The walk is the road's logins, in order.** A road naming an account offers that account, followed by the
+    accounts the next roads of its row's list name on the same provider and model; a person's run on a road that
+    names no account is offered that person's own logins, in the order their supply gives them
+    (`docs/supply.md`, 「The sources a run walks」). A login that cannot answer now is never offered.
+  - **A turn that fails on its login is carried by the next login of that walk,** the same turn on that login's
+    own session; one that fails on the work moves nothing. The login passed over is rested or marked as its
+    failure says (「The account judgement」), and the turn hears of every login passed over.
+  - **Once no login of the walk can answer,** the run goes on on the next road of its row's list
+    (`docs/provider-order.md`, 「A row's roads, in their order」), and once no road of the list can answer, it fails
+    or waits as its line says. The walk never reaches a login its road does not offer: not another person's, and
+    not the machine's own.
 
 ### Each supervisor and each agent holds its roads
 
@@ -203,8 +214,9 @@ When a demotion first catches — when a healthy session first drops — two thi
   file holds — and the next road of the row's list takes the work on.
 - **Agency holds several credentials of each such provider, and each is an account:** the provider whose
   logins it is one of, a name the owner gives it, an on/off, and where its credential is reached. The
-  accounts are registered, and nothing more: they hold no order among themselves, no account is chosen over
-  the others and none is kept in use, and a run goes out on an account only through a road naming it.
+  accounts are registered, and hold no order among themselves: no account is chosen over the others and none
+  is kept in use, and a run goes out on an account only through a road naming it or, on a road naming none,
+  through the supply order of the person it is for.
 - **An account belongs to one provider and answers no road of another.** A road of Codex walks the Codex
   accounts alone and a road of Claude Code the Claude accounts alone, so a road naming an account of another
   provider offers nothing and the run goes on to its next road. Each account's sessions, windows, rest and
@@ -403,12 +415,11 @@ When a demotion first catches — when a healthy session first drops — two thi
   after the mark, by a person signing in again, so a file that still states a moment ahead neither sends the
   next run back to the login that refused it nor tells the owner again.
 - **The owner is told before it ends, once — and never about a login that renews itself with no end
-  stated.** Agency publishes `account-login-notice` (`docs/api.md`, 「Events」), carrying the account, how
-  long is left, and the one command the owner runs to be done with it, with that account's own
-  configuration directory in front of it; the consumer that owns the owner's private chat says it there.
-  The command is passed over verbatim rather than reworded, because a command reworded is a command that
-  does not run. Where the account carries on by its token, or will once its login ends, the notice says
-  so in place of saying its work moves to the next account, with the day that token's own year ends.
+  stated.** Agency publishes `account.changed`, or `account-login-notice` from its TypeScript side
+  (`docs/api.md`, 「Events」), carrying the account, which login it is, how it stands and how long is left.
+  The console is its consumer: it notifies the platform administrators and lists the notice with the
+  account's own login command, read off the account list and shown verbatim, because a command reworded is
+  a command that does not run, and with the day its node token ends where the account is on that token.
 - **Once is per ending, not per login.** The warning is recorded under the moment it is about as it is
   published, so a later pass over the same ending publishes nothing; a login signed in again is a new
   moment and is warned about again. Delivering it is the consumer's.
@@ -417,8 +428,8 @@ When a demotion first catches — when a healthy session first drops — two thi
   with a credential plainly past its end enough on its own.
 - **The watch runs on the keepalive pass** (`docs/keepalive-schedule.md`), so the marking, lifting and
   warning happen without anything being launched for them. It watches directory and token accounts; an
-  endpoint account has nothing for it to read. Its wording, how long before the end it speaks and the year a
-  token stands for are read from agency's policy (`policy/`).
+  endpoint account has nothing for it to read. The login command, how long before the end it speaks and the
+  year a token stands for are read from agency's policy (`policy/`).
 
 ### A directory account carries on by its token
 
@@ -646,8 +657,8 @@ When a demotion first catches — when a healthy session first drops — two thi
     an endpoint account;
   - in each case the work goes on on the next road of its list, as from any login.
 - **A login gone, or its token for the work nodes, is told the way the login watch tells it:** marked as
-  waiting for a person and published once as `account-login-notice`. Agency says nothing in a room
-  itself.
+  waiting for a person and published once for the console (`docs/api.md`, 「Events」). Agency says nothing
+  in a room itself.
 - **A supervisor's program left on a closed login is taken down.** The loop in a supervisor's pane starts
   the program its place holds again on the login written into it, so the login watch takes down every
   supervisor's program whose login the judgement closes, unless a turn is in it; the supervisor's next turn

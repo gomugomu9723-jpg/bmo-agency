@@ -83,18 +83,21 @@ fn agent_view(
   })
 }
 
-// Every role as it stands for the person, with their agents: the seats supplied first, in their order, then the
-// agents of their own.
+// Every role as it stands for the person, with the agents they hold: the seats supplied first, in their order, then
+// the agents of their own. A supplied seat stands here only where the person holds an agent of it — a seat no
+// declaration has made an agent of is no agent of theirs and stands in no list, so a role never shows twice
+// (docs/role-agents.md, 「The agents an account is given」).
 async fn roles_view(ground: &Ground, person: i64) -> Result<Vec<Value>, Refused> {
   let supply = own_agents::supply(ground, person).await?;
   let held = own_agents::held(ground, person).await?;
   let mut out = Vec::new();
 
   for role in &supply {
-    let standing = super::role_agents::Standing::of_role(&ground.db, &role.role.name).await?;
+    let standing = super::role_agents::Standing::of_role(ground, &role.role.name).await?;
     let mut agents: Vec<Value> = role
       .supplied
       .iter()
+      .filter(|seat| held.iter().any(|agent| agent.name == seat.name))
       .map(|seat| {
         let agent = held.iter().find(|agent| agent.name == seat.name);
 
@@ -375,6 +378,30 @@ async fn theirs(
   Ok((agent, role, seat))
 }
 
+// A seat as it now stands written, told and answered.
+async fn seat_answered(
+  call: Call,
+  agent: &RoleAgent,
+  follows: bool,
+  seat: Option<&Supplied>,
+  copies: Option<bool>,
+) -> Result<Response, Refused> {
+  role_agents::write(call.store(), agent).await?;
+
+  if let Some(on) = copies {
+    role_agents::switch_copies(call.store(), &agent.name, on)
+      .await
+      .map_err(Refused::failed)?;
+  }
+
+  seats_changed(call.store(), call.events(), &agent.role).await?;
+  queue_told(&call);
+
+  let standing = super::role_agents::Standing::of_role(call.ground(), &agent.role).await?;
+
+  Ok(answer(StatusCode::OK, agent_view(Some(agent), seat, follows, &standing)))
+}
+
 /// `PATCH /own-agents/{ownerAccount}/{agentName}`: an agent of the person's laid on another road, or switched on
 /// or off.
 pub struct OwnAgentChange;
@@ -390,9 +417,11 @@ impl Route for OwnAgentChange {
     let name = call.param("agentName").unwrap_or_default().to_owned();
     let (mut agent, role, seat) = theirs(ground, &name, person).await?;
 
+    let project_use_was = agent.project_use;
     let touched: Vec<crate::role_agents::Group> = [
       ("road", crate::role_agents::Group::Roads),
       ("enabled", crate::role_agents::Group::Switch),
+      ("projectUse", crate::role_agents::Group::Switch),
     ]
     .into_iter()
     .filter(|(field, _)| body.get(field).is_some())
@@ -423,18 +452,25 @@ impl Route for OwnAgentChange {
 
       agent.enabled = enabled;
       agent.withdrawn = false;
+
+      if enabled
+        && let Some(refused) =
+          role_agents::project_use_refused(&ground.db, &agent).await.map_err(Refused::failed)?
+      {
+        return Err(refused);
+      }
     }
 
-    role_agents::write(call.store(), &agent).await?;
-    seats_changed(call.store(), call.events(), &agent.role).await?;
-    queue_told(&call);
+    if let Some(project_use) = body.get("projectUse") {
+      agent.project_use = project_use.as_bool().ok_or_else(|| {
+        Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "projectUse: true or false.")
+          .with_field("projectUse")
+      })?;
+    }
 
-    let standing = super::role_agents::Standing::of_role(call.store(), &agent.role).await?;
+    let copies = (agent.project_use != project_use_was).then_some(agent.project_use);
 
-    Ok(answer(
-      StatusCode::OK,
-      agent_view(Some(&agent), seat.as_ref(), role.role.follows_asker, &standing),
-    ))
+    seat_answered(call, &agent, role.role.follows_asker, seat.as_ref(), copies).await
   }
 }
 
@@ -473,16 +509,7 @@ impl Route for OwnAgentBack {
       None => own_agents::seat_of(ground, &seat, person, seat.road.as_ref()).await?,
     };
 
-    role_agents::write(call.store(), &agent).await?;
-    seats_changed(call.store(), call.events(), &agent.role).await?;
-    queue_told(&call);
-
-    let standing = super::role_agents::Standing::of_role(call.store(), &agent.role).await?;
-
-    Ok(answer(
-      StatusCode::OK,
-      agent_view(Some(&agent), Some(&seat), role.role.follows_asker, &standing),
-    ))
+    seat_answered(call, &agent, role.role.follows_asker, Some(&seat), None).await
   }
 }
 

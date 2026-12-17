@@ -30,7 +30,7 @@ machine.
   and it works on the store as the deployment's own call rather than through the routes.
 - **An agent's roads are changed one at a time,** and `role-agent set` changes the first road alone
   (docs/role-agents.md, 「An agent's roads」): `role-agent road add <agent> --set provider=… --set account=… --set
-  model=… [--position N]` adds one road, its `effort`, `thinking`, `answerTokens` and `advisor` set the same way, at
+  model=… [--position N]` adds one road, its `effort`, `thinking`, `thinkingBudget`, `answerTokens` and `advisor` set the same way, at
   a position counted from 0 or last; `role-agent road set <agent> <position> --set field=value` changes one;
   `role-agent road remove <agent> <position>` removes one; `role-agent road move <agent> <position> <to>` moves
   one. Each prints the agent as it then stands, its `roads` in order, through the routes under
@@ -39,8 +39,12 @@ machine.
 - **A change names only what it changes.** Each `--set field=value` is one field of the route's body, its value
   read as JSON where it reads as JSON — `enabled=false` the boolean, `answerTokens=8000` the number — and as text
   otherwise, `model=q38fn-dq8`. A `set` naming nothing is refused before anything is asked.
-- **Every step goes through the server's own routes** with the deployment's control token, so the route's own
+- **Every step goes through the server's own routes** under agency's key with the deployment's control token behind it
+  (`docs/account-isolation.md`, 「A unit's key」), so the route's own
   checks and refusals stand as they stand for the console. A name holds letters, digits, dots, dashes and
   underscores, as every row's name does; another is refused before anything is asked.
+- **A supervisor's session holds no control token.** Its `list` and `show` of `role`, `role-agent`, `repository`
+  and `supervisor`, and its `repository set`, `add` and `remove`, are asked with its session token and reach what
+  its supervisor's account reaches (`docs/api.md`, 「The control port」). Every other step needs the control token.
 - **A refusal says the route's words and the step past it:** a name the collection does not hold points to `list`, a
   name taken to `set`, a field out of shape to `show`, which shows a row's fields as they stand.

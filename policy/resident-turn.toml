@@ -9,10 +9,9 @@
 # prompt (prompts/agents/worker/standing-rules.md). A job's and an upkeep turn's words are the owner's own.
 pasted_lead = "The text pasted after this line is put in by the bot you run inside, on the owner's behalf."
 
-# A room's round carries no typed lead. The program's own instructions say how a message and its round are
-# read, and a round is not the owner's, so nothing is typed before it: its head line is typed and the
-# round's words are pasted after it (docs/agent-control.md, 「The order for putting in one turn and waiting
-# for it to end」).
+# A room's round carries no typed lead and no head line. Its lines are pasted with nothing typed before them: each
+# opens with its own tag (prompts/agents/chat/system.md), and a round is not the owner's, so nothing vouches for
+# it (docs/agent-control.md, 「The order for putting in one turn and waiting for it to end」).
 round_lead = ""
 
 # What the typed lead says about a run apart's words pasted after it (docs/agents.md, 「Runs apart」): the
@@ -92,7 +91,7 @@ resumed_words = "Agency restarted and the program carrying this turn ended befor
 
 # How long a program on a node may go without taking its turn — come up, come to rest and take the words — counted
 # while the node's link is heard, before the turn's waiting names it, and before the program is ended and the turn
-# ends unsubmitted (docs/work-nodes.md, 「When a node drops」). A program here is held to no such bound.
+# ends unsubmitted (docs/work-nodes.md, 「When a node drops」). A program here is held to the bound below.
 node_take_notice_ms = 60000
 node_take_bound_ms = 300000
 
@@ -100,6 +99,12 @@ node_take_bound_ms = 300000
 # bound does. {node} is the node, {seconds} how long the program stood there without taking the turn.
 node_take_waiting = "The program on {node} has stood {seconds} seconds without taking the turn"
 node_take_cut = "The program on {node} stood {seconds} seconds without taking the turn, so it was ended and the turn ends unsubmitted"
+
+# How long a program on this machine may go without taking its turn — not at rest, and its record gaining no line —
+# before it is ended and the turn ends unsubmitted (docs/work-nodes.md, 「When a node drops」). A record that grows is
+# a program at work, so each new line counts afresh. {seconds} is how long the program stood so.
+local_take_bound_ms = 300000
+local_take_cut = "The program stood {seconds} seconds without coming to rest or writing to its record, so it was ended and the turn ends unsubmitted"
 
 # How long a program on a person's PC is waited on while the link's far end there could not listen on a port the
 # program reaches home through, before the program is ended and the turn ends unsubmitted (docs/work-nodes.md,

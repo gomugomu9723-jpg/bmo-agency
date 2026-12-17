@@ -24,23 +24,20 @@ use agent_session::{
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 
-use super::failure::{AccountFailure, Failure, RunEnding, of_unanswered};
+use super::failure::{AccountFailure, Failure, RunEnding, of_errored, of_unanswered};
 use super::renewal::Renewing;
 use super::walk::{Attempt, PassedOver, Walking, on_accounts};
 use crate::Refusal;
 use crate::control::claude_accounts::Account;
 use crate::control::harness::provider_enabled;
-use crate::control::work::{add_road, continued};
 use crate::door::apart::{self, new_session};
 use crate::door::confirm::{Asking, Confirmation};
 use crate::door::execution::{cancelled, execution_root};
 use crate::door::record::Reply;
 use crate::door::stall::{CallRun, StallChange};
-use crate::door::tool_clock::{CallVerdict, ClockNote, FailingCommand, SilentCall, ToolClock};
+use crate::door::tool_clock::{CallVerdict, ClockNote, FailingCommand, FinishedRun, SilentCall, ToolClock};
 use crate::door::turn::{Ending, Overrun, Overtime, RoundStanding, Turn, Watch, put};
-use crate::job_run_failing::JobFailing;
-use crate::job_stall::JobStall;
-use crate::job_wake::JobWake;
+use crate::job_listener::{self, JobRoadLeft, Marked, Moment, RoadLeft};
 use crate::keepalive::logins;
 use crate::lines::Trees;
 use crate::lines::claude::{self, Command, Runs, Session, command_env};
@@ -52,7 +49,7 @@ use crate::places::branch::{self, BranchRun};
 use crate::places::home::Home;
 use crate::places::{Ground, locks};
 use crate::queue::orderer::JobService;
-use crate::queue::stops::job_stop_reason;
+use crate::queue::stops::{job_move_reason, job_stop_reason};
 use crate::road::Road;
 use crate::run_clock::CallAsks;
 use crate::run_log::lines::Line;
@@ -134,8 +131,10 @@ pub async fn runner_command(
   let (Some(line), Some(instructions)) = (&apart.line, &apart.system_prompt) else {
     return Err(crate::lines::fault("a session on the worker line names no runner line"));
   };
-  let run = given_run(ground, &trees, line, instructions, (apart.model.as_str(), effort, tier)).await?;
-  let mut env = command_env(ground.env(), account, &Runs::here(ground), run.thinking)?;
+  let mut run = given_run(ground, &trees, line, instructions, (apart.model.as_str(), effort, tier)).await?;
+  run.thinking = work.mapping.thinking.unwrap_or(run.thinking);
+  run.thinking_budget = work.mapping.thinking_budget;
+  let mut env = command_env(ground.env(), account, &Runs::here(ground), run.thinking, run.thinking_budget)?;
 
   for (name, value) in
     work.variables.clone().into_iter().chain(crate::lines::token::record_variables(apart))
@@ -192,8 +191,11 @@ pub async fn role_command(
   .unwrap_or_default();
   line.model.clone_from(&apart.model);
   line.tier.clone_from(&work.mapping.tier);
+  line.thinking = work.mapping.thinking.unwrap_or(line.thinking);
+  line.thinking_budget = work.mapping.thinking_budget;
 
-  let mut env = command_env(ground.env(), account, &Runs::here(ground), line.thinking)?;
+  let mut env =
+    command_env(ground.env(), account, &Runs::here(ground), line.thinking, line.thinking_budget)?;
 
   for (name, value) in
     work.variables.clone().into_iter().chain(crate::lines::token::record_variables(apart))
@@ -523,8 +525,8 @@ pub async fn carry(asked: &WorkAsked<'_>, shown: &dyn Shows) -> Result<TurnEnd, 
   }
 
   // A turn naming its user walks that user's own logins; any other walks the logins its supply takes: a
-  // person's own, those of others they may use on a platform source, and otherwise its agent's owner's
-  // (docs/supply.md, 「Choosing a source as a run starts」).
+  // person's own or their organisation's, and otherwise its agent's owner's (docs/supply.md, 「Choosing a source
+  // as a run starts」).
   let user = match work.user.as_deref().map(str::trim).filter(|user| !user.is_empty()) {
     None => {
       let data = &asked.ground.roots.data;
@@ -666,19 +668,18 @@ impl<'l> JobMoves<'l> {
     };
 
     let Some(job) = self.job else {
-      return Some(continued(&road(passed.account), &why, prompt));
+      return Some(crate::road::continued(&road(passed.account), &why, prompt));
     };
 
-    add_road(self.ground, job, &road(next), &why).await;
+    let left = RoadLeft {
+      job,
+      from: road(passed.account),
+      to: road(next),
+      why,
+      prompt: prompt.to_owned(),
+    };
 
-    // The login left cannot be asked for the session's handoff: the job's run log stands for it, opening the
-    // turn on the next login (docs/sessions.md, 「The handoff a job's session leaves」).
-    let handoff = crate::job_handoff::road_stopped(self.ground, job).await;
-
-    Some(crate::job_handoff::ahead(
-      &handoff.text,
-      &continued(&road(passed.account), &why, prompt),
-    ))
+    Some(self.ground.hooks.ask::<JobRoadLeft>(left).await)
   }
 }
 
@@ -744,6 +745,74 @@ impl Attempting<'_, '_> {
     self.continued.clone().unwrap_or_else(|| self.asked.prompt.to_owned())
   }
 
+  // Claude Code switched off for the whole platform refuses the turn before anything of it goes out.
+  async fn claude_code_on(&self, agent: &str) -> Result<(), Failure> {
+    let ground = self.asked.ground;
+
+    if provider_enabled(&ground.db, PROVIDER).await.map_err(|why| Failure::error(why.error))? {
+      return Ok(());
+    }
+
+    Err(Failure::Unavailable {
+      scope: held::scope_of(agent),
+      mode: PROVIDER.to_owned(),
+      reason: "Claude Code is switched off".to_owned(),
+    })
+  }
+
+  // The turn sent out on what `went_out` names: told where it is shown, written into its log as running under
+  // `label`, and watched in its pane to its end. What its engine ended with is answered, an engine's own error kept
+  // beside the turn.
+  async fn sent_out(
+    &mut self,
+    went_out: WentOut,
+    label: &str,
+    sent: apart::Apart<'_>,
+  ) -> Result<Ending, Failure> {
+    let ground = self.asked.ground;
+    let work = self.asked.work;
+    let agent = sent.agent;
+    let note = format!("{PROVIDER} · {} · {label}", went_out.model);
+
+    self.shown.went_out(&went_out);
+    self.beside.went_out = Some(went_out);
+    self
+      .log
+      .write(
+        &ground.db,
+        Line {
+          source: Some(PROVIDER.to_owned()),
+          state: Some("running"),
+          ..Line::note(note)
+        },
+      )
+      .await;
+
+    let mut watch = WorkWatch {
+      ground,
+      log: self.log,
+      compacted: &mut self.beside.compacted,
+      session: self.asked.session,
+      run: &work.name,
+      questions: self.asked.questions,
+      shown: self.shown,
+      job: self.asked.job,
+      asks: self
+        .asked
+        .job
+        .map(|job| CallAsks::new(&work.name, agent, job.job, JobService::of(ground.vars()))),
+    };
+    let ending = apart::run(ground, sent, &mut watch)
+      .await
+      .map_err(|message| Failure::Transport { message })?;
+
+    if let Ending::Errored { kind, .. } = &ending {
+      self.beside.engine_error = Some(EngineError { kind: kind.clone() });
+    }
+
+    Ok(ending)
+  }
+
   // The model the turn goes out on: the one its scope names.
   fn model(&self) -> &str {
     &self.asked.apart.model
@@ -796,13 +865,7 @@ impl Attempting<'_, '_> {
     let (run, command) =
       runner_command(ground, apart, work, account.as_ref(), &session).await.map_err(refused)?;
 
-    if !provider_enabled(&ground.db, PROVIDER).await.map_err(|why| Failure::error(why.error))? {
-      return Err(Failure::Unavailable {
-        scope: held::scope_of(worker),
-        mode: PROVIDER.to_owned(),
-        reason: "Claude Code is switched off".to_owned(),
-      });
-    }
+    self.claude_code_on(worker).await?;
 
     let went_out = WentOut {
       provider: PROVIDER.to_owned(),
@@ -810,70 +873,27 @@ impl Attempting<'_, '_> {
       effort: (!run.effort.is_empty()).then(|| run.effort.clone()),
       tier: None,
     };
-
-    self.shown.went_out(&went_out);
-    self.beside.went_out = Some(went_out);
-    self
-      .log
-      .write(
-        &ground.db,
-        Line {
-          source: Some(PROVIDER.to_owned()),
-          state: Some("running"),
-          ..Line::note(format!("{PROVIDER} · {} · {}", run.model, run.line))
-        },
-      )
-      .await;
-
-    let prompt = self.prompt();
-    let mut watch = WorkWatch {
-      ground,
-      log: self.log,
-      compacted: &mut self.beside.compacted,
-      session: self.asked.session,
-      run: &work.name,
-      questions: self.asked.questions,
-      shown: self.shown,
-      job: self.asked.job,
-      asks: self
-        .asked
-        .job
-        .map(|job| CallAsks::new(&work.name, worker, job.job, JobService::of(ground.vars()))),
-      stall: self.asked.job.map(|job| JobStall::new(job.job)),
-      wake: self.asked.job.map(|job| JobWake::new(job.job)),
-      failing: self.asked.job.map(|job| JobFailing::new(job.job)),
+    let sent = apart::Apart {
+      agent: worker,
+      role: apart.role.as_deref().unwrap_or_else(|| crate::agent_roles::job_role()),
+      line: run.line,
+      provider: PROVIDER,
+      title: work.title.clone(),
+      command,
+      session,
+      prompt: self.prompt(),
+      model: run.model.clone(),
+      effort: run.effort.clone(),
+      account: account.as_ref().map(|account| account.id.clone()),
+      parent: work.unit.clone(),
+      root: work.unit.as_deref().map(execution_root),
+      run: Some(work.name.clone()),
+      resume: apart.resume.clone(),
+      resume_else: apart.resume_else.clone(),
+      fresh: apart.fresh,
+      asked: work.resume.clone(),
     };
-    let ending = apart::run(
-      ground,
-      apart::Apart {
-        agent: worker,
-        role: apart.role.as_deref().unwrap_or_else(|| crate::agent_roles::job_role()),
-        line: run.line,
-        provider: PROVIDER,
-        title: work.title.clone(),
-        command,
-        session,
-        prompt,
-        model: run.model.clone(),
-        effort: run.effort.clone(),
-        account: account.as_ref().map(|account| account.id.clone()),
-        parent: work.unit.clone(),
-        root: work.unit.as_deref().map(execution_root),
-        run: Some(work.name.clone()),
-        resume: apart.resume.clone(),
-        resume_else: apart.resume_else.clone(),
-        fresh: apart.fresh,
-        asked: work.resume.clone(),
-      },
-      &mut watch,
-    )
-    .await
-    .map_err(|message| Failure::Transport { message })?;
-
-    if let Ending::Errored { kind, .. } = &ending {
-      self.beside.engine_error = Some(EngineError { kind: kind.clone() });
-    }
-
+    let ending = self.sent_out(went_out, run.line, sent).await?;
     let reply = apart::answered(ending, &work.work_key)?;
 
     noted(ground, worker, work.unit.as_deref().unwrap_or(&work.name), &reply)
@@ -912,79 +932,29 @@ impl Attempting<'_, '_> {
 
     self.beside.prefix = Some(prefix);
 
-    if !provider_enabled(&ground.db, PROVIDER).await.map_err(|why| Failure::error(why.error))? {
-      return Err(Failure::Unavailable {
-        scope: held::scope_of(agent),
-        mode: PROVIDER.to_owned(),
-        reason: "Claude Code is switched off".to_owned(),
-      });
-    }
+    self.claude_code_on(agent).await?;
 
-    let went_out = went_out_of(&line);
-
-    self.shown.went_out(&went_out);
-    self.beside.went_out = Some(went_out);
-    self
-      .log
-      .write(
-        &ground.db,
-        Line {
-          source: Some(PROVIDER.to_owned()),
-          state: Some("running"),
-          ..Line::note(format!("{PROVIDER} · {} · {role}", line.model))
-        },
-      )
-      .await;
-
-    let prompt = self.prompt();
-    let mut watch = WorkWatch {
-      ground,
-      log: self.log,
-      compacted: &mut self.beside.compacted,
-      session: self.asked.session,
-      run: &work.name,
-      questions: self.asked.questions,
-      shown: self.shown,
-      job: self.asked.job,
-      asks: self
-        .asked
-        .job
-        .map(|job| CallAsks::new(&work.name, agent, job.job, JobService::of(ground.vars()))),
-      stall: self.asked.job.map(|job| JobStall::new(job.job)),
-      wake: self.asked.job.map(|job| JobWake::new(job.job)),
-      failing: self.asked.job.map(|job| JobFailing::new(job.job)),
+    let sent = apart::Apart {
+      agent,
+      role,
+      line: LINE,
+      provider: PROVIDER,
+      title: work.title.clone(),
+      command,
+      session,
+      prompt: self.prompt(),
+      model: line.model.clone(),
+      effort: line.effort.clone(),
+      account: account.as_ref().map(|account| account.id.clone()),
+      parent: work.unit.clone(),
+      root: work.unit.as_deref().map(execution_root),
+      run: Some(work.name.clone()),
+      resume: apart.resume.clone(),
+      resume_else: apart.resume_else.clone(),
+      fresh: apart.fresh,
+      asked: work.resume.clone(),
     };
-    let ending = apart::run(
-      ground,
-      apart::Apart {
-        agent,
-        role,
-        line: LINE,
-        provider: PROVIDER,
-        title: work.title.clone(),
-        command,
-        session,
-        prompt,
-        model: line.model.clone(),
-        effort: line.effort.clone(),
-        account: account.as_ref().map(|account| account.id.clone()),
-        parent: work.unit.clone(),
-        root: work.unit.as_deref().map(execution_root),
-        run: Some(work.name.clone()),
-        resume: apart.resume.clone(),
-        resume_else: apart.resume_else.clone(),
-        fresh: apart.fresh,
-        asked: work.resume.clone(),
-      },
-      &mut watch,
-    )
-    .await
-    .map_err(|message| Failure::Transport { message })?;
-
-    if let Ending::Errored { kind, .. } = &ending {
-      self.beside.engine_error = Some(EngineError { kind: kind.clone() });
-    }
-
+    let ending = self.sent_out(went_out_of(&line), role, sent).await?;
     let reply = match apart::answered(ending, &work.work_key) {
       Err(_) if self.stopped().await => return Err(Failure::Stopped),
       answered => answered?,
@@ -1100,9 +1070,6 @@ impl Attempting<'_, '_> {
         .asked
         .job
         .map(|job| CallAsks::new(&work.name, worker, job.job, JobService::of(ground.vars()))),
-      stall: self.asked.job.map(|job| JobStall::new(job.job)),
-      wake: self.asked.job.map(|job| JobWake::new(job.job)),
-      failing: self.asked.job.map(|job| JobFailing::new(job.job)),
     };
     let ending = put(ground, &turn, &mut watch).await.map_err(Failure::error)?;
     let settled = match ending {
@@ -1126,7 +1093,12 @@ impl Attempting<'_, '_> {
             self.beside.engine_error = Some(EngineError { kind: kind.clone() });
           }
 
-          Err(of_unanswered(evidence(&other), &work.work_key))
+          // The program's own error is read as such, its kind beside its words: a rate_limit the words do
+          // not name is still the login's window full, and the job goes to the next road.
+          match &other {
+            Ending::Errored { error, kind } => Err(of_errored(error, kind.as_deref(), &work.work_key)),
+            _ => Err(of_unanswered(evidence(&other), &work.work_key)),
+          }
         }
       }
     };
@@ -1135,14 +1107,15 @@ impl Attempting<'_, '_> {
     settled
   }
 
-  // Whether the turn's job was stopped: the owner's stop of its job, or a cancellation over its run or the
-  // unit it runs under.
+  // Whether the turn's job was stopped or its stage moved: the owner's stop of its job, the owner's move of its
+  // stage's seat, or a cancellation over its run or the unit it runs under.
   async fn stopped(&self) -> bool {
     let db = &self.asked.ground.db;
     let work = self.asked.work;
 
     if let Some(job) = self.asked.job
-      && job_stop_reason(db, job.job).await.ok().flatten().is_some()
+      && (job_stop_reason(db, job.job).await.ok().flatten().is_some()
+        || job_move_reason(db, job.job).await.ok().flatten().is_some())
     {
       return true;
     }
@@ -1194,13 +1167,12 @@ struct WorkWatch<'w> {
   job: Option<JobMark>,
   /// The asks opened on the job's tool calls gone silent and idle.
   asks: Option<CallAsks>,
-  /// The notice of the job's turn standing still.
-  stall: Option<JobStall>,
-  /// What is told of a background task's notice that never went into a turn: the wake, and the silence
-  /// past it.
-  wake: Option<JobWake>,
-  /// What is told of a background command the round rests on whose own log keeps failing while it goes.
-  failing: Option<JobFailing>,
+}
+
+impl WorkWatch<'_> {
+  async fn tell(&self, moment: Moment) -> Option<Marked> {
+    job_listener::tell(self.ground, self.job.map(|job| job.job), moment).await
+  }
 }
 
 impl Watch for WorkWatch<'_> {
@@ -1218,6 +1190,11 @@ impl Watch for WorkWatch<'_> {
 
   fn turn_clock(&self) -> Option<Duration> {
     work_clocks(self.job).bound
+  }
+
+  // A job's turn is cut at once on a stop or a move, working or resting; a role session's turn is asked.
+  fn cuts_on_stop(&self) -> bool {
+    self.job.is_some()
   }
 
   // A job's call gone silent and idle is asked about, its verdict read on each read while the ask stands.
@@ -1241,47 +1218,34 @@ impl Watch for WorkWatch<'_> {
     }
 
     if call.is_none() {
-      if let Some(stall) = self.stall.as_mut() {
-        stall.ended(&self.ground.db, self.ground.vars()).await;
-      }
-
-      if let Some(wake) = self.wake.as_mut() {
-        wake.ended(&self.ground.db, self.ground.vars()).await;
-      }
-
-      if let Some(failing) = self.failing.as_mut() {
-        failing.ended(&self.ground.db, self.ground.vars()).await;
-      }
+      self.tell(Moment::Ended).await;
     }
   }
 
   // A job woken to take up its background work's notice, and one silent past such a wake, are told to its
   // item's orderer; both stand until the turn ends.
   async fn notice_woken(&mut self, stood: &RoundStanding) {
-    if let Some(wake) = self.wake.as_mut() {
-      wake.woken(&self.ground.db, self.ground.vars(), stood).await;
-    }
+    self.tell(Moment::Woken(*stood)).await;
   }
 
   async fn notice_killed(&mut self, stood: &RoundStanding) {
-    if let Some(wake) = self.wake.as_mut() {
-      wake.killed(&self.ground.db, self.ground.vars(), stood).await;
-    }
+    self.tell(Moment::Killed(*stood)).await;
   }
 
   // A job's turn standing still is told to its item's orderer, and let go once it moves again.
   async fn stalled(&mut self, change: &StallChange) {
-    if let Some(stall) = self.stall.as_mut() {
-      stall.heard(&self.ground.db, self.ground.vars(), change).await;
-    }
+    self.tell(Moment::Stall(change.clone())).await;
   }
 
   // A background command the job rests on whose own log keeps failing is told to its item's orderer before that
   // run ends, and stands until the turn does.
   async fn run_failing(&mut self, one: &FailingCommand) {
-    if let Some(failing) = self.failing.as_mut() {
-      failing.heard(&self.ground.db, self.ground.vars(), one).await;
-    }
+    self.tell(Moment::RunFailing(one.clone())).await;
+  }
+
+  // A shell command that ended is kept as a check where it is one; the mark it puts is the turn's to be told.
+  async fn run_finished(&mut self, run: &FinishedRun) -> Option<Marked> {
+    self.tell(Moment::RunFinished(run.clone())).await
   }
 
   // A call with no process of its own that did not take its cut within the grace: the job is marked
@@ -1345,15 +1309,7 @@ impl Watch for WorkWatch<'_> {
       eprintln!("{}: job {} was not marked stopped for its loop: {}", self.run, job.job, refused.detail);
     }
 
-    if let Err(kept) = store::run(
-      &self.ground.db,
-      r#"UPDATE "jobs" SET "end_cause" = 'loop' WHERE "id" = $1"#,
-      vec![job.job.into()],
-    )
-    .await
-    {
-      eprintln!("{}: job {}'s loop was not kept as why it ended: {}", self.run, job.job, kept.detail);
-    }
+    self.tell(Moment::Looped).await;
 
     let _ = crate::queue::settings::forget(&self.ground.db, &job_clock_key(job.job)).await;
 

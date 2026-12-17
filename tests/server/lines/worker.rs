@@ -31,7 +31,7 @@ fn no_line_sets_the_compact_share() {
   let command = Command {
     args: vec![],
     cwd: "/w".into(),
-    env: command_env(&process, None, &Runs::OwnLogin, true).unwrap(),
+    env: command_env(&process, None, &Runs::OwnLogin, true, None).unwrap(),
   };
 
   assert!(!line_environment(&command, "bmo-any-line", None).contains_key(COMPACT_SHARE));
@@ -109,7 +109,6 @@ fn account(id: &str, credential: Credential, base_prompt: Option<&str>) -> Accou
     owner_account: None,
     owner_unit: None,
     node: None,
-    lendable: false,
     base_prompt: base_prompt.map(str::to_owned),
     node_token_gone: None,
   }

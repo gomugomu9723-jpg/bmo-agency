@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use store::one;
 
 use super::claude_accounts::{
-  Account, Carrying, Judging, LoginClosed, accounts, carried_for_user, closed_why, walks_accounts,
+  Account, Carrying, Judging, LoginClosed, carried_for_user, closed_why, walks_accounts,
 };
 use super::harness::{named, provider_enabled};
 use super::{Call, Refused, Route, answer, registry};
@@ -88,7 +88,7 @@ impl Outcome {
       Self::Off => said(&words().off, &[]),
       Self::NoSource => match acting {
         Acting::Person(_) => said(&words().no_source_own, &[]),
-        Acting::Platform => said(&words().no_source_platform, &[]),
+        Acting::Service => said(&words().no_source_platform, &[]),
       },
       Self::NoAddress(model) => said(&words().no_address, &[("model", model)]),
       Self::LoginNeeded => said(&words().login_needed, &[]),
@@ -236,28 +236,15 @@ fn login_stands(closed: Option<&LoginClosed>) -> bool {
   )
 }
 
-// The accounts of the road's provider that are on for whom the test acts: a person's own, or for the
-// deployment's own hand those marked lendable (docs/supply.md, 「Owned supply」 and 「The lendable accounts」).
+// The accounts of the road's provider that are on for whom the test acts: a person's own, and none for the deployment's own hand,
+// since every login is a person's or a unit's (docs/supply.md, 「Owned supply」, 「Who owns a login」).
 async fn logins_on(ground: &Ground, provider: &str, acting: Acting) -> Result<Vec<Account>, Refused> {
   let carrying = match acting {
     Acting::Person(person) => Carrying::Own(person),
-    Acting::Platform => Carrying::Nobody,
+    Acting::Service => Carrying::Nobody,
   };
-  let mut on = carried_for_user(Judging::of(ground), provider, carrying).await?;
 
-  if acting == Acting::Platform {
-    for account in accounts(&ground.db).await? {
-      if account.provider == provider
-        && account.enabled
-        && account.lendable
-        && !on.iter().any(|one| one.id == account.id)
-      {
-        on.push(account);
-      }
-    }
-  }
-
-  Ok(on)
+  carried_for_user(Judging::of(ground), provider, carrying).await
 }
 
 async fn logins(ground: &Ground, provider: &str, acting: Acting) -> Result<Outcome, Refused> {
@@ -294,7 +281,7 @@ fn program(ground: &Ground, acting: Acting, road: &str) -> Outcome {
   let stands = |provider: &'static dyn harness_providers::Provider| {
     provider.missing(&machine).is_none() && provider.machine_login_missing(&machine).is_none()
   };
-  let answers = acting == Acting::Platform && named(road).is_ok_and(stands);
+  let answers = acting == Acting::Service && named(road).is_ok_and(stands);
 
   if answers { Outcome::Answers } else { Outcome::NoSource }
 }
@@ -335,7 +322,7 @@ async fn members(ground: &Ground, acting: Acting, road: &str) -> Result<Outcome,
       // The launcher lays the person's key beside each member of the road (docs/own-llm.md, 「Personal members」).
       Ok(asked(&machine, &key, &format!("{}@u{person}", first.member.name), wait).await)
     }
-    Acting::Platform => {
+    Acting::Service => {
       let held = match held() {
         Ok(held) => held,
         Err(failed) => return Ok(failed),
@@ -452,7 +439,7 @@ impl Route for SupplyTest {
     // The request is read whole before the switch is: a test naming what the registry does not hold is refused
     // as it is.
     let held = match (&stands, acting) {
-      (Stands::Registrations, Acting::Platform) => {
+      (Stands::Registrations, Acting::Service) => {
         Some(named_registration(&ground, model.as_deref()).await?)
       }
       _ => None,

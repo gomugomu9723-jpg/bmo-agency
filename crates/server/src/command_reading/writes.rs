@@ -510,11 +510,6 @@ pub(crate) fn handed_text(run: &reading::Run) -> Option<String> {
   }
 }
 
-/// Why this command would write into the target, or nothing.
-pub fn write_reason(command: &str, target: &dyn WriteTarget) -> Option<String> {
-  reason_at(command, target, &Standing::default(), 0)
-}
-
 /// Where the shell a command runs in stands, as far as the reading knows: the directory the hook was handed, and
 /// the home a `cd` with no word or with `~` goes to.
 #[derive(Clone, Debug, Default)]
@@ -637,8 +632,8 @@ fn reason_at(
   None
 }
 
-/// A repository's deploy tree on this machine: the root its testbed declaration names, which only the testbed's
-/// deployment writes (docs/live-claude-guard.md, 「A supervisor deploys only through the hosted tool」).
+/// A repository's deploy tree on this machine: the root its testbed declaration names, which the testbed's
+/// deployment writes (docs/live-claude-guard.md, 「A supervisor never writes into a deploy tree」).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeployTree {
   pub repository: String,

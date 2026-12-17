@@ -25,7 +25,7 @@ use tokio::sync::Mutex;
 
 use super::claude_account_changes::{self as changes, BasePromptGiven, CredentialGiven, Owning};
 use super::claude_accounts::{Account, CREDENTIAL_FILE, Credential, CredentialKind, Judging, accounts};
-use super::fallback::accounts_answer;
+use super::fallback::{accounts_answer, unknown_account};
 use super::{Call, Refused, Route, answer};
 use crate::access::Acting;
 use crate::supply::CLAUDE_CODE as CLAUDE_CODE_ROAD;
@@ -112,7 +112,7 @@ impl Held {
   /// their own alone.
   fn held_by(&self, acting: Acting) -> bool {
     match (self, acting) {
-      (Self::Here(_), Acting::Platform) => true,
+      (Self::Here(_), Acting::Service) => true,
       (Self::OnNode(sign_in), Acting::Person(user)) => sign_in.user == user,
       _ => false,
     }
@@ -333,12 +333,6 @@ async fn claude_accounts(db: &DatabaseConnection) -> Result<Vec<Account>, Refuse
       .filter(|one| one.provider == crate::supply::CLAUDE_CODE)
       .collect(),
   )
-}
-
-// The refusal of a start naming an account the caller has none of.
-fn unknown_account(id: &str) -> Refused {
-  Refused::new(StatusCode::NOT_FOUND, fill_marks(&CONTROL_WORDS.accounts.unknown, &[("id", id)]))
-    .with_code("unknown-account")
 }
 
 // The refusal of a start naming an account that keeps no login of its own.

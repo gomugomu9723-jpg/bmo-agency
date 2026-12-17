@@ -53,6 +53,8 @@ pub struct Logins {
   pub balance: String,
   /// A login that names no owner, which no run is offered.
   pub no_owner: String,
+  /// A login a road names that belongs to neither whom the run is for nor their organisation.
+  pub not_carried: String,
 }
 
 /// The sentence a closed road is refused or held with.
@@ -68,6 +70,8 @@ pub struct Closed {
   pub reopens: String,
   /// With `{provider}` and `{command}`.
   pub person: String,
+  /// With `{provider}` and `{reason}`: one closed provider as a wait names it.
+  pub brief: String,
 }
 
 /// A job launched again on the next road.

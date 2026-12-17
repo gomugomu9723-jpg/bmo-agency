@@ -60,12 +60,14 @@ fn advised(name: &str, model: &str, advisor: &str) -> agency_server::role_agents
     model: Some(model.to_owned()),
     effort: None,
     thinking: None,
+    thinking_budget: None,
     answer_tokens: None,
     advisor: Some(advisor.to_owned()),
     enabled: true,
     keeps_cache: false,
     place: Some("todo".to_owned()),
     rest: false,
+    project_use: true,
     declared: false,
     editable: true,
     fixed: Vec::new(),
@@ -73,6 +75,8 @@ fn advised(name: &str, model: &str, advisor: &str) -> agency_server::role_agents
     withdrawn: false,
     mcp_off: Vec::new(),
     declared_from: None,
+    declared_by: None,
+    copied_from: None,
     sessions: Default::default(),
     fold_ratio: None,
     prompt: None,
@@ -107,7 +111,7 @@ async fn a_run_that_holds_no_seat_goes_out_as_the_agent_its_road_was_taken_from(
   ];
   let taken = |role: &agency_server::agent_roles::AgentRole, model: &str| {
     role
-      .agent_of_road("claude-code", model)
+      .agent_of_road("claude-code", model, None)
       .map(|agent| (agent.name.clone(), agent.advisor.clone().unwrap_or_default()))
   };
 
@@ -120,6 +124,98 @@ async fn a_run_that_holds_no_seat_goes_out_as_the_agent_its_road_was_taken_from(
   let busy = role.seated(agents, &["tr-a".to_owned()]);
 
   assert_eq!(taken(&busy, "claude-sonnet-5"), Some(("tr-b".to_owned(), "fable".to_owned())));
+}
+
+// A seat at rest takes no new run, so its road comes after every working seat's, a busy one's among them: a run
+// reading the role's roads first goes out on a road a working seat stands on (docs/role-agents.md, 「A seat at
+// rest」).
+#[tokio::test]
+async fn a_resting_agents_road_comes_after_every_working_agents() {
+  let scratch = Scratch::new().await;
+
+  scratch
+    .run(
+      r#"INSERT INTO "roles" ("name", "label", "bundles", "max_concurrent", "position", "created_at",
+           "updated_at", "line", "provider_order", "fold_ratio")
+         VALUES ('translating', 'Translating', '[]', 1, 0, 1, 1, 'translate', '[]', 0.5)"#,
+      vec![],
+    )
+    .await;
+
+  let role = named(scratch.db(), "translating").await.unwrap().unwrap();
+  let mut resting = advised("tr-rest", "claude-opus-5-5", "fable");
+
+  resting.rest = true;
+
+  let seated =
+    role.seated(vec![resting, advised("tr-work", "claude-sonnet-5", "opus")], &["tr-work".to_owned()]);
+  let models: Vec<&str> = seated.order.entries.iter().map(|entry| entry.model.as_str()).collect();
+
+  assert_eq!(
+    models,
+    ["claude-sonnet-5", "claude-opus-5-5"],
+    "the busy working agent's road leads, and the free resting agent's comes last"
+  );
+}
+
+// Every agent's first road stands before any agent's second, the free working agent's before the busy one's and the
+// resting agent's lists after both, and one model on two accounts is two roads (docs/role-agents.md, 「An agent's
+// roads」).
+#[tokio::test]
+async fn a_roles_roads_are_every_agents_roads_depth_by_depth_each_account_once() {
+  let scratch = Scratch::new().await;
+
+  scratch
+    .run(
+      r#"INSERT INTO "roles" ("name", "label", "bundles", "max_concurrent", "position", "created_at",
+           "updated_at", "line", "provider_order", "fold_ratio")
+         VALUES ('translating', 'Translating', '[]', 1, 0, 1, 1, 'translate', '[]', 0.5)"#,
+      vec![],
+    )
+    .await;
+
+  let role = named(scratch.db(), "translating").await.unwrap().unwrap();
+  let on = |name: &str, first: &str, second: &str| {
+    let mut agent = advised(name, "claude-opus-5-5", "fable");
+
+    agent.account = Some(first.to_owned());
+    agent.fallbacks = vec![agency_server::order::Entry {
+      account: Some(second.to_owned()),
+      ..agent.entry().unwrap()
+    }];
+    agent
+  };
+  let mut resting = on("tr-rest", "login-4", "login-1");
+
+  resting.rest = true;
+
+  let seated = role.seated(
+    vec![resting, on("tr-busy", "login-1", "shared"), on("tr-free", "login-2", "shared")],
+    &["tr-busy".to_owned()],
+  );
+  let roads: Vec<(&str, &str)> = seated
+    .order
+    .entries
+    .iter()
+    .zip(&seated.road_agents)
+    .map(|(entry, agent)| (entry.account.as_deref().unwrap(), agent.as_str()))
+    .collect();
+
+  assert_eq!(
+    roads,
+    [
+      ("login-2", "tr-free"),
+      ("login-1", "tr-busy"),
+      ("shared", "tr-free"),
+      ("login-4", "tr-rest")
+    ]
+  );
+  assert_eq!(
+    seated
+      .agent_of_road("claude-code", "claude-opus-5-5", Some("login-1"))
+      .map(|agent| agent.name.as_str()),
+    Some("tr-busy")
+  );
 }
 
 // A launch takes the seats its account may take, and the deployment's own, of no account, the seats of no account
@@ -225,6 +321,7 @@ fn no_launch_takes_a_declaration() {
     withdrawn: false,
     mcp_off: Vec::new(),
     declared_from: None,
+    copied_from: None,
     ..seat.clone()
   };
   let owners = Launcher {
@@ -247,7 +344,7 @@ fn no_launch_takes_a_declaration() {
   }
 }
 
-// A seat takes a run that names no agent only from the place that run is for, and a seat of no place takes no
+// A seat takes a run that names no agent only from its own place, and a seat of no place takes no
 // unnamed run at all; naming the seat is what lets a run take it whatever place it stands in, and resting stops
 // a seat asking and nothing else (docs/role-agents.md, 「The place a seat belongs to」, 「A seat at rest」,
 // 「Which agent a run takes」).

@@ -2,8 +2,8 @@
 //! model and effort the agent's own key is mapped to on Claude Code with the agent's own thinking and
 //! effort, the system prompt of the chat's documents and rulebooks with the base persona after them, the
 //! room's block and its mark, the same tools in every room with the whole of the deployment's own server
-//! allowed, the one MCP configuration, the digest of what that server shows, and the room, the road and
-//! the standing of the turn in the run's own variables. The base persona is the agent's brain's base layer,
+//! allowed, the one MCP configuration, the digest of what that server shows, and the room and the road of
+//! the turn in the run's own variables. The base persona is the agent's brain's base layer,
 //! read once at the launch (`super::persona`), else the caller's. The room's block, the road that answers
 //! and the persona the caller hands in are the caller's: agency composes the line around them and judges
 //! none of them.
@@ -29,7 +29,7 @@ use super::dsh::Composed;
 use super::openrouter::resident_command;
 use super::ordered::Ordered;
 use super::pieces::{ComposedTurn, LOST_SESSION, Window, walked_login};
-use super::place::{Holds, Place, is_turn_variable, read_settings, write_place_settings};
+use super::place::{Holds, PLACE_VARIABLE, Place, is_turn_variable, read_settings, write_place_settings};
 use super::standing::{GatewayModel, OnGateway, gateway_command, status_root};
 use super::token::{self, facts};
 use super::worker::{
@@ -73,9 +73,9 @@ pub struct RoomContext {
 }
 
 /// One turn's launch as the round asks for it: the agent whose turn it is, the room and its block, the road
-/// answering it where that is not the room's own, the session it continues, whether every new message of it
-/// is the owner's, whether it is the keepalive's touch, and the base persona the caller keeps, which follows
-/// the system prompt where the agent's brain gives none.
+/// answering it where that is not the room's own, the session it continues, whether it is the keepalive's
+/// touch, and the base persona the caller keeps, which follows the system prompt where the agent's brain
+/// gives none.
 #[derive(Clone)]
 pub struct ChatLaunch<'a> {
   pub agent: &'a str,
@@ -86,7 +86,6 @@ pub struct ChatLaunch<'a> {
   pub room: RoomContext,
   pub via: Option<&'a str>,
   pub resume: Option<String>,
-  pub privileged: bool,
   pub ping: bool,
   pub base_persona: Option<&'a str>,
   /// The model the turn goes out on where the caller names one rather than the agent's key.
@@ -113,6 +112,8 @@ pub struct ChatRun {
   pub reasoning: Reasoning,
   /// Whether the run thinks: the deployment's own choice, or yes.
   pub thinking: bool,
+  /// The most its thinking may spend, where its road names a budget; none for the program's own.
+  pub thinking_budget: Option<i64>,
   /// The model the program may consult, where the supervisor's road on Claude Code names one
   /// (docs/provider-order.md, 「The advisor」).
   pub advisor: Option<String>,
@@ -170,22 +171,20 @@ pub struct ChatRun {
 }
 
 /// The owner's own text of each of the chat's documents, by the name the store keeps (`chat_documents`): the
-/// opening, the absolute rules and the manual, each standing in place of its file where one is kept
+/// one page and the absolute rules, each standing in place of its file where one is kept
 /// (docs/agent-documents.md, 「A supervisor of the window shape」).
 #[derive(Clone, Debug, Default)]
 pub struct ChatDocuments {
-  pub opening: Option<String>,
+  pub page: Option<String>,
   pub absolute_rules: Option<String>,
-  pub manual: Option<String>,
 }
 
 impl ChatDocuments {
   /// What the owner keeps under one document's name, or none.
   pub fn of(&self, name: &str) -> Option<&str> {
     match name {
-      "opening" => self.opening.as_deref(),
+      "page" => self.page.as_deref(),
       "absolute-rules" => self.absolute_rules.as_deref(),
-      "manual" => self.manual.as_deref(),
       _ => None,
     }
   }
@@ -206,9 +205,8 @@ pub async fn documents(db: &impl sea_orm::ConnectionTrait) -> ChatDocuments {
     };
 
     match name.as_str() {
-      "opening" => kept.opening = Some(text),
+      "page" => kept.page = Some(text),
       "absolute-rules" => kept.absolute_rules = Some(text),
-      "manual" => kept.manual = Some(text),
       _ => {}
     }
   }
@@ -216,10 +214,11 @@ pub async fn documents(db: &impl sea_orm::ConnectionTrait) -> ChatDocuments {
   kept
 }
 
-/// The chat's system prompt: the base persona under its header where one is handed, then the role — its opening
-/// document, the absolute rules bare, its manual, the tools paragraph for the program the session runs on where
-/// one is composed, and the rulebooks it reads, each named, the brain's discipline where the brain answered one,
-/// and the tool host's paragraph on finding and using tools where the host answered one. A document the owner
+/// The chat's system prompt: the base persona under its header where one is handed, then the role — its one
+/// page, the absolute rules bare, the tools paragraph for the program the session runs on where one is
+/// composed, and the rulebooks it reads, each named, the brain's discipline where the brain answered one, and
+/// the tool host's paragraph on finding and using tools where the host answered one. The owner's paragraph, where
+/// the receiver named him, follows the page (docs/agent-documents.md, 「The chat's page」). A document the owner
 /// keeps a text of stands as that text, and its file stands where none is kept.
 pub fn chat_system(
   trees: &Trees,
@@ -228,6 +227,7 @@ pub fn chat_system(
   discipline: Option<&str>,
   tool_discipline: Option<&str>,
   tools: Option<&str>,
+  owner: Option<&[i64]>,
 ) -> Result<String, Refusal> {
   let system = &CHAT_LINE.system;
   let chat = trees.agent_dir("chat");
@@ -237,11 +237,16 @@ pub fn chat_system(
       None => read_required(&path),
     }
   };
-  let mut parts = vec![
-    document("opening", chat.join(&system.opening))?,
-    document("absolute-rules", trees.code.join("prompts").join("rules").join(&system.absolute_rules))?,
-    document("manual", chat.join(&system.manual))?,
-  ];
+  let mut parts = vec![document("page", chat.join(&system.page))?];
+
+  if let Some(owner) = owner {
+    parts.push(system.owner_paragraph(owner));
+  }
+
+  parts.push(document(
+    "absolute-rules",
+    trees.code.join("prompts").join("rules").join(&system.absolute_rules),
+  )?);
 
   if let Some(tools) = tools.map(str::trim).filter(|text| !text.is_empty()) {
     parts.push(tools.to_owned());
@@ -312,6 +317,10 @@ pub struct SystemParts {
   pub hosted_shown: Vec<String>,
   /// The owner's texts of the chat's own documents, which stand in place of their files where kept.
   pub documents: ChatDocuments,
+  /// The owner's user numbers as the receiver named them, none where it could not be asked.
+  pub owner: Option<Vec<i64>>,
+  /// The entries the gate's reading attaches for the supervisor, none where the gate is undeployed or silent.
+  pub reference: Vec<bmo_gate_client::Entry>,
 }
 
 impl SystemParts {
@@ -348,6 +357,7 @@ impl SystemParts {
       self.discipline.as_deref(),
       self.tool_discipline.as_deref(),
       Some(&tools),
+      self.owner.as_deref(),
     )?;
     let mut parts: Vec<String> = persona_part(persona).into_iter().collect();
 
@@ -366,7 +376,8 @@ impl SystemParts {
     parts.push(system);
     parts.extend(self.layers.personal.of(&self.agent));
 
-    Ok(parts.join("\n\n"))
+    // The gate's reading of the brain stands last, under its own heading.
+    Ok(crate::peers::gate::attach(&parts.join("\n\n"), &self.reference))
   }
 }
 
@@ -385,8 +396,8 @@ pub async fn server_digest(ground: &Ground) -> Option<String> {
 /// handed the tool host's namespaces carrying their work in place of the servers that run with this machine's
 /// addresses and secrets (docs/person-nodes.md, 「A supervisor's tools on a node」). Written on every composition,
 /// since this line is the one writer. `owner` is the variables naming whom the program acts as, its account or its
-/// unit, which the artifact server is handed in its own configuration (docs/agent-ownership.md, 「What the
-/// supervisor's row carries」).
+/// unit, which the artifact server is handed in its own configuration, and the job server its account as the one
+/// it approves as (docs/agent-ownership.md, 「What the supervisor's row carries」).
 /// The tool configuration of a supervisor's program, written under the key of the place the program stands in, so
 /// two programs of one supervisor never write one file (docs/supervisors.md, 「A room with a program of its own」).
 pub fn mcp_config(
@@ -400,8 +411,7 @@ pub fn mcp_config(
   let path = trees.agents.join(format!("chat.{place}.mcp.json"));
   let text = format!(
     "{}\n",
-    Ordered::map([("mcpServers", harness_servers(ground, agent, own_place(place), limits, owner))])
-      .pretty()
+    Ordered::map([("mcpServers", harness_servers(ground, agent, place, limits, owner))]).pretty()
   );
 
   agent_host::disk::private_dir(&trees.agents)
@@ -410,11 +420,6 @@ pub fn mcp_config(
     .map_err(|why| fault(format!("{}: {why}", path.display())))?;
 
   Ok(path)
-}
-
-// The place key a room's own program stands in, where `place` is one; none for the supervisor's main place.
-fn own_place(place: &str) -> Option<&str> {
-  crate::supervisor_turn::own_rooms::place_named(place).map(|_| place)
 }
 
 // The shell in front of a stdio plugin that takes its job token from its environment alone: the token read from
@@ -430,7 +435,7 @@ const TOKEN_FROM_FILE: &str = r#"BMO_JOB_TOKEN=$(cat "$BMO_JOB_TOKEN_FILE") || e
 fn harness_servers(
   ground: &Ground,
   agent: &str,
-  own: Option<&str>,
+  place: &str,
   limits: &Limits,
   owner: &[(String, String)],
 ) -> Ordered {
@@ -466,11 +471,16 @@ fn harness_servers(
       args.push(Ordered::text(without.join(",")));
     }
 
-    // The chat's own caller token where the deployment names one, so the job service records what the
-    // chat does under the chat's name; the shared token otherwise. Each is handed as the file it stands in,
-    // which a shell in front of the plugin reads, since the plugin takes its token from its environment
-    // alone; one only held by value goes as it is (docs/agent-control.md, 「A token is handed as the file it
-    // stands in」).
+    // The plugin asks under agency's key, handed by the file it stands in where the data root holds one, so the job
+    // service records what the chat does as agency's. Behind the key stands the old token a service that refuses
+    // the key is asked again under: the chat's own caller token where the deployment names one, the shared token
+    // otherwise. Each token is handed as the file it stands in, which a shell in front of the plugin reads, since
+    // the plugin takes its token from its environment alone; one only held by value goes as it is
+    // (docs/agent-control.md, 「A token is handed as the file it stands in」).
+    let key_file = ground.roots.data.join("env").join("identity").join("agency.token");
+    let keyed = key_file
+      .is_file()
+      .then(|| ("BMO_JOB_KEY_FILE", Ordered::text(key_file.to_string_lossy().into_owned())));
     let readable = |variable: &str| {
       env
         .get(&file_variable(variable))
@@ -478,17 +488,28 @@ fn harness_servers(
         .cloned()
     };
     let by_value = |variable: &str| env.get(variable).filter(|token| !token.trim().is_empty()).cloned();
+    // An approval the plugin gives is made for the account the program acts as, the owner account its
+    // supervisor's row names and never anything a turn says: it opens what that account holds editor on and is
+    // kept as a recommendation elsewhere (docs/agent-ownership.md, 「What the supervisor's row carries」).
+    let approving = owner
+      .iter()
+      .find(|(name, _)| name == crate::supervisors::ACCOUNT_VARIABLE)
+      .map(|(_, account)| ("BMO_JOB_APPROVAL_ACCOUNT", Ordered::text(account.as_str())));
     let fields = match readable("BMO_JOB_CHAT_TOKEN").or_else(|| readable("BMO_JOB_TOKEN")) {
       Some(file) => {
         let mut wrapped = vec![Ordered::text("-c"), Ordered::text(TOKEN_FROM_FILE), Ordered::text(plugin)];
 
         wrapped.extend(args);
 
+        let mut server_env = vec![("BMO_JOB_TOKEN_FILE", Ordered::text(file))];
+        server_env.extend(approving);
+        server_env.extend(keyed);
+
         vec![
           ("type", Ordered::text("stdio")),
           ("command", Ordered::text("/bin/sh")),
           ("args", Ordered::List(wrapped)),
-          ("env", Ordered::map([("BMO_JOB_TOKEN_FILE", Ordered::text(file))])),
+          ("env", Ordered::map(server_env)),
         ]
       }
       None => {
@@ -497,9 +518,16 @@ fn harness_servers(
           ("command", Ordered::text(plugin)),
           ("args", Ordered::List(args)),
         ];
+        let mut server_env = Vec::new();
 
         if let Some(token) = by_value("BMO_JOB_CHAT_TOKEN").or_else(|| by_value("BMO_JOB_TOKEN")) {
-          fields.push(("env", Ordered::map([("BMO_JOB_TOKEN", Ordered::text(token))])));
+          server_env.push(("BMO_JOB_TOKEN", Ordered::text(token)));
+        }
+        server_env.extend(approving);
+        server_env.extend(keyed);
+
+        if !server_env.is_empty() {
+          fields.push(("env", Ordered::map(server_env)));
         }
 
         fields
@@ -529,7 +557,7 @@ fn harness_servers(
       ),
       (
         "env",
-        Ordered::map([("HOME", Ordered::text(std::env::var("HOME").unwrap_or_else(|_| "/".to_owned())))]),
+        Ordered::map([("HOME", Ordered::text(crate::verbs::home().to_string_lossy().into_owned()))]),
       ),
     ];
 
@@ -563,7 +591,7 @@ fn harness_servers(
         .into_owned()
     });
     let mut server_env =
-      vec![token, ("HOME", Ordered::text(std::env::var("HOME").unwrap_or_else(|_| "/".to_owned())))];
+      vec![token, ("HOME", Ordered::text(crate::verbs::home().to_string_lossy().into_owned()))];
 
     for (name, value) in owner {
       server_env.push((name.as_str(), Ordered::text(value.as_str())));
@@ -592,7 +620,7 @@ fn harness_servers(
       beside.filter(|cli| cli.exists()).unwrap_or(server)
     };
 
-    let mut args = vec![
+    let args = vec![
       Ordered::text("mcp"),
       Ordered::text("--url"),
       Ordered::text(url),
@@ -600,25 +628,28 @@ fn harness_servers(
       Ordered::text(agent),
     ];
 
-    // A room's own program names its place, so what it files and stops answers for its own turn rather than
-    // the main program's (docs/supervisors.md, 「A room with a program of its own」).
-    if let Some(place) = own {
-      args.extend([Ordered::text("--place"), Ordered::text(place)]);
-    }
-
-    let mut fields = vec![
-      ("type", Ordered::text("stdio")),
-      ("command", Ordered::text(program.to_string_lossy().into_owned())),
-      ("args", Ordered::List(args)),
-    ];
+    // The place the program stands in, so what the server files reads the room and the messages of the run
+    // standing there now, its own program's rather than the main one's (docs/supervisors.md, 「A room with a
+    // program of its own」).
+    let mut server_env = vec![(
+      PLACE_VARIABLE.to_owned(),
+      Ordered::text(Place::of(&ground.roots.data, place).path.to_string_lossy().into_owned()),
+    )];
 
     // The control token as the file it stands in, which the verb reads; by value only where the launch
     // holds it so.
     if let Some(file) = env.get(&file_variable(CONTROL_TOKEN)).filter(|file| !file.trim().is_empty()) {
-      fields.push(("env", Ordered::map([(file_variable(CONTROL_TOKEN), Ordered::text(file.as_str()))])));
+      server_env.push((file_variable(CONTROL_TOKEN), Ordered::text(file.as_str())));
     } else if let Some(token) = env.get(CONTROL_TOKEN).filter(|token| !token.is_empty()) {
-      fields.push(("env", Ordered::map([(CONTROL_TOKEN, Ordered::text(token.as_str()))])));
+      server_env.push((CONTROL_TOKEN.to_owned(), Ordered::text(token.as_str())));
     }
+
+    let fields = vec![
+      ("type", Ordered::text("stdio")),
+      ("command", Ordered::text(program.to_string_lossy().into_owned())),
+      ("args", Ordered::List(args)),
+      ("env", Ordered::map(server_env)),
+    ];
 
     servers.push(("agency".to_owned(), Ordered::map(fields)));
   }
@@ -697,6 +728,14 @@ pub async fn composed_system(
     .await
     .map_err(fault)?;
   let limits = Limits::of(&ground.db, agent).await?;
+  let owner = crate::outbox::Receiver::owner_for_prompt(ground.env()).await;
+  let reference = match ground.peers.gate.reference(agent, vec![]).await {
+    Ok(entries) => entries,
+    Err(why) => {
+      eprintln!("agency: the gate's reading was not handed; the chat launches without it: {why}");
+      Vec::new()
+    }
+  };
   let parts = SystemParts {
     layers,
     agent: agent.to_owned(),
@@ -705,7 +744,9 @@ pub async fn composed_system(
     discipline,
     tool_discipline,
     documents,
-    servers: harness_servers(ground, agent, None, &limits, &[])
+    owner,
+    reference,
+    servers: harness_servers(ground, agent, agent, &limits, &[])
       .entries()
       .into_iter()
       .flatten()
@@ -752,6 +793,7 @@ pub async fn chat_run(
   let reasoning = reasoning_of(ground, agent).await?;
   let named = launch.model.map(str::trim).filter(|model| !model.is_empty());
   let mut held_thinking = None;
+  let mut held_budget = None;
   let mut advisor = None;
   let (model, effort, tier) = match named {
     // A model the caller named belongs to the provider it named beside it, which this line does not
@@ -763,7 +805,7 @@ pub async fn chat_run(
       let road = crate::supervisors::named(&ground.db, agent)
         .await
         .map_err(|why| fault(why.detail))?
-        .and_then(|held| held.road)
+        .and_then(|held| held.road())
         .ok_or_else(|| fault(format!("{agent} names no road to go out on")))?;
       let effort = if road.provider == CLAUDE {
         effort_of(ground, machine, CLAUDE, &road.model, road.effort.as_deref(), Some(&reasoning))
@@ -774,6 +816,7 @@ pub async fn chat_run(
       };
 
       held_thinking = road.thinks();
+      held_budget = road.thinking_budget;
       advisor = road.advisor_taken();
 
       (road.model, effort, None)
@@ -800,7 +843,6 @@ pub async fn chat_run(
   if !launch.ping {
     env.insert("BMO_TURN_CHAT".to_owned(), launch.chat_id.to_string());
     env.insert("BMO_TURN_AGENT".to_owned(), agent.to_owned());
-    env.insert("BMO_TURN_PRIVILEGED".to_owned(), if launch.privileged { "1" } else { "0" }.to_owned());
 
     if let Some(via) = launch.via {
       env.insert("BMO_TURN_VIA".to_owned(), via.to_owned());
@@ -809,6 +851,8 @@ pub async fn chat_run(
 
   if !thinking {
     env.insert("MAX_THINKING_TOKENS".to_owned(), "0".to_owned());
+  } else if let Some(budget) = held_budget {
+    env.insert("MAX_THINKING_TOKENS".to_owned(), budget.to_string());
   }
 
   Ok(ChatRun {
@@ -820,6 +864,7 @@ pub async fn chat_run(
     tier,
     reasoning,
     thinking,
+    thinking_budget: held_budget,
     advisor,
     system_path,
     system_hash,
@@ -954,8 +999,13 @@ pub async fn compose_prepared(
     ..Holds::of_line(LINE)
   };
   let settings = write_place_settings(&place.path, serde_json::Map::new(), &status_root(ground), holds)?;
-  let mut env =
-    command_env(&run.env, login.as_ref(), &Runs::of_place(&trees.data, &place.path), run.thinking)?;
+  let mut env = command_env(
+    &run.env,
+    login.as_ref(),
+    &Runs::of_place(&trees.data, &place.path),
+    run.thinking,
+    run.thinking_budget,
+  )?;
 
   env.insert(
     "BMO_TURN_MESSAGES".to_owned(),
@@ -1037,6 +1087,7 @@ pub fn gate_run(
       level: Some(effort),
     },
     thinking,
+    thinking_budget: None,
     system_path,
     system_hash: digest,
     system_parts: None,
@@ -1267,6 +1318,8 @@ pub struct StandIn<'a> {
   pub host_commands: bool,
   pub reasoning: RunReasoning<'a>,
   pub thinking: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub thinking_budget: Option<i64>,
   pub answer_shape: &'a str,
   pub cwd: &'a str,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -1312,6 +1365,7 @@ impl ChatRun {
         effort: self.reasoning.level.as_deref(),
       },
       thinking: self.thinking,
+      thinking_budget: self.thinking_budget,
       answer_shape: "text",
       cwd: &self.cwd,
       env: None,
@@ -1335,6 +1389,8 @@ struct Prefix<'a> {
   model: &'a str,
   effort: &'a str,
   thinking: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  thinking_budget: Option<i64>,
   host_commands: bool,
   system: Option<String>,
   tools_shown: &'a str,
@@ -1357,6 +1413,7 @@ pub fn prefix(run: &ChatRun, mode: &str) -> String {
     model: &run.model,
     effort: &run.effort,
     thinking: run.thinking,
+    thinking_budget: run.thinking_budget,
     host_commands: run.fold,
     system: file(&run.system_path),
     tools_shown: &run.tools_shown,
@@ -1503,7 +1560,7 @@ pub async fn compose_stand_in(
         mcp: Some(&run.mcp_config),
         compact_at,
       };
-      let command = inbox_command(ground, machine, provider, &run.agent, &laid, &env)?;
+      let command = inbox_command(ground, machine, provider, &run.place, &run.agent, &laid, &env)?;
 
       Ok(ComposedTurn {
         given: Some(serde_json::json!({ "prompt": run.prompt })),
@@ -1547,6 +1604,7 @@ pub async fn compose_stand_in(
       let worker = sent_run.worker.as_deref();
       let on = OnGateway {
         agent: &sent_run.agent,
+        place: &sent_run.place,
         model: &step.model,
         effort: &step.effort,
         cwd: &cwd,
@@ -1562,6 +1620,7 @@ pub async fn compose_stand_in(
           .and_then(|profile| profile.prefix_role.as_deref()),
         card_terms: sent_run.cards.terms.clone(),
         thinking,
+        thinking_budget: step.thinking_budget,
         claude_effort,
         backend_effort,
         compact_at: worker.and_then(|worker| worker.compact_at),
@@ -1579,6 +1638,7 @@ pub async fn compose_stand_in(
               model: name.to_owned(),
               effort: effort.to_owned(),
               thinking,
+              thinking_budget: step.thinking_budget,
               advisor: None,
               ..worker.clone()
             };
@@ -1645,7 +1705,7 @@ pub async fn compose_stand_in(
         (true, true, Some(instead)) => instead.to_owned(),
         _ => run.prompt.clone(),
       };
-      let place = Place::of(&ground.roots.data, &run.agent);
+      let place = Place::of(&ground.roots.data, &run.place);
       // A role's run on the worker line stands on the line whole, its settings and their hooks among it.
       let worker = run.worker.as_deref();
       let holds = Holds {
@@ -1674,6 +1734,7 @@ pub async fn compose_stand_in(
             model: step.model.clone(),
             effort: step.effort.clone(),
             thinking: step.thinking,
+            thinking_budget: step.thinking_budget,
             resume: resume.clone(),
             ..run.clone()
           };
@@ -1682,7 +1743,7 @@ pub async fn compose_stand_in(
         }
       };
       let runs = Runs::of_place(&ground.roots.data, &place.path);
-      let mut handed = command_env(&run.env, login, &runs, step.thinking)?;
+      let mut handed = command_env(&run.env, login, &runs, step.thinking, step.thinking_budget)?;
 
       // A role's run compacts inside a turn at its seat's threshold (docs/sessions.md, 「Session compaction」).
       if let Some(threshold) = worker.and_then(|worker| worker.compact_at) {
@@ -1720,12 +1781,14 @@ pub async fn compose_stand_in(
 }
 
 /// The command a provider's pane program stands on for a turn: the program and the harness its declaration
-/// names, and the overlay the run's own words compose. The turn's environment is left as it was handed in, so
-/// no key a program reads reaches the run the turn is written down as.
+/// names, and the overlay the run's own words compose. The program stands in the place its key names and is
+/// told which agent it runs for, which differ where a room keeps a program of its own. The turn's environment
+/// is left as it was handed in, so no key a program reads reaches the run the turn is written down as.
 pub fn inbox_command(
   ground: &Ground,
   machine: &Machine,
   provider: &str,
+  place: &str,
   agent: &str,
   run: &Composed<'_>,
   env: &BTreeMap<String, String>,
@@ -1745,7 +1808,7 @@ pub fn inbox_command(
     .dsh
     .clone()
     .ok_or_else(|| fault(format!("{provider} names no harness program")))?;
-  let place = Place::of(&ground.roots.data, agent);
+  let stands = Place::of(&ground.roots.data, place);
 
-  resident_command(ground, machine, provider, &program, &dsh, &place.path, agent, run, env)
+  resident_command(ground, machine, provider, &program, &dsh, &stands.path, agent, run, env)
 }

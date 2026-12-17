@@ -69,6 +69,7 @@
     "job.created",
     "job.changed",
     "job.ended",
+    "job.moment",
     "road-walked",
     "supply.changed",
     "background-work.created",
@@ -115,6 +116,21 @@
       "name": "executions"
     },
     {
+      "name": "job-hooks"
+    },
+    {
+      "name": "turn-waits"
+    },
+    {
+      "name": "tool-calls"
+    },
+    {
+      "name": "asides"
+    },
+    {
+      "name": "supply-choices"
+    },
+    {
       "name": "background-work"
     },
     {
@@ -146,6 +162,9 @@
     },
     {
       "name": "item-states"
+    },
+    {
+      "name": "pipelines"
     },
     {
       "name": "workspaces"
@@ -995,7 +1014,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "A session's state: provider, model, place, holder, why the prefix changed, its agent's tier and the fold ratio for its provider at that tier. A room's answers from its start, before its first turn, at generation 0.",
+        "summary": "A session's state: provider, model, place, holder, why the prefix changed, its agent's tier and the fold ratio for its provider at that tier, and the turn it carries now. A room's answers from its start, before its first turn, at generation 0.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -1052,11 +1071,15 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/JobPipelineUnanswered"
           }
         },
         "x-codes": [
           "unauthorized",
-          "not-found"
+          "not-found",
+          "job-pipeline-unanswered"
         ],
         "parameters": [
           {
@@ -2023,7 +2046,7 @@
         "tags": [
           "log-lines"
         ],
-        "summary": "Log lines across runs: by run, job or agent, kinds, before or after.",
+        "summary": "Log lines across runs: by run, job or agent, kinds, stage, before or after.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -2059,6 +2082,15 @@
             "schema": {
               "type": "integer",
               "description": ""
+            }
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "only the lines of this stage of the job's plan, counted from 1"
             }
           },
           {
@@ -2353,7 +2385,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
+              "type": "string",
               "description": ""
             }
           }
@@ -2371,7 +2403,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Execution"
+                  "$ref": "#/components/schemas/ExecutionChanged"
                 }
               }
             }
@@ -2379,12 +2411,16 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
         },
         "x-codes": [
           "unauthorized",
+          "bad-request",
           "not-found"
         ],
         "parameters": [
@@ -2393,7 +2429,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
+              "type": "string",
               "description": ""
             }
           }
@@ -2404,6 +2440,263 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ExecutionChange"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jobs/{jobId}/carried": {
+      "get": {
+        "operationId": "getJobCarried",
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Whether the job pipeline carries a turn of the job now.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCarried"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request"
+        ],
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": ""
+            }
+          }
+        ]
+      }
+    },
+    "/job-hooks": {
+      "post": {
+        "operationId": "createJobHooks",
+        "tags": [
+          "job-hooks"
+        ],
+        "summary": "Ask the job pipeline at one of its hook points.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobHookAnswered"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-found",
+          "service-unavailable"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobHookAsk"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/turn-waits": {
+      "get": {
+        "operationId": "listTurnWaits",
+        "tags": [
+          "turn-waits"
+        ],
+        "summary": "What each run's turn waits on.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnWaitList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "x-codes": [
+          "unauthorized"
+        ]
+      }
+    },
+    "/tool-calls": {
+      "post": {
+        "operationId": "createToolCalls",
+        "tags": [
+          "tool-calls"
+        ],
+        "summary": "Call one tool under a worker session of a job's run.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolCalled"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/NoTools"
+          },
+          "502": {
+            "$ref": "#/components/responses/ToolHostUnreached"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "no-tools",
+          "tool-host-unreached"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolCallAsk"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/asides": {
+      "post": {
+        "operationId": "createAsides",
+        "tags": [
+          "asides"
+        ],
+        "summary": "Offer words to a run's working turn.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsideTaken"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/NotListening"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-listening"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AsideAsk"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/supply-choices/{agentName}": {
+      "put": {
+        "operationId": "putSupplyChoice",
+        "tags": [
+          "supply-choices"
+        ],
+        "summary": "Keep the supply a run was chosen.",
+        "responses": {
+          "204": {
+            "description": "Answered."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request"
+        ],
+        "parameters": [
+          {
+            "name": "agentName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": ""
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyChoice"
               }
             }
           }
@@ -3857,6 +4150,17 @@
         },
         "x-codes": [
           "unauthorized"
+        ],
+        "parameters": [
+          {
+            "name": "owned",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true for only the accounts the caller holds owner on in the account service's relations"
+            }
+          }
         ]
       },
       "patch": {
@@ -4060,7 +4364,7 @@
         "tags": [
           "assignments-and-jobs"
         ],
-        "summary": "File an item in the job service for the turn an agent is carrying now: its room as the item's scope, the repository it names as its assigneeName, ordered-by its own name, and asked-by=owner where every message of that turn is the owner's.",
+        "summary": "File an item in the job service as a supervisor asks: the room the request names as the item's scope, the repository it names as its assigneeName, ordered-by its own name, its supervisor's account as its account, and raised as that person's own word, so it opens at once.",
         "responses": {
           "201": {
             "description": "Answered.",
@@ -4078,9 +4382,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "409": {
-            "$ref": "#/components/responses/NoTurn"
-          },
           "404": {
             "$ref": "#/components/responses/UnknownRepository"
           },
@@ -4094,7 +4395,6 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
-          "no-turn",
           "unknown-repository",
           "agent-unnamed",
           "unknown-agent",
@@ -4121,7 +4421,7 @@
         "tags": [
           "assignments-and-jobs"
         ],
-        "summary": "Put a further instruction on an item filed already: its background and goal rewritten and this turn's messages added to its conversation, in one save.",
+        "summary": "Put a further instruction on an item filed already: its background and goal rewritten and the messages the request names added to its conversation, in one save.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -4139,11 +4439,11 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "409": {
-            "$ref": "#/components/responses/NoTurn"
-          },
           "422": {
             "$ref": "#/components/responses/NoItem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "502": {
             "$ref": "#/components/responses/UpstreamFailed"
@@ -4152,7 +4452,6 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
-          "no-turn",
           "no-item",
           "conflict",
           "upstream-failed"
@@ -4221,7 +4520,7 @@
         "tags": [
           "assignments-and-jobs"
         ],
-        "summary": "Stop a job, by its id or by its item, for the turn an agent is carrying now, only where every message of that turn is the owner's: its turn asked to end first, and the job answered once that turn has ended, however long that takes.",
+        "summary": "Stop a job, by its id or by its item, as a supervisor asks: its turn asked to end first, and the job answered once that turn has ended, however long that takes.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -4239,18 +4538,16 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "409": {
-            "$ref": "#/components/responses/NoTurn"
-          },
           "404": {
             "$ref": "#/components/responses/NoJob"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         },
         "x-codes": [
           "unauthorized",
           "bad-request",
-          "no-turn",
-          "not-owner",
           "no-job",
           "conflict"
         ],
@@ -4266,13 +4563,366 @@
         }
       }
     },
+    "/pipelines": {
+      "get": {
+        "operationId": "listPipelines",
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "The job pipelines that stand, each with its latest version, and the name of the one a job runs where its item names none.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/JobPipelineUnanswered"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "job-pipeline-unanswered"
+        ]
+      },
+      "post": {
+        "operationId": "createPipelines",
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "Define a job pipeline as a graph of nodes and edges: checked before it is written, and refused with the node or edge and the reason where it cannot be run.",
+        "responses": {
+          "201": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/PipelineExists"
+          },
+          "503": {
+            "$ref": "#/components/responses/JobPipelineUnanswered"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "pipeline-invalid",
+          "pipeline-exists",
+          "job-pipeline-unanswered"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pipelines/{name}": {
+      "get": {
+        "operationId": "readPipelinesByName",
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "One pipeline's definition, its latest version or the one asked for, with every version it was written as.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NoPipeline"
+          },
+          "503": {
+            "$ref": "#/components/responses/JobPipelineUnanswered"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "no-pipeline",
+          "job-pipeline-unanswered"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the pipeline's name"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "the version to read; the latest where none is given"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "changePipelinesByName",
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "Write a pipeline's next version, checked as a new one is. A job already running keeps the version it began on.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NoPipeline"
+          },
+          "503": {
+            "$ref": "#/components/responses/JobPipelineUnanswered"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "pipeline-invalid",
+          "no-pipeline",
+          "job-pipeline-unanswered"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the pipeline's name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineChange"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deletePipelinesByName",
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "Remove a pipeline: its versions stay, and a job already running on one runs on it to its end. Refused for the default pipeline and for one an unfinished job runs on.",
+        "responses": {
+          "204": {
+            "description": "Answered."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NoPipeline"
+          },
+          "409": {
+            "$ref": "#/components/responses/DefaultPipeline"
+          },
+          "503": {
+            "$ref": "#/components/responses/JobPipelineUnanswered"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "no-pipeline",
+          "default-pipeline",
+          "pipeline-in-use",
+          "job-pipeline-unanswered"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the pipeline's name"
+            }
+          }
+        ]
+      }
+    },
+    "/pipeline-default": {
+      "put": {
+        "operationId": "putPipelineDefault",
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "Name the pipeline a job runs where its item names none; a pipeline that stands.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineDefaultChange"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NoPipeline"
+          },
+          "503": {
+            "$ref": "#/components/responses/JobPipelineUnanswered"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "no-pipeline",
+          "job-pipeline-unanswered"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineDefaultChange"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/job-moves": {
+      "post": {
+        "operationId": "createJobMoves",
+        "tags": [
+          "assignments-and-jobs"
+        ],
+        "summary": "Change the seat one stage of a starting, running or reviewing job runs on, by the job's id or by its item, as a supervisor asks: the agent or the model the stage names is judged as a launch judges it, and the job's own record of its stages' seats and the item's labels naming them are rewritten, so the stage's next turn goes out on it.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobMoved"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NoJob"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnknownAgent"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamFailed"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "no-job",
+          "conflict",
+          "stage-passed",
+          "no-seats",
+          "unknown-agent",
+          "seat-refused",
+          "agent-ambiguous",
+          "wrong-role",
+          "agent-names-no-road",
+          "agent-elsewhere",
+          "no-candidate",
+          "upstream-failed"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobMoveAsk"
+              }
+            }
+          }
+        }
+      }
+    },
     "/job-reviews": {
       "post": {
         "operationId": "createJobReviews",
         "tags": [
           "assignments-and-jobs"
         ],
-        "summary": "Examine a job's report under review, for the turn an agent is carrying now: ask the worker, send the work back, pass the check due, or put the work to the owner once it was sent back as often as the review's ceiling.",
+        "summary": "Examine a job's report under review, as a supervisor asks: ask the worker, send the work back, pass the check due, or put the work to the owner once it was sent back as often as the review's ceiling.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -4290,14 +4940,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "409": {
-            "$ref": "#/components/responses/NoTurn"
-          },
           "404": {
             "$ref": "#/components/responses/NoJob"
           },
           "422": {
             "$ref": "#/components/responses/NotReviewing"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "502": {
             "$ref": "#/components/responses/UpstreamFailed"
@@ -4306,7 +4956,6 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
-          "no-turn",
           "no-job",
           "not-reviewing",
           "awaits-owner",
@@ -4748,6 +5397,15 @@
             "schema": {
               "type": "string",
               "description": ""
+            }
+          },
+          {
+            "name": "owned",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true for only the accounts the caller holds owner on in the account service's relations"
             }
           }
         ]
@@ -6656,7 +7314,7 @@
         "tags": [
           "assignments"
         ],
-        "summary": "Say, from a running job, that the step its turn works is done, naming the checks owed once the change is live: kept with where each checkout the job holds stands, for the turn's end to take, and refused while a checkout holds files no commit took. Asked with the control token, or with the job's own session token.",
+        "summary": "Say, from a running job, that the step its turn works is done, naming the checks owed once the change is live: kept with where each checkout the job holds stands, for the turn's end to take, and refused while a checkout holds files no commit took. Asked with the control token or a unit's key, or with the job's own session token.",
         "responses": {
           "201": {
             "description": "Answered.",
@@ -6707,7 +7365,7 @@
         "tags": [
           "assignments"
         ],
-        "summary": "Lend a running job a free checkout of another repository on its own machine, held in the job's name until the job no longer runs. Asked with the control token, or with the job's own session token.",
+        "summary": "Lend a running job a free checkout of another repository on its own machine, held in the job's name until the job no longer runs. Asked with the control token or a unit's key, or with the job's own session token.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -7101,7 +7759,8 @@
           "agent-ambiguous",
           "agent-busy",
           "no-candidate",
-          "unknown-role"
+          "unknown-role",
+          "nothing-to-resume"
         ],
         "requestBody": {
           "required": true,
@@ -7741,7 +8400,7 @@
         "tags": [
           "supervisors"
         ],
-        "summary": "Every supervisor the caller reaches, each with the account that owns it.",
+        "summary": "Every supervisor the caller reaches, each with the account that owns it. A run's session token takes it.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -7826,7 +8485,7 @@
         "tags": [
           "supervisors"
         ],
-        "summary": "One supervisor: its road, warming, threshold, gates, voice.",
+        "summary": "One supervisor: its road, warming, threshold, gates, voice. A run's session token takes it.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -8344,6 +9003,61 @@
             }
           }
         }
+      }
+    },
+    "/supervisors/{supervisorName}/roads/{position}/use": {
+      "post": {
+        "operationId": "useSupervisorRoad",
+        "tags": [
+          "supervisors"
+        ],
+        "summary": "Run a supervisor on one road of its list now, the list's order unchanged.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Supervisor"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "bad-request"
+        ],
+        "parameters": [
+          {
+            "name": "supervisorName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": ""
+            }
+          },
+          {
+            "name": "position",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "the road's position, counted from 0"
+            }
+          }
+        ]
       }
     },
     "/relays": {
@@ -9008,7 +9722,7 @@
         "tags": [
           "roles"
         ],
-        "summary": "Every role, every bundle a role may give and every line a role may name.",
+        "summary": "Every role, every bundle a role may give and every line a role may name. A run's session token takes it.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -9118,7 +9832,7 @@
         "tags": [
           "roles"
         ],
-        "summary": "One role, with how many of its runs go and wait.",
+        "summary": "One role, with how many of its runs go and wait. A run's session token takes it.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -9380,7 +10094,7 @@
         "tags": [
           "roles"
         ],
-        "summary": "Every agent of every role the caller reaches, by role and name, or one role's.",
+        "summary": "Every agent of every role the caller reaches, by role and name, or one role's. A run's session token takes it.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -9756,6 +10470,7 @@
           "road-choice-withheld",
           "road-not-supplied",
           "declared-fixed",
+          "project-use-off",
           "access-unchecked"
         ],
         "parameters": [
@@ -10024,7 +10739,7 @@
         "tags": [
           "roles"
         ],
-        "summary": "The declarations of a unit, or of the platform where none is named.",
+        "summary": "The declarations of a unit, of the platform where none is named, or of a service.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -10064,6 +10779,15 @@
               "type": "integer",
               "description": "the unit whose declarations are read; none for the platform's"
             }
+          },
+          {
+            "name": "declaredBy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "the service whose declarations are read, by the platform's own call alone"
+            }
           }
         ]
       },
@@ -10072,7 +10796,7 @@
         "tags": [
           "roles"
         ],
-        "summary": "Declare an agent for a unit's people or the platform's.",
+        "summary": "Declare an agent for a unit's people or the platform's, or for a service that brings it.",
         "responses": {
           "201": {
             "description": "Answered.",
@@ -10180,7 +10904,7 @@
         "tags": [
           "roles"
         ],
-        "summary": "Remove a declaration; the agents given of it stand on as their people's own.",
+        "summary": "Remove a declaration; the agents given of it stand on as their people's own, or go with it where a service brought it.",
         "responses": {
           "204": {
             "description": "Answered."
@@ -10194,6 +10918,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "422": {
             "$ref": "#/components/responses/AccessUnchecked"
           }
@@ -10202,6 +10929,7 @@
           "unauthorized",
           "not-found",
           "forbidden",
+          "conflict",
           "access-unchecked"
         ],
         "parameters": [
@@ -10215,6 +10943,76 @@
             }
           }
         ]
+      }
+    },
+    "/declarations/{declarationName}/seats": {
+      "post": {
+        "operationId": "createDeclarationSeat",
+        "tags": [
+          "roles"
+        ],
+        "summary": "Give a service's declaration a seat for an account, answering the seat already there where one stands.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAgent"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAgent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "unprocessable-entity",
+          "forbidden"
+        ],
+        "parameters": [
+          {
+            "name": "declarationName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": ""
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeclarationSeatAsk"
+              }
+            }
+          }
+        }
       }
     },
     "/withheld-models": {
@@ -10315,6 +11113,46 @@
       }
     },
     "/role-agents/{agentName}": {
+      "get": {
+        "operationId": "getRoleAgent",
+        "tags": [
+          "roles"
+        ],
+        "summary": "One agent of a role. A run's session token takes it.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAgent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found"
+        ],
+        "parameters": [
+          {
+            "name": "agentName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": ""
+            }
+          }
+        ]
+      },
       "patch": {
         "operationId": "changeRoleAgent",
         "tags": [
@@ -10354,7 +11192,8 @@
           "unprocessable-entity",
           "label-taken",
           "unit-holds-no-seat",
-          "declared-fixed"
+          "declared-fixed",
+          "project-use-off"
         ],
         "parameters": [
           {
@@ -10414,6 +11253,81 @@
             }
           }
         ]
+      }
+    },
+    "/role-agents/{agentName}/copies": {
+      "post": {
+        "operationId": "copyRoleAgent",
+        "tags": [
+          "roles"
+        ],
+        "summary": "Copy a seat into a place under its owner, answering the copy already there where one stands.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAgent"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAgent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/LabelTaken"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "unprocessable-entity",
+          "forbidden",
+          "label-taken",
+          "project-use-off"
+        ],
+        "parameters": [
+          {
+            "name": "agentName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": ""
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleAgentCopyAsk"
+              }
+            }
+          }
+        }
       }
     },
     "/role-agents/{agentName}/roads": {
@@ -10681,7 +11595,7 @@
         "tags": [
           "repositories"
         ],
-        "summary": "Every repository the caller reaches.",
+        "summary": "Every repository the caller reaches. A run's session token takes it.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -10780,7 +11694,7 @@
         "tags": [
           "repositories"
         ],
-        "summary": "One repository: checkouts, node, prefix documents, preamble, rules, pin.",
+        "summary": "One repository: checkouts, node, prefix documents, preamble, rules, pin. A run's session token takes it.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -10820,7 +11734,7 @@
         "tags": [
           "repositories"
         ],
-        "summary": "Change a repository: fields, checkouts, node placement, pin, sampling.",
+        "summary": "Change a repository: fields, checkouts, node placement, pin, sampling. A run's session token takes it.",
         "responses": {
           "200": {
             "description": "Answered.",
@@ -11003,6 +11917,106 @@
             "schema": {
               "type": "string",
               "description": "the account"
+            }
+          }
+        ]
+      }
+    },
+    "/run-ground/{worker}": {
+      "get": {
+        "operationId": "getRunGround",
+        "tags": [
+          "person-ground"
+        ],
+        "summary": "The ground the job running now on a worker stands on: its acting account's ground, then the worker's own work folder and its workbench folder.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGround"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NoRunningJob"
+          },
+          "422": {
+            "$ref": "#/components/responses/NoOwner"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "no-running-job",
+          "no-owner"
+        ],
+        "parameters": [
+          {
+            "name": "worker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the worker the job runs on"
+            }
+          }
+        ]
+      }
+    },
+    "/unit-ground/{unit}": {
+      "get": {
+        "operationId": "getUnitGround",
+        "tags": [
+          "person-ground"
+        ],
+        "summary": "An organisation unit's own ground as agency keeps it: each of its agents' work folder.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnitGround"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden"
+        ],
+        "parameters": [
+          {
+            "name": "unit",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "the unit"
             }
           }
         ]
@@ -13579,6 +14593,9 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
             "$ref": "#/components/responses/UnknownRole"
           }
@@ -13586,6 +14603,7 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
+          "forbidden",
           "unknown-role",
           "unprocessable-entity"
         ],
@@ -13641,8 +14659,67 @@
               "type": "string",
               "description": "the owner whose holds are given back"
             }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "the words each request and reservation given back is kept with"
+            }
           }
         ]
+      }
+    },
+    "/slot-judgements": {
+      "post": {
+        "operationId": "judgeSlotRequest",
+        "tags": [
+          "slots"
+        ],
+        "summary": "Whether a slot asked so would wait at its first ask; nothing is written.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlotJudgement"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnknownRole"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "unknown-role",
+          "unprocessable-entity"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlotRequestAsk"
+              }
+            }
+          }
+        }
       }
     },
     "/slot-requests/{token}": {
@@ -14447,6 +15524,18 @@
             "type": "boolean",
             "description": "Whether a supervisor's or a room's session was opened without the handoff it was owed, until a turn begun\nafter that has answered on it.",
             "default": false
+          },
+          "turnGoing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnGoing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The turn the session carries as this member is read, none while it carries none. A listing does not say it.",
+            "default": null
           }
         },
         "required": [
@@ -14465,7 +15554,8 @@
           "foldsItself",
           "supervisor",
           "role",
-          "handoffLost"
+          "handoffLost",
+          "turnGoing"
         ],
         "description": "Session:"
       },
@@ -14478,6 +15568,23 @@
           "conversation"
         ],
         "description": "One of the values the API accepts."
+      },
+      "TurnGoing": {
+        "type": "object",
+        "properties": {
+          "turnId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "run": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "turnId",
+          "run"
+        ],
+        "description": "The turn a session carries now: its id and the run it goes out as."
       },
       "SessionStart": {
         "type": "object",
@@ -14545,6 +15652,52 @@
               "null"
             ],
             "description": "The words a turn goes out with where the session `continues` names cannot be resumed; needs `continues`."
+          },
+          "continuesPrefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of the command the session `continues` names last went out under; needs `continues`."
+          },
+          "fresh": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a start naming no session opens a new one rather than the one its agent kept."
+          },
+          "road": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoadParts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The parts of its road the caller resolved for the session's turns, in place of the role's order's."
+          },
+          "bindSlot": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "False where the slot the start names stays unbound, so its lease outlives the session."
+          },
+          "composed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True where a role's start is its caller's own composition: no slot and no seat is laid on it, the session\ngoes by the agent it names and its road is the body's own; the control token's holder's alone."
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The effort a composed start's turns go out at."
           },
           "labels": {
             "type": [
@@ -14647,6 +15800,42 @@
           "scope"
         ],
         "description": "The body that starts a session: the agent, the scope, the room and the options, with the older\ntop-level names read where the options name none."
+      },
+      "RoadParts": {
+        "type": "object",
+        "properties": {
+          "answerTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thinking": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "accounts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "The parts of a road a role's session's caller resolved: its answer ceiling, whether it thinks, the most its\nthinking may spend, and the accounts its turn walks, in order."
       },
       "CardPool": {
         "type": "object",
@@ -14880,6 +16069,10 @@
             "description": "The program's own session the turn answered on, where its road reads one; a later start names it as\n`continues`.",
             "default": null
           },
+          "end": {
+            "description": "A send's ended turn whole, as `turn.ended` carries it plus the command's `prefix`; null while the turn runs\nand on a progress read or an interrupt.",
+            "default": null
+          },
           "text": {
             "type": "array",
             "items": true
@@ -14910,6 +16103,7 @@
           "answer",
           "answers",
           "harnessSession",
+          "end",
           "text",
           "waiting"
         ],
@@ -15026,12 +16220,6 @@
               "null"
             ]
           },
-          "privileged": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "answers": {
             "type": [
               "array",
@@ -15118,7 +16306,14 @@
               "null"
             ]
           },
-          "variables": true
+          "variables": true,
+          "orderer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The supervisor the run works for, whose own variables its program holds; the control token's holder alone."
+          }
         },
         "required": [
           "prompt"
@@ -15811,6 +17006,15 @@
             ],
             "format": "int64"
           },
+          "stage": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The stage of the job's plan the line was written under, counted from 1; null for a line of no stage.",
+            "default": null
+          },
           "agentName": {
             "type": "string"
           },
@@ -15860,6 +17064,7 @@
           "id",
           "runId",
           "jobId",
+          "stage",
           "agentName",
           "kind",
           "text",
@@ -16081,9 +17286,547 @@
         ],
         "description": "A run's runner as a launch names it."
       },
+      "ExecutionChanged": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "cancelled",
+          "dropped"
+        ],
+        "description": "What a change of an execution came to: whether it was cancelled, or else the names whose cancellations\nwere taken back."
+      },
       "ExecutionChange": {
         "type": "object",
-        "description": "The body that cancels an execution or takes the cancel back, which reads nothing."
+        "properties": {
+          "cancelled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "description": "The body that cancels an execution where `cancelled` is true, and takes the cancel back where it is not."
+      },
+      "JobCarried": {
+        "type": "object",
+        "properties": {
+          "carried": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "carried"
+        ],
+        "description": "Whether the job pipeline carries a turn of a job now."
+      },
+      "JobHookAnswered": {
+        "type": "object",
+        "properties": {
+          "answer": true
+        },
+        "required": [
+          "answer"
+        ],
+        "description": "What the pipeline answers an ask of its hook point."
+      },
+      "JobHookAsk": {
+        "type": "object",
+        "properties": {
+          "point": {
+            "type": "string"
+          },
+          "ask": true
+        },
+        "required": [
+          "point",
+          "ask"
+        ],
+        "description": "One ask of a job pipeline's hook point, as agency posts it to the address registered there."
+      },
+      "TurnWaitList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TurnWait"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "description": "The runs something waits for, as agency's process reads them now."
+      },
+      "TurnWait": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "holding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which part holds the run: `work` where its program rests on its own background work, `command` where its\nturn waits on shell commands alone, none where neither does."
+          },
+          "parked": {
+            "type": "boolean"
+          },
+          "inCommand": {
+            "type": "boolean"
+          },
+          "restingSince": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the present rest began."
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnWaitAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The question of its own the turn was last seen waiting on."
+          },
+          "logs": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TurnWaitLog"
+            },
+            "description": "What the rest's watch last read of each background command's log, by the command's task."
+          },
+          "rests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TurnWaitRest"
+            },
+            "description": "The shell commands the run rests on, oldest first."
+          },
+          "commandTurn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnWaitCommands"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shell commands the run's turn stands in."
+          }
+        },
+        "required": [
+          "run",
+          "holding",
+          "parked",
+          "inCommand",
+          "restingSince",
+          "answer",
+          "logs",
+          "rests",
+          "commandTurn"
+        ],
+        "description": "What one run's turn waits on, as agency's watches read it."
+      },
+      "TurnWaitAnswer": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "question",
+          "since"
+        ],
+        "description": "The question a turn waits on, and when its call was first seen waiting."
+      },
+      "TurnWaitLog": {
+        "type": "object",
+        "properties": {
+          "wroteAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "failed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "wroteAt",
+          "passed",
+          "failed"
+        ],
+        "description": "What a background command's log said: when it last grew, and what its runner counted where it prints counts."
+      },
+      "TurnWaitRest": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "task",
+          "command",
+          "description",
+          "at"
+        ],
+        "description": "One shell command a resting round waits on, moved into the background at `at`."
+      },
+      "TurnWaitCommands": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TurnWaitCommand"
+            }
+          }
+        },
+        "required": [
+          "since",
+          "commands"
+        ],
+        "description": "The shell commands a turn holds open, and when the oldest of them was made."
+      },
+      "TurnWaitCommand": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "description",
+          "at"
+        ],
+        "description": "One shell command a turn holds open."
+      },
+      "ToolCalled": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ToolCallResult"
+          },
+          "spentMs": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "How long the call took, in milliseconds."
+          }
+        },
+        "required": [
+          "namespace",
+          "name",
+          "result",
+          "spentMs"
+        ],
+        "description": "A tool call made, and the result as the tool answered it."
+      },
+      "ToolCallResult": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "array",
+            "items": true
+          },
+          "isError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the tool says it failed."
+          },
+          "structuredContent": true
+        },
+        "required": [
+          "content"
+        ],
+        "additionalProperties": true,
+        "description": "A tool's result, as the tool host answered it."
+      },
+      "ToolCallAsk": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The agent the run works for."
+          },
+          "role": {
+            "type": "string",
+            "description": "The role the run holds, whose bundles the session's record carries."
+          },
+          "checkout": {
+            "type": "string",
+            "description": "The checkout the run works in."
+          },
+          "run": {
+            "type": "string",
+            "description": "The run's name."
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The tool's own arguments."
+          }
+        },
+        "required": [
+          "agent",
+          "role",
+          "checkout",
+          "run",
+          "namespace",
+          "name",
+          "input"
+        ],
+        "description": "The body that asks one tool called under a worker session of a job's run."
+      },
+      "AsideTaken": {
+        "type": "object",
+        "properties": {
+          "said": {
+            "$ref": "#/components/schemas/AsideSaid"
+          }
+        },
+        "required": [
+          "said"
+        ],
+        "description": "The answer of words offered to a working turn."
+      },
+      "AsideSaid": {
+        "type": "string",
+        "enum": [
+          "delivered",
+          "waiting",
+          "refused"
+        ],
+        "description": "What became of words offered to a working turn: it has them, it stands on a person's answer, or they did\nnot go in."
+      },
+      "AsideAsk": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "words"
+        ],
+        "description": "The body that offers words to a run's working turn."
+      },
+      "SupplyChoice": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "The key the run's asks of its supply are made under."
+          },
+          "account": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SupplySource"
+          },
+          "order": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The sources of the person's order, which a source that runs out hands on along."
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The units whose own supply the run may take, the nearest first."
+          },
+          "step": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The next step a money ask of the run takes."
+          },
+          "key": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The key row the run's road names, where it names one."
+          }
+        },
+        "required": [
+          "run",
+          "account",
+          "provider",
+          "model",
+          "source",
+          "order",
+          "units",
+          "step",
+          "key"
+        ],
+        "description": "The supply a run was chosen as it started, which its launch goes out on."
+      },
+      "SupplySource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "deployment"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "personal"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "owned"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "organisation"
+              },
+              "unit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "reservation": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "required": [
+              "kind",
+              "unit",
+              "reservation"
+            ]
+          }
+        ],
+        "description": "Where a run's supply comes from (docs/supply.md, 「The sources」)."
       },
       "BackgroundWorkPage": {
         "type": "object",
@@ -16852,6 +18595,16 @@
               "$ref": "#/components/schemas/CustomProviderModel"
             },
             "description": "The models a custom provider lists, each as the registry holds it; null on a built-in provider, whose models\nare read through `/provider-models`."
+          },
+          "headers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The headers every request to a custom provider's addresses carries beside its key, by name; absent on a\nbuilt-in provider (docs/providers.md, 「The form」)."
           }
         },
         "required": [
@@ -17110,6 +18863,16 @@
               "$ref": "#/components/schemas/ProviderModelEntry"
             },
             "description": "A custom provider's models, the list replaced whole."
+          },
+          "headers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "A custom provider's headers, replaced whole; an empty object takes them all away."
           }
         },
         "description": "The body that throws a provider's switch."
@@ -17200,6 +18963,16 @@
               "$ref": "#/components/schemas/ProviderModelEntry"
             },
             "default": []
+          },
+          "headers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The headers every request to its addresses carries beside its key, by name: each name letters, digits and `-`,\neach value one line and no secret; none where absent."
           },
           "enabled": {
             "type": [
@@ -17420,13 +19193,18 @@
             "description": "How many jobs its engine serves at once; null for no number of its own, or a model that is no\nregistration.",
             "default": null
           },
+          "reranker": {
+            "type": "boolean",
+            "description": "Whether it is a reranker, which the model gateway serves on its rerank route.",
+            "default": false
+          },
           "account": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "The user id the registration belongs to; null for the platform's.",
+            "description": "The user id the registration belongs to; null for the deployment's own.",
             "default": null
           },
           "unit": {
@@ -17470,6 +19248,7 @@
           "thinking",
           "languages",
           "mostRuns",
+          "reranker",
           "account",
           "unit",
           "addresses"
@@ -17621,6 +19400,13 @@
             ],
             "format": "int64",
             "description": "How many jobs its engine serves at once, a whole number from 1, or null for no number of its own. Left as it\nstands where none is named."
+          },
+          "reranker": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the registration is a reranker, which the model gateway serves on its rerank route. Left as it\nstands where none is named."
           },
           "account": {
             "type": [
@@ -18037,7 +19823,7 @@
             "items": {
               "$ref": "#/components/schemas/FallbackAccount"
             },
-            "description": "The Claude accounts the caller reads, as they are registered: a person's own alone, and the platform's on\nthe administrator's and the deployment's own calls.",
+            "description": "The Claude accounts the caller reads, as they are registered: a person's own alone, and the deployment's own on\nthe administrator's and the deployment's own calls.",
             "default": []
           },
           "personalSupply": {
@@ -18280,7 +20066,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The person it belongs to, or null for the platform's.",
+            "description": "The person it belongs to, or null for the deployment's own.",
             "default": null
           },
           "unitId": {
@@ -18298,11 +20084,6 @@
             ],
             "description": "The node a person's login stands on, or null.",
             "default": null
-          },
-          "lendable": {
-            "type": "boolean",
-            "description": "Whether the account goes out for another person's run on a platform source.",
-            "default": false
           },
           "workspace": {
             "type": [
@@ -18322,6 +20103,14 @@
             "type": "string",
             "description": "One of `none` (no login held on this machine), `standing`, `ending` or `gone`."
           },
+          "loginCommand": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The command that signs the login in again on this machine, or null where no login is held.",
+            "default": null
+          },
           "loginEndsAt": {
             "type": [
               "integer",
@@ -18329,6 +20118,35 @@
             ],
             "format": "int64",
             "description": "epoch seconds"
+          },
+          "nodeToken": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeTokenNotice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The account's token for the work nodes where it is gone, never made or near its end, else null.",
+            "default": null
+          },
+          "nodeTokenCommand": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The command that makes its token for the work nodes, or null for an account that has none.",
+            "default": null
+          },
+          "nodeTokenEndsAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the token kept apart for the work nodes ends, in epoch seconds, or null where none is held.",
+            "default": null
           },
           "onToken": {
             "type": "boolean",
@@ -18388,11 +20206,14 @@
           "basePrompt",
           "userId",
           "node",
-          "lendable",
           "workspace",
           "roads",
           "login",
+          "loginCommand",
           "loginEndsAt",
+          "nodeToken",
+          "nodeTokenCommand",
+          "nodeTokenEndsAt",
           "onToken",
           "restUntil",
           "session",
@@ -18424,6 +20245,28 @@
           }
         },
         "description": "An endpoint's model ids by the family word Claude Code picks a model by:"
+      },
+      "NodeTokenNotice": {
+        "type": "object",
+        "properties": {
+          "stands": {
+            "type": "string",
+            "description": "One of `gone`, `missing` or `ending`."
+          },
+          "endsAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "epoch seconds, or null where no end is read."
+          }
+        },
+        "required": [
+          "stands",
+          "endsAt"
+        ],
+        "description": "An account's token for the work nodes where there is something to tell of it (docs/work-nodes.md, 「The\nlogins on a node」)."
       },
       "PersonSupply": {
         "type": "object",
@@ -18524,13 +20367,6 @@
               "null"
             ],
             "description": "The base prompt the account names, `none` or null to let it go."
-          },
-          "lendable": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Whether the account goes out for another person's run on a platform source; the administrator's alone."
           },
           "unitId": {
             "type": [
@@ -18650,7 +20486,7 @@
             "items": {
               "$ref": "#/components/schemas/ConversationPiece"
             },
-            "description": "The words the item was asked in, as the filing wrote them: the pieces named, or the turn's own messages read\noff the receiver, in the order they were said. Empty where neither came.",
+            "description": "The words the item was asked in, as the filing wrote them: the pieces named, or the messages the request\nnamed, read off the receiver, in the order they were said. Empty where neither came.",
             "default": []
           },
           "raisedFrom": {
@@ -18670,7 +20506,7 @@
               "string",
               "null"
             ],
-            "description": "The sentence saying why the turn's messages could not be read; null where none was to be read or they all\ncame. The item is filed either way, with an empty conversation.",
+            "description": "The sentence saying why the messages the request named could not be read; null where none was to be read or\nthey all came. The item is filed either way, with an empty conversation.",
             "default": null
           }
         },
@@ -18717,7 +20553,7 @@
           "speakerName",
           "text"
         ],
-        "description": "One piece of an item's conversation: a word the item was asked in, with who said it and when. An item's own\nwords are three — this conversation, its background and its goal — and only the goal is ever handed to the work\n(bmo-job's `docs/api.md`, Items, 「Its three texts」)."
+        "description": "One piece of an item's conversation: a word the item was asked in, with who said it and when. An item's own\nwords are three — this conversation, its background and its goal. The goal opens every stage of the work, and\nthis conversation and the background are handed to the investigation alone\n(bmo-job's `docs/api.md`, Items, 「Its three texts」)."
       },
       "ItemFilingAsk": {
         "type": "object",
@@ -18725,12 +20561,21 @@
           "agentName": {
             "type": "string"
           },
-          "place": {
+          "room": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "The key of the place the calling program stands in, which its harness plugin was started for: a room's own\nprogram names it, so the call answers for that program's turn; left out, the supervisor's main program."
+            "format": "int64",
+            "description": "The room whose words asked for the item, read off the run standing in the place the calling program\nstands in; none where its run answers no room."
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The messages the item was asked in, in the order the receiver numbered them, read off the run standing in\nthe place the calling program stands in; empty where its run answers none."
           },
           "title": {
             "type": "string"
@@ -18746,12 +20591,19 @@
             ],
             "description": "What stands around the work; left out, the item has no background."
           },
+          "found": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was found of the work before filing it, as far as the filer looked: a fault's cause, the place, what it\nwas checked against. The investigation starts from it; left out, nothing was found."
+          },
           "conversation": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConversationPiece"
             },
-            "description": "The words the item was asked in, in the order they were said; left out, the turn's own messages stand."
+            "description": "The words the item was asked in, in the order they were said; left out, the `messages` named stand."
           },
           "queueName": {
             "type": "string"
@@ -18797,7 +20649,7 @@
           "queueName",
           "labels"
         ],
-        "description": "ItemFilingAsk: an item a supervisor files for the turn it carries now; the agent is the one its harness\nplugin was started for, and the item's room, whose words asked for it and which messages the turn answers are\nagency's to read."
+        "description": "ItemFilingAsk: an item a supervisor files; the agent is the one its harness plugin was started for, and the\nroom whose words asked for it and the messages it answers are named by the calling program's own run record."
       },
       "ItemRewritten": {
         "type": "object",
@@ -18820,6 +20672,13 @@
             ],
             "description": "What stands around the work; none where the item says nothing."
           },
+          "found": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was found of the work before it was filed, as the save left it; none where nothing was."
+          },
           "conversation": {
             "type": "array",
             "items": {
@@ -18839,7 +20698,7 @@
               "string",
               "null"
             ],
-            "description": "Where the turn's messages could not be read, why; null where they came or none was to be read."
+            "description": "Where the messages the request named could not be read, why; null where they came or none was to be read."
           },
           "owes": {
             "type": "string",
@@ -18862,12 +20721,21 @@
           "agentName": {
             "type": "string"
           },
-          "place": {
+          "room": {
             "type": [
-              "string",
+              "integer",
               "null"
             ],
-            "description": "The key of the place the calling program stands in, which its harness plugin was started for: a room's own\nprogram names it, so the call answers for that program's turn; left out, the supervisor's main program."
+            "format": "int64",
+            "description": "The room whose words this instruction was said in, read off the run standing in the place the calling\nprogram stands in; none where its run answers no room."
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The messages this instruction was said in, in the order the receiver numbered them, read off the run\nstanding in the place the calling program stands in; empty where its run answers none."
           },
           "itemId": {
             "type": "integer",
@@ -18887,12 +20755,19 @@
             ],
             "description": "What stands around the work, rewritten; left out, the background stands as it stood."
           },
+          "found": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was found of the work, rewritten; left out, what stood stands."
+          },
           "conversation": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConversationPiece"
             },
-            "description": "The pieces this instruction adds, in the order they were said; left out, the turn's own messages stand."
+            "description": "The pieces this instruction adds, in the order they were said; left out, the messages your run answers stand."
           }
         },
         "required": [
@@ -19008,6 +20883,30 @@
             ],
             "description": "What the job of it under way waits on; none where it waits on nothing, or where the answer gives no facts of\nit (docs/api.md, 「item states」)."
           },
+          "jobStalled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobStalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since when the job of it under way has made no progress, where it has made none for the stall span.",
+            "default": null
+          },
+          "jobLooping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobLooping"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The check the job of it under way keeps running again over checkouts nobody changed, where one is marked.",
+            "default": null
+          },
           "heldBy": {
             "type": [
               "string",
@@ -19036,6 +20935,8 @@
           "waitingCommits",
           "wait",
           "jobWaiting",
+          "jobStalled",
+          "jobLooping",
           "heldBy",
           "at"
         ],
@@ -19161,6 +21062,13 @@
               "null"
             ]
           },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
           "checkout": {
             "type": [
               "string",
@@ -19186,6 +21094,27 @@
               "null"
             ]
           },
+          "check": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "orderer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "owes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
           "waits": {
             "type": "array",
             "items": {
@@ -19198,13 +21127,17 @@
           "since",
           "resting",
           "seat",
+          "place",
           "checkout",
           "service",
           "question",
           "parked",
+          "check",
+          "orderer",
+          "owes",
           "waits"
         ],
-        "description": "JobWaiting: what a job under way waits on, as one kind and its facts, never as a sentence (docs/api.md,\n「assignments and jobs」, 「item states」). `for` is the kind: `background-work`, `command`, `answer`, `seat`,\n`road`, `card`, `supply` or `checkout`. `since` is the epoch milliseconds the wait began, where\nthis server reads one. The kind's own value stands under the key that names the thing it names and under no\nother: `seat` for the agent or role behind a seat, `checkout` for the repository, `service` for the card\nservice. `resting` tells a round resting on its own background work (`true`) from a turn holding its commands\nopen (`false`), and `waits` names each thing it stands on."
+        "description": "JobWaiting: what a job under way waits on, as one kind and its facts, never as a sentence (docs/api.md,\n「assignments and jobs」, 「item states」). `for` is the kind: `background-work`, `command`, `answer`, `seat`,\n`road`, `card`, `supply`, `checkout` or `review`. `since` is the epoch milliseconds the wait began; a live job\nthat is not on the model answers one for every kind. The kind's own value stands under the key that names the thing it names and under no\nother: `seat` for the agent or role behind a seat, beside `place`, the queue whose seat of a role is waited for, `checkout` for the repository, `service` for the card\nservice, `check` and `orderer` for a report before its orderer and `owes` for the turn a review owes of its\nown (`close` or `live`). `resting` tells a round resting on its own background work (`true`) from a turn holding its commands\nopen (`false`), and `waits` names each thing it stands on."
       },
       "JobWait": {
         "type": "object",
@@ -19269,6 +21202,57 @@
           "failed"
         ],
         "description": "JobWait: one thing a job under way stands on, as the record of the program that made it says: its `id` and\n`kind` (a shell, a subagent, or whatever else the program named it), the `description` its program gave it,\nthe `command` it runs, its own `since`, and, where the run says them, how far it has come (`passed`,\n`failed`) and when its log last grew (`last_wrote_at`). A runner that prints no counts is no run with nothing\nfailing, so the counts stay null."
+      },
+      "JobStalled": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "epoch milliseconds."
+          }
+        },
+        "required": [
+          "since"
+        ],
+        "description": "JobStalled: a job whose turn has made no progress for the stall span while it still works. `since` is the epoch\nmilliseconds the progress stopped; the mark clears once the turn moves or ends (docs/api.md, 「assignments and\njobs」)."
+      },
+      "JobLooping": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "epoch milliseconds."
+          },
+          "changedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "epoch milliseconds."
+          }
+        },
+        "required": [
+          "command",
+          "runs",
+          "failed",
+          "since",
+          "changedAt"
+        ],
+        "description": "JobLooping: a job whose turn holds its seat over one check failing again while no checkout it holds changed\n(docs/agent-control.md, 「A check run again over a checkout that did not change」). `command` is the check's\ncommand line before its first pipe, `runs` how many failed runs of it stand together, `failed` the cases the\nlast of them counted failed (null where its runner counts none), `since` when the first of them began and\n`changed_at` when a checkout last changed, both in epoch milliseconds. The mark clears once a checkout changes,\nthe check passes or the turn ends."
       },
       "Job": {
         "type": "object",
@@ -19410,6 +21394,30 @@
             "description": "What the job waits on, as one kind and its facts; none where it waits on nothing, or where the answer holds\nno facts of the wait (docs/api.md, 「assignments and jobs」).",
             "default": null
           },
+          "jobStalled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobStalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since when its turn has made no progress, where it has made none for the stall span while it still works\n(docs/api.md, 「assignments and jobs」).",
+            "default": null
+          },
+          "jobLooping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobLooping"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The check it keeps running again over checkouts nobody changed, where one is marked.",
+            "default": null
+          },
           "endCause": {
             "type": [
               "string",
@@ -19417,6 +21425,14 @@
             ],
             "description": "Why its turn last ended short, as a code: the engine's error kind (`rate_limit`, `overloaded`, ...), or\n`loop` for a job stopped for its loop; none where its turns ended as they should.",
             "default": null
+          },
+          "resumedFrom": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job this one took up again from the stage it stood at; none for a job launched from its\nfirst stage."
           },
           "chosenBy": {
             "anyOf": [
@@ -19470,6 +21486,8 @@
           "roads",
           "heldFor",
           "jobWaiting",
+          "jobStalled",
+          "jobLooping",
           "endCause",
           "chosenBy",
           "review",
@@ -19580,6 +21598,14 @@
             },
             "description": "The steps the job runs in order, empty for a job of one stage."
           },
+          "stageSeats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobStageSeat"
+            },
+            "description": "Every stage of the plan in its order, each with the role it runs as and the seat its turn took; empty for\na job of one stage, which runs no plan of stages (docs/job-review.md, 「Stages」).",
+            "default": []
+          },
           "stage": {
             "type": [
               "integer",
@@ -19618,6 +21644,7 @@
         },
         "required": [
           "stages",
+          "stageSeats",
           "stage",
           "round",
           "check",
@@ -19627,18 +21654,87 @@
         ],
         "description": "JobReview: where a job's review stands."
       },
+      "JobStageSeat": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The kind of stage it is: `investigation`, `implementation` or `verification`."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The role it runs as: the one its seat names, else the one the plan's stage names."
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent its turn went out on; none until its turn settled a seat."
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider of the road its turns went out on; none until its turn settled a seat."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model its turns went out on; none until its turn settled a seat."
+          },
+          "taken": {
+            "type": "boolean",
+            "description": "Whether its turn has settled a seat. False for a stage the job has not reached."
+          },
+          "part": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The part it works, where the investigation divided the work; none otherwise."
+          },
+          "partIndex": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its part's place among the parts, counted from 1; none where it works no part."
+          },
+          "parts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many parts the work was divided into; none where it was divided into none."
+          }
+        },
+        "required": [
+          "key",
+          "role",
+          "agent",
+          "provider",
+          "model",
+          "taken",
+          "part",
+          "partIndex",
+          "parts"
+        ],
+        "description": "JobStageSeat: one stage of a job's plan, as the plan's order answers it: what its turn runs as, and what it\ntook as its seat once its turn opened (docs/job-review.md, 「Stages」)."
+      },
       "JobStopAsk": {
         "type": "object",
         "properties": {
           "agentName": {
             "type": "string"
-          },
-          "place": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The key of the place the calling program stands in, which its harness plugin was started for: a room's own\nprogram names it, so the call answers for that program's turn; left out, the supervisor's main program."
           },
           "jobId": {
             "type": [
@@ -19662,7 +21758,517 @@
           "agentName",
           "reason"
         ],
-        "description": "JobStopAsk: a job a supervisor stops for the turn it carries now, by its id or by its item; the agent is the\none its harness plugin was started for, and whether the owner asked for the stop is agency's to read."
+        "description": "JobStopAsk: a job a supervisor stops, by its id or by its item; the agent is the one its harness plugin was\nstarted for."
+      },
+      "PipelineList": {
+        "type": "object",
+        "properties": {
+          "default": {
+            "type": "string"
+          },
+          "pipelines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineSummary"
+            }
+          }
+        },
+        "required": [
+          "default",
+          "pipelines"
+        ],
+        "description": "PipelineList: the pipelines that stand, and the name of the one a job runs where its item names none."
+      },
+      "PipelineSummary": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The latest version."
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "writtenBy": {
+            "type": "string"
+          },
+          "writtenAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Epoch milliseconds."
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "default",
+          "writtenBy",
+          "writtenAt"
+        ],
+        "description": "PipelineSummary: one pipeline's latest version, without its definition."
+      },
+      "PipelineRecord": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version `node` and `edge` are."
+          },
+          "default": {
+            "type": "boolean",
+            "description": "Whether the pipeline is the one a job runs where its item names none."
+          },
+          "node": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineNode"
+            }
+          },
+          "edge": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineEdge"
+            }
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineVersion"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "default",
+          "node",
+          "edge",
+          "versions"
+        ],
+        "description": "PipelineRecord: one version of a pipeline's definition, and every version it was written as."
+      },
+      "PipelineNode": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key the node's labels and the edges name it by."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name the node is shown by."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PipelineNodeKind"
+          },
+          "agent": {
+            "type": "string",
+            "description": "The role the node's run holds; empty for a node that takes the seat of the node before it or runs no turn.",
+            "default": ""
+          },
+          "instruction": {
+            "type": "string",
+            "description": "The words the node's turn works by; empty for a `tool` node.",
+            "default": ""
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PipelineTool"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tool a `tool` node calls.",
+            "default": null
+          },
+          "repeat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PipelineRepeat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the node runs once for each of; none for a node that runs once.",
+            "default": null
+          },
+          "commits": {
+            "type": "boolean",
+            "description": "Whether the node's work ends in commits; such a node runs beside no other.",
+            "default": false
+          },
+          "seat": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An agent of the deployment the node's run takes, by its key or label.",
+            "default": null
+          },
+          "declare": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PipelineAgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An agent the node declares in itself; a node names a `seat` or declares one, never both.",
+            "default": null
+          },
+          "aside": {
+            "type": "boolean",
+            "description": "Whether a `review` node stands aside: work that passes cleanly before it runs on past it, and only a report\nthat falls short is put to the orderer at it.",
+            "default": false
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "kind",
+          "agent",
+          "instruction",
+          "tool",
+          "repeat",
+          "commits",
+          "seat",
+          "declare",
+          "aside"
+        ],
+        "description": "PipelineNode: one node of a pipeline's graph."
+      },
+      "PipelineNodeKind": {
+        "type": "string",
+        "enum": [
+          "work",
+          "instruction",
+          "tool",
+          "review",
+          "check",
+          "join"
+        ],
+        "description": "What a pipeline node does (docs of the job pipeline, 「Pipelines」): works, carries out an instruction on the report\nbefore it, calls a tool, has the report before it reviewed by the orderer, rules on the work before it, or waits\nfor every branch that leads into it."
+      },
+      "PipelineTool": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": true,
+            "default": {}
+          }
+        },
+        "required": [
+          "namespace",
+          "name",
+          "input"
+        ],
+        "description": "PipelineTool: the tool a `tool` node calls, by its namespace and name as `bmo use` names it, and its input."
+      },
+      "PipelineRepeat": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "parts",
+            "description": "Once for each part the investigation divided the work into."
+          }
+        ],
+        "description": "What a pipeline node runs once for each of."
+      },
+      "PipelineAgent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "The instructions the agent takes beside its role's."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "prompt",
+          "provider",
+          "model",
+          "effort"
+        ],
+        "description": "PipelineAgent: an agent a pipeline node declares in itself, registered with the agency under the pipeline's name."
+      },
+      "PipelineEdge": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/PipelineCondition"
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most times a `fail` edge may be taken before the failed verdict goes to the supervisor as a question;\nevery edge of a loop carries one.",
+            "default": null
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "when",
+          "max"
+        ],
+        "description": "PipelineEdge: a way from one node to another, taken when the first ends as `when` says."
+      },
+      "PipelineCondition": {
+        "type": "string",
+        "enum": [
+          "always",
+          "pass",
+          "fail"
+        ],
+        "description": "When a pipeline's edge is taken: whatever the node's end, or its passed or its failed verdict."
+      },
+      "PipelineVersion": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "writtenBy": {
+            "type": "string",
+            "description": "`install` for the installation's own, else the caller that wrote it."
+          },
+          "writtenAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Epoch milliseconds."
+          }
+        },
+        "required": [
+          "version",
+          "writtenBy",
+          "writtenAt"
+        ],
+        "description": "PipelineVersion: one version a pipeline was written as."
+      },
+      "PipelineCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "node": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineNode"
+            }
+          },
+          "edge": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineEdge"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "node",
+          "edge"
+        ],
+        "description": "PipelineCreate: a pipeline's first definition."
+      },
+      "PipelineChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineNode"
+            }
+          },
+          "edge": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineEdge"
+            }
+          }
+        },
+        "required": [
+          "node",
+          "edge"
+        ],
+        "description": "PipelineChange: a pipeline's next definition, which is written as its next version."
+      },
+      "PipelineDefaultChange": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "PipelineDefaultChange: the pipeline a job runs where its item names none."
+      },
+      "JobMoved": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "itemId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stage": {
+            "type": "string",
+            "description": "The stage's key."
+          },
+          "role": {
+            "type": "string",
+            "description": "The role the stage runs as."
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent the stage now names; none where it names a model."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model the stage now names; none where it names an agent."
+          },
+          "previousAgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent the stage named before; none where it named a model or nothing."
+          },
+          "previousModel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model the stage named before; none where it named an agent or nothing."
+          },
+          "underWay": {
+            "type": "boolean",
+            "description": "Whether the stage is the one under way, whose turn at work is cut at once so the stage goes on at the new\nseat."
+          },
+          "runningWork": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the turn at work does: `graceful-resume` where a turn was cut at once and the stage goes on at the new\nseat from the words the turn went out with; left out where no turn carries the job, whose next turn goes out\non the new seat."
+          }
+        },
+        "required": [
+          "jobId",
+          "itemId",
+          "stage",
+          "role",
+          "agent",
+          "model",
+          "previousAgent",
+          "previousModel",
+          "underWay"
+        ],
+        "description": "JobMoved: what a job's stage names for its seat after a move, and what it named before."
+      },
+      "JobMoveAsk": {
+        "type": "object",
+        "properties": {
+          "agentName": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "itemId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The stage's key in the job's plan; left out, the stage under way."
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent the stage runs on from now, a key or a label of an agent of the stage's role."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model the stage runs on from now, where it names no agent."
+          }
+        },
+        "required": [
+          "agentName"
+        ],
+        "description": "JobMoveAsk: the seat of one stage of a running job changed as a supervisor asks, the job named by its id or by\nits item; the agent is the one its harness plugin was started for."
       },
       "JobReviewed": {
         "type": "object",
@@ -19747,13 +22353,6 @@
           "agentName": {
             "type": "string"
           },
-          "place": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The key of the place the calling program stands in, which its harness plugin was started for: a room's own\nprogram names it, so the call answers for that program's turn; left out, the supervisor's main program."
-          },
           "jobId": {
             "type": "integer",
             "format": "int64"
@@ -19782,7 +22381,7 @@
           "jobId",
           "action"
         ],
-        "description": "JobReviewAsk: a supervisor's move on a job's report under review, for the turn it carries now; the agent is the\none its harness plugin was started for (docs/job-review.md, 「What the orderer may do」)."
+        "description": "JobReviewAsk: a supervisor's move on a job's report under review; the agent is the one its harness plugin was\nstarted for (docs/job-review.md, 「What the orderer may do」)."
       },
       "Workspace": {
         "type": "object",
@@ -20391,7 +22990,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The person it belongs to, or null for the platform's.",
+            "description": "The person it belongs to, or null for the deployment's own.",
             "default": null
           },
           "node": {
@@ -20401,11 +23000,6 @@
             ],
             "description": "The node a person's login stands on, or null.",
             "default": null
-          },
-          "lendable": {
-            "type": "boolean",
-            "description": "Whether the account goes out for another person's run on a platform source.",
-            "default": false
           }
         },
         "required": [
@@ -20425,8 +23019,7 @@
           "models",
           "basePrompt",
           "userId",
-          "node",
-          "lendable"
+          "node"
         ],
         "description": "Account:"
       },
@@ -20959,7 +23552,7 @@
         "properties": {
           "holder": {
             "type": "string",
-            "description": "Whose rows the read stands for: `platform`, `person` or `unit`."
+            "description": "Whose rows the read stands for: `none` for the deployment's own, `person` or `unit`."
           },
           "account": {
             "type": [
@@ -21039,17 +23632,13 @@
             "format": "int64",
             "description": "Its place among its owner's credentials of its provider."
           },
-          "lendable": {
-            "type": "boolean",
-            "description": "Whether a Claude account of the platform's is lent to other people's runs."
-          },
           "state": {
             "type": "string",
             "description": "`open`, `off`, `refused` or `needs-login`."
           },
           "owner": {
             "type": "string",
-            "description": "`platform`, `person` or `unit`."
+            "description": "`none`, `person` or `unit`."
           },
           "ownerAccount": {
             "type": [
@@ -21079,7 +23668,6 @@
           "kind",
           "name",
           "place",
-          "lendable",
           "state",
           "owner",
           "ownerAccount",
@@ -21094,10 +23682,6 @@
           "personal": {
             "type": "boolean",
             "description": "Their own login or key."
-          },
-          "platform": {
-            "type": "boolean",
-            "description": "The platform's supply."
           },
           "organisation": {
             "type": "boolean",
@@ -21131,7 +23715,6 @@
         },
         "required": [
           "personal",
-          "platform",
           "organisation",
           "organisationSupply",
           "personalOnly",
@@ -21579,26 +24162,6 @@
             "format": "int64",
             "description": "The minutes between two flushes of the deploy queue in force: the owner's, else the policy's."
           },
-          "standingMostItems": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0,
-            "description": "The most waiting items the queue's standing lists, or null for every one.",
-            "default": null
-          },
-          "standingFreshSeconds": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0,
-            "description": "How long the queue's standing a minute pass read is carried, in seconds.",
-            "default": null
-          },
           "noticeRetellSeconds": {
             "type": [
               "integer",
@@ -21658,16 +24221,6 @@
             "minimum": 0,
             "description": "How long a commit waits for its batch deployment before it is told as not going live, in minutes.",
             "default": null
-          },
-          "deployJournalLines": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0,
-            "description": "How many of a failed deployment's journal lines its notice carries.",
-            "default": null
           }
         },
         "required": [
@@ -21676,15 +24229,12 @@
           "deepseekCardSecret",
           "deepseekLoginSecret",
           "deployFlushMinutes",
-          "standingMostItems",
-          "standingFreshSeconds",
           "noticeRetellSeconds",
           "noticeOweGraceSeconds",
           "waitRetellSeconds",
           "waitRaiseSeconds",
           "startingSeconds",
-          "deployStaleMinutes",
-          "deployJournalLines"
+          "deployStaleMinutes"
         ],
         "description": "Settings:"
       },
@@ -21703,12 +24253,6 @@
           "deployFlushMinutes": {
             "description": "The minutes between two flushes of the deploy queue, a positive whole number, or null for the policy's."
           },
-          "standingMostItems": {
-            "description": "The most waiting items the queue's standing lists, or null for every one: a whole number no smaller than its least, or null for its default."
-          },
-          "standingFreshSeconds": {
-            "description": "How long the queue's standing a minute pass read is carried, in seconds: a whole number no smaller than its least, or null for its default."
-          },
           "noticeRetellSeconds": {
             "description": "How long a standing notice waits after it was last told before it is told again, in seconds: a whole number no smaller than its least, or null for its default."
           },
@@ -21726,9 +24270,6 @@
           },
           "deployStaleMinutes": {
             "description": "How long a commit waits for its batch deployment before it is told as not going live, in minutes: a whole number no smaller than its least, or null for its default."
-          },
-          "deployJournalLines": {
-            "description": "How many of a failed deployment's journal lines its notice carries: a whole number no smaller than its least, or null for its default."
           }
         },
         "description": "The body that changes agency's own switches."
@@ -22051,7 +24592,7 @@
           "scope",
           "instruction"
         ],
-        "description": "JobItem: the item as the harness read it from the job service: its name, what its work is to reach and the\nstage of the plan it stands on, with the labels, the room and the repository a launch reads. Of the words an\nitem holds of itself only the goal is handed: its conversation, its background and the rewrites a further\ninstruction left behind stand where the job service keeps them and reach no launch."
+        "description": "JobItem: the item as the harness read it from the job service: its name, what its work is to reach and the\nstage of the plan it stands on, with the labels, the room and the repository a launch reads. Of the words an\nitem holds of itself the goal opens every stage; its background and conversation are read from the job service\nfor the investigation alone, and the rewrites a further instruction left behind reach no launch."
       },
       "WorkDone": {
         "type": "object",
@@ -22072,14 +24613,29 @@
             "items": {
               "type": "string"
             }
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "what stands outside the code in the work's way, where the verification said it cannot pass"
           }
         },
         "required": [
           "jobId",
           "heads",
-          "liveChecks"
+          "liveChecks",
+          "parts"
         ],
-        "description": "The word that a job's work is done, as it was kept: the job, where each checkout it holds stood, and the checks\nowed once the change is live."
+        "description": "The word that a job's work is done, as it was kept: the job, where each checkout it holds stood, the checks\nowed once the change is live, and the parts the investigation named."
       },
       "WorkDoneAsk": {
         "type": "object",
@@ -22093,12 +24649,26 @@
               "type": "string"
             },
             "description": "checks owed once the change is live, each in a sentence"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the parts an investigation divides its work into, each in a sentence; two or more split the work"
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "a verification's word that the work cannot pass by any change to its code, and what stands outside the code\nin its way; the work goes to the supervisor at once instead of back to its implementation"
           }
         },
         "required": [
           "runName"
         ],
-        "description": "The body that says, from a running job, that the step its turn works is done: the job named by the run it works\nin, and the checks owed once the change is live."
+        "description": "The body that says, from a running job, that the step its turn works is done: the job named by the run it works\nin, the checks owed once the change is live, and the parts an investigation divided its work into."
       },
       "Borrowing": {
         "type": "object",
@@ -22207,6 +24777,13 @@
               }
             ],
             "description": "The job's small-model instruction, over any its item carries."
+          },
+          "resume": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True to take up again the item's job that stopped or failed past its first stage, from that stage, or that is\npast its verification without its close, from the verification."
           }
         },
         "required": [
@@ -22669,6 +25246,15 @@
             "description": "`on`, `off`, or null for the provider's own",
             "default": null
           },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the\nprogram's own",
+            "default": null
+          },
           "answerTokens": {
             "type": [
               "integer",
@@ -22691,8 +25277,14 @@
             "items": {
               "$ref": "#/components/schemas/AgentRoad"
             },
-            "description": "its roads in order, a turn going out on the first that can answer (docs/supervisors.md, 「What a supervisor row\nholds」)",
+            "description": "its roads by rank (docs/supervisors.md, 「What a supervisor row holds」)",
             "default": []
+          },
+          "roadInUse": {
+            "type": "integer",
+            "format": "int64",
+            "description": "the position in `roads` of the road in use, which a turn tries first before the others from the top",
+            "default": 0
           },
           "warming": {
             "type": "object",
@@ -22768,9 +25360,11 @@
           "model",
           "effort",
           "thinking",
+          "thinkingBudget",
           "answerTokens",
           "advisor",
           "roads",
+          "roadInUse",
           "warming",
           "foldRatio",
           "cardRank",
@@ -22835,6 +25429,15 @@
             ],
             "default": null
           },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the\nprogram's own",
+            "default": null
+          },
           "answerTokens": {
             "type": [
               "integer",
@@ -22857,6 +25460,7 @@
           "model",
           "effort",
           "thinking",
+          "thinkingBudget",
           "answerTokens",
           "advisor"
         ],
@@ -22974,6 +25578,13 @@
               "string",
               "null"
             ]
+          },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "answerTokens": {
             "type": [
@@ -23145,6 +25756,15 @@
             "description": "`on`, `off`, or null for the provider's own",
             "default": null
           },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the\nprogram's own",
+            "default": null
+          },
           "roads": {
             "type": "array",
             "items": {
@@ -23173,6 +25793,7 @@
           "model",
           "effort",
           "thinking",
+          "thinkingBudget",
           "roads",
           "answers",
           "reason"
@@ -23210,6 +25831,15 @@
             ],
             "default": null
           },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the\nprogram's own",
+            "default": null
+          },
           "answerTokens": {
             "type": [
               "integer",
@@ -23240,6 +25870,7 @@
           "model",
           "effort",
           "thinking",
+          "thinkingBudget",
           "answerTokens",
           "advisor",
           "position"
@@ -23278,6 +25909,13 @@
               "string",
               "null"
             ]
+          },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "answerTokens": {
             "type": [
@@ -23484,7 +26122,7 @@
           },
           "modelUse": true,
           "settings": {
-            "description": "`referenceOn`, `brainOn`, `toolsAllowed`, `persona`, `generation`, `updatedAt` and `updatedBy`."
+            "description": "`referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed`, `persona`, `generation`, `updatedAt` and\n`updatedBy`."
           },
           "generationSettings": {
             "type": "array",
@@ -23564,6 +26202,13 @@
               "null"
             ],
             "description": "Whether the supervisor's brain reaches its turns."
+          },
+          "loopRecallOn": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the supervisor's brain is asked again after each step of its turns."
           },
           "toolsAllowed": {
             "description": "The capabilities its sessions keep, a list, or null for everything they are given."
@@ -24270,6 +26915,15 @@
             ],
             "description": "`on`, `off`, or null for the provider's own"
           },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens its runs' thinking may spend, where the provider's program reads a cap; null for the\nprogram's own",
+            "default": null
+          },
           "answerTokens": {
             "type": [
               "integer",
@@ -24305,6 +26959,11 @@
             "description": "whether it rests: a resting seat asks for no item of its own, and still takes a run that names it",
             "default": false
           },
+          "projectUse": {
+            "type": "boolean",
+            "description": "whether it is used in projects: off, it is copied into no project and its copies take no work",
+            "default": true
+          },
           "declared": {
             "type": "boolean",
             "description": "a declaration the agents people are given are made from: it names no owner, takes no run and is taken by no launch",
@@ -24334,6 +26993,22 @@
               "null"
             ],
             "description": "the declaration an agent was given of, null for one given of none"
+          },
+          "declaredBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the service that brought a declaration, or a seat given of one, and removes it; null for a row of a link or of\na person",
+            "default": null
+          },
+          "copiedFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the seat it was copied of into its place, or null where it is no copy",
+            "default": null
           },
           "sessions": {
             "$ref": "#/components/schemas/RoleSessions",
@@ -24440,15 +27115,19 @@
           "model",
           "effort",
           "thinking",
+          "thinkingBudget",
           "answerTokens",
           "advisor",
           "enabled",
           "keepsCache",
           "rest",
+          "projectUse",
           "declared",
           "editable",
           "fixed",
           "locked",
+          "declaredBy",
+          "copiedFrom",
           "sessions",
           "foldRatio",
           "prompt",
@@ -25119,15 +27798,23 @@
               "null"
             ],
             "default": null
+          },
+          "projectUse": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [
           "provider",
           "model",
           "effort",
-          "enabled"
+          "enabled",
+          "projectUse"
         ],
-        "description": "A change of a person's agent: its road, a provider with a model or both null to follow the asker, or its switch."
+        "description": "A change of a person's agent: its road, a provider with a model or both null to follow the asker, its switch, or\nwhether it is used in projects."
       },
       "OwnInstructions": {
         "type": "object",
@@ -25240,6 +27927,20 @@
           "role": {
             "type": "string"
           },
+          "declaredBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the service bringing the declaration, which removes it; the declaration belongs to no link and needs `name`"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the declaration's key, kebab-case, which a service's declaration is made under; a link's is named by the service"
+          },
           "label": {
             "type": [
               "string",
@@ -25277,6 +27978,14 @@
               "string",
               "null"
             ]
+          },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens its runs' thinking may spend; null for the program's own"
           },
           "answerTokens": {
             "type": [
@@ -25317,6 +28026,13 @@
               "null"
             ],
             "description": "whether the seat rests: it asks for no item of its own while it does"
+          },
+          "projectUse": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "whether the seat is used in projects: off, it is copied into no project and its copies take no work"
           },
           "declared": {
             "type": [
@@ -25409,7 +28125,7 @@
         "required": [
           "role"
         ],
-        "description": "A declaration made: the unit declaring it, none for the platform's, its role, and the fields an agent's add takes."
+        "description": "A declaration made: the unit declaring it, none for the platform's, its role, and the fields an agent's add takes;\nor, for a service's own (`declaredBy`, the platform's own call alone), the `name` it is made under."
       },
       "RoleAgentChange": {
         "type": "object",
@@ -25452,6 +28168,14 @@
               "null"
             ]
           },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens its runs' thinking may spend; null for the program's own"
+          },
           "answerTokens": {
             "type": [
               "integer",
@@ -25491,6 +28215,13 @@
               "null"
             ],
             "description": "whether the seat rests: it asks for no item of its own while it does"
+          },
+          "projectUse": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "whether the seat is used in projects: off, it is copied into no project and its copies take no work"
           },
           "declared": {
             "type": [
@@ -25581,6 +28312,23 @@
           }
         },
         "description": "RoleAgentChange: the fields a change of an agent names; a field given as null is cleared, which for an\noverride gives the role's own back."
+      },
+      "DeclarationSeatAsk": {
+        "type": "object",
+        "properties": {
+          "ownerAccount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "default": null
+          }
+        },
+        "required": [
+          "ownerAccount"
+        ],
+        "description": "DeclarationSeatAsk: the account a service's declaration is given a seat for, or null for a run of no account."
       },
       "WithheldModels": {
         "type": "object",
@@ -25723,6 +28471,14 @@
               "null"
             ]
           },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens its runs' thinking may spend; null for the program's own"
+          },
           "answerTokens": {
             "type": [
               "integer",
@@ -25762,6 +28518,13 @@
               "null"
             ],
             "description": "whether the seat rests: it asks for no item of its own while it does"
+          },
+          "projectUse": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "whether the seat is used in projects: off, it is copied into no project and its copies take no work"
           },
           "declared": {
             "type": [
@@ -25855,6 +28618,19 @@
           "role"
         ],
         "description": "RoleAgentAsk: the body that adds an agent to a role; every field but the role is optional."
+      },
+      "RoleAgentCopyAsk": {
+        "type": "object",
+        "properties": {
+          "place": {
+            "type": "string",
+            "description": "the queue the copy takes work of its own from"
+          }
+        },
+        "required": [
+          "place"
+        ],
+        "description": "RoleAgentCopyAsk: the body that copies a seat into a place."
       },
       "RepositoryList": {
         "type": "object",
@@ -26434,6 +29210,61 @@
           "folders"
         ],
         "description": "PersonGround: the folders of an account's own ground that agency keeps: the home its isolation node\nruns as, and the work folder kept for every agent whose owner account it is."
+      },
+      "RunGround": {
+        "type": "object",
+        "properties": {
+          "worker": {
+            "type": "string"
+          },
+          "job": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The item the job works."
+          },
+          "account": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "worker",
+          "job",
+          "item",
+          "account",
+          "folders"
+        ],
+        "description": "RunGround: the ground the job running now on a worker stands on: the ground of the account its run acts\nfor, then the worker's own work folder and its workbench folder."
+      },
+      "UnitGround": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "unit",
+          "folders"
+        ],
+        "description": "UnitGround: the folders of an organisation unit's own ground that agency keeps: the work folder kept for\nevery agent filed under the unit."
       },
       "PersonNodeList": {
         "type": "object",
@@ -28378,7 +31209,12 @@
         "type": "object",
         "properties": {
           "token": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the slot's token, null for a seated run",
+            "default": null
           },
           "role": {
             "type": "string"
@@ -28412,6 +31248,14 @@
               "null"
             ],
             "description": "the agent of the role it was let in on, or null where none is named",
+            "default": null
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the place of the agent it was let in on, or null where it names none or a seat of no place",
             "default": null
           },
           "runName": {
@@ -28452,12 +31296,13 @@
           "source",
           "since",
           "agent",
+          "place",
           "runName",
           "session",
           "jobId",
           "title"
         ],
-        "description": "SlotRun: one run let in on a role's slot."
+        "description": "SlotRun: one run let in on a role's slot, or one seated run that holds none."
       },
       "SlotRequestPage": {
         "type": "object",
@@ -28592,11 +31437,43 @@
               "null"
             ]
           },
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the account it belongs to, or null for the deployment's own",
+            "default": null
+          },
           "agentName": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "agentWanted": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the one agent of its role it asks to be let in on, or null",
+            "default": null
+          },
+          "seatPlace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the queue whose run it is, or null for the global place",
+            "default": null
+          },
+          "seat": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the agent of its role it was let in on; null until it is",
+            "default": null
           },
           "heldFor": {
             "type": [
@@ -28638,7 +31515,11 @@
           "session",
           "title",
           "askedBy",
+          "account",
           "agentName",
+          "agentWanted",
+          "seatPlace",
+          "seat",
           "heldFor",
           "endedBy"
         ],
@@ -28684,11 +31565,39 @@
               "null"
             ]
           },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the effort of the named road in place of the role order's, an empty text for none"
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the one agent of the role it is to be let in on"
+          },
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the account it belongs to in place of its supervisor's, the control token's holder alone"
+          },
           "placeKey": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "seatPlace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the queue whose seats take an ask naming no agent"
           },
           "yielding": {
             "type": [
@@ -28726,6 +31635,18 @@
           "owner"
         ],
         "description": "SlotRequestAsk: the body that asks a slot of a role."
+      },
+      "SlotJudgement": {
+        "type": "object",
+        "properties": {
+          "waits": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "waits"
+        ],
+        "description": "SlotJudgement: whether a slot asked so would wait at its first ask."
       },
       "OwnerRelease": {
         "type": "object",
@@ -29026,16 +31947,23 @@
             ],
             "description": "What stands around the work, where the goal cannot hold it all; left out, the item has no background."
           },
+          "found": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What you found of the work before filing it, as far as you looked: a fault's cause, the place it stands (file\nand line where you saw it), what you checked it against, a choice you already made. The investigation starts\nfrom it instead of finding it again. Write what you saw, not guesses; left out, you found nothing."
+          },
           "conversation": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConversationPiece"
             },
-            "description": "The words the item was asked in. Leave it out: agency writes the messages of the turn you call in, each with\nwho said it and when, as they were said. Name it only for words standing in no message of that turn."
+            "description": "The words the item was asked in. Leave it out: agency writes the messages your run answers, each with who\nsaid it and when, as they were said. Name it only for words standing in no message of those."
           },
           "queueName": {
             "type": "string",
-            "description": "The queue it is filed in."
+            "description": "The queue it is filed in, unless the room's owning service answers a queue and scope of its own."
           },
           "repository": {
             "type": [
@@ -29104,12 +32032,19 @@
             ],
             "description": "What stands around the work; left out, the background stands."
           },
+          "found": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was found of the work, rewritten as it now stands; left out, what stood stands."
+          },
           "conversation": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConversationPiece"
             },
-            "description": "The words this instruction was said in. Leave it out: agency adds the messages of the turn you call in, each\nwith who said it and when, as they were said."
+            "description": "The words this instruction was said in. Leave it out: agency adds the messages your run answers, each with\nwho said it and when, as they were said."
           }
         },
         "required": [
@@ -29145,6 +32080,49 @@
           "reason"
         ],
         "description": "StopJob: a job to stop as the supervisor asks it, everything but the agent its plugin was started for."
+      },
+      "MoveJob": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job, where the move names it by its id."
+          },
+          "itemId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The item whose starting, running or reviewing job is moved, where the move names it by its item."
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The stage's key in the job's plan (`investigation`, `implementation` or `verification`); left out, the stage\nunder way. The key of a stage the job has passed is refused."
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent the stage runs on from now, a key or a label of an agent of the stage's role. Name this or `model`."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model the stage runs on from now, on a free agent of the stage's role. Name this or `agent`."
+          }
+        },
+        "description": "MoveJob: a stage's seat to change as the supervisor asks it, everything but the agent its plugin was started for."
       },
       "ReviewJob": {
         "type": "object",
@@ -29214,6 +32192,15 @@
             ],
             "default": null
           },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "the most tokens a run's thinking may spend, where its provider's program reads a cap; null for the\nprogram's own",
+            "default": null
+          },
           "answerTokens": {
             "type": [
               "integer",
@@ -29246,6 +32233,7 @@
           "model",
           "effort",
           "thinking",
+          "thinkingBudget",
           "answerTokens",
           "advisor",
           "position"
@@ -29293,6 +32281,13 @@
               "string",
               "null"
             ]
+          },
+          "thinkingBudget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "answerTokens": {
             "type": [
@@ -29512,6 +32507,16 @@
           }
         }
       },
+      "AgentElsewhere": {
+        "description": "agent-elsewhere",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "AgentExtensionsWithheld": {
         "description": "agent-extensions-withheld",
         "content": {
@@ -29702,6 +32707,16 @@
           }
         }
       },
+      "DefaultPipeline": {
+        "description": "default-pipeline",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "DirectoryTaken": {
         "description": "directory-taken",
         "content": {
@@ -29804,6 +32819,16 @@
       },
       "JobAtWork": {
         "description": "job-at-work",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "JobPipelineUnanswered": {
+        "description": "job-pipeline-unanswered",
         "content": {
           "application/json": {
             "schema": {
@@ -30002,8 +33027,28 @@
           }
         }
       },
+      "NoOwner": {
+        "description": "no-owner",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "NoPc": {
         "description": "no-pc",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NoPipeline": {
+        "description": "no-pipeline",
         "content": {
           "application/json": {
             "schema": {
@@ -30032,6 +33077,26 @@
           }
         }
       },
+      "NoRunningJob": {
+        "description": "no-running-job",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NoSeats": {
+        "description": "no-seats",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "NoSignIn": {
         "description": "no-sign-in",
         "content": {
@@ -30042,8 +33107,8 @@
           }
         }
       },
-      "NoTurn": {
-        "description": "no-turn",
+      "NoTools": {
+        "description": "no-tools",
         "content": {
           "application/json": {
             "schema": {
@@ -30152,8 +33217,8 @@
           }
         }
       },
-      "NotOffered": {
-        "description": "not-offered",
+      "NotListening": {
+        "description": "not-listening",
         "content": {
           "application/json": {
             "schema": {
@@ -30162,8 +33227,8 @@
           }
         }
       },
-      "NotOwner": {
-        "description": "not-owner",
+      "NotOffered": {
+        "description": "not-offered",
         "content": {
           "application/json": {
             "schema": {
@@ -30194,6 +33259,16 @@
       },
       "NotThisJob": {
         "description": "not-this-job",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NothingToResume": {
+        "description": "nothing-to-resume",
         "content": {
           "application/json": {
             "schema": {
@@ -30282,8 +33357,48 @@
           }
         }
       },
+      "PipelineExists": {
+        "description": "pipeline-exists",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PipelineInUse": {
+        "description": "pipeline-in-use",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PipelineInvalid": {
+        "description": "pipeline-invalid",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "PrivateAddress": {
         "description": "private-address",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ProjectUseOff": {
+        "description": "project-use-off",
         "content": {
           "application/json": {
             "schema": {
@@ -30432,6 +33547,16 @@
           }
         }
       },
+      "StagePassed": {
+        "description": "stage-passed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "Stopping": {
         "description": "stopping",
         "content": {
@@ -30484,6 +33609,16 @@
       },
       "TooManySources": {
         "description": "too-many-sources",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ToolHostUnreached": {
+        "description": "tool-host-unreached",
         "content": {
           "application/json": {
             "schema": {
@@ -30671,20 +33806,30 @@
             }
           }
         }
+      },
+      "WrongRole": {
+        "description": "wrong-role",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     },
     "securitySchemes": {
       "bearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The agency's token, from the caller's own configuration; on a route a run calls for itself, the session token the tool host issued the run's program."
+        "description": "The agency's token, from the caller's own configuration, or a unit's own key on a route the account service's relations give that unit; on a route a run calls for itself, the session token the tool host issued the run's program."
       }
     }
   },
   "x-tools": [
     {
       "name": "file_item",
-      "description": "File an item in the job service from this turn, with this turn's own messages as the item's conversation: an item the owner asked for opens at once, any other is a draft until it is approved.",
+      "description": "File an item in the job service, with the messages your run answers as the item's conversation: it opens at once as filed. In a room whose owning service answers a queue of its own, the item goes to that queue and scope, whatever `queueName` names.",
       "input": {
         "$ref": "#/components/schemas/FileItem"
       },
@@ -30695,7 +33840,7 @@
     },
     {
       "name": "rewrite_item",
-      "description": "Put a further instruction on an item filed already: rewrite its background and goal, and add this turn's messages to its conversation.",
+      "description": "Put a further instruction on an item filed already: rewrite its background and goal, and add the messages your run answers to its conversation.",
       "input": {
         "$ref": "#/components/schemas/ItemRewrite"
       },
@@ -30716,6 +33861,17 @@
       "route": "POST /job-stops"
     },
     {
+      "name": "move_job",
+      "description": "Change the seat one stage of a starting, running or reviewing job runs on, by the job's id or its item, to one agent or one model of that stage's role; a stage under way goes on at the new seat from its turn's handoff, with no new investigation.",
+      "input": {
+        "$ref": "#/components/schemas/MoveJob"
+      },
+      "output": {
+        "$ref": "#/components/schemas/JobMoved"
+      },
+      "route": "POST /job-moves"
+    },
+    {
       "name": "review_job",
       "description": "Answer the check due on a job's report under review: ask the worker, send the work back, pass it, or put it to the owner.",
       "input": {
@@ -30728,7 +33884,7 @@
     },
     {
       "name": "agent_road_add",
-      "description": "Add one road to an agent's list: a provider, the account where the provider holds logins, and a model, with its effort, thinking, answerTokens and advisor where given, at a position counted from 0, or last. A run goes out on the first road of the list that can answer; a later one is asked only where those above it cannot answer for a clear reason read before anything goes out: the provider off, no credential, a spent balance, the road's account closed, or a block for a refused access or a limit; never for an error a turn met. A job that moves onto one goes on there with its handoff. The road is judged as every road is, and one the list holds already is refused.",
+      "description": "Add one road to an agent's list: a provider, the account where the provider holds logins, and a model, with its effort, thinking, thinkingBudget, answerTokens and advisor where given, at a position counted from 0, or last. A run goes out on the first road of the list that can answer; a later one is asked only where those above it cannot answer for a clear reason read before anything goes out: the provider off, no credential, a spent balance, the road's account closed, or a block for a refused access or a limit; never for an error a turn met. A job that moves onto one goes on there with its handoff. The road is judged as every road is, and one the list holds already is refused.",
       "input": {
         "$ref": "#/components/schemas/AddRoad"
       },
@@ -30739,7 +33895,7 @@
     },
     {
       "name": "agent_road_set",
-      "description": "Change one road of an agent's list, by its position counted from 0: its provider, account, model, effort, thinking, answerTokens or advisor, a field given as null cleared; the agent is answered with its roads as they then stand.",
+      "description": "Change one road of an agent's list, by its position counted from 0: its provider, account, model, effort, thinking, thinkingBudget, answerTokens or advisor, a field given as null cleared; the agent is answered with its roads as they then stand.",
       "input": {
         "$ref": "#/components/schemas/SetRoad"
       },
@@ -30838,7 +33994,7 @@
     },
     {
       "name": "run_job",
-      "description": "Run an item on its assigned worker: the harness hands over the item's content and the lease it holds, and the agency launches the worker's session on it. The agency calls nothing of the job service.",
+      "description": "Run an item on its assigned worker: the harness hands over the item's content and the lease it holds, and the agency launches the worker's session on it. `resume: true` takes up again the item's job that stopped or failed past its first stage, from that stage, or that is past its verification without its close, from the verification. The agency calls nothing of the job service.",
       "input": {
         "$ref": "#/components/schemas/RunJob"
       },

@@ -1,6 +1,6 @@
 //! The relay and chat verbs (docs/relays.md): the sender read from the turn, never typed; the line handed
 //! to agency with the room and the person; the record's answer returned, a chat's answer with it, and a
-//! refusal or a failure answered as a failed call. A call standing in no agent's turn reaches nothing.
+//! failure answered as a failed call. A call standing in no agent's turn reaches nothing.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -46,7 +46,8 @@ async fn server(stub: Stub) -> Api {
   Api {
     control: Control {
       port,
-      token: Some("test-token".to_owned()),
+      token: "test-token".to_owned(),
+      old_token: None,
     },
   }
 }
@@ -164,10 +165,10 @@ async fn a_chat_names_the_persons_room_or_reaches_nothing() {
 }
 
 #[tokio::test]
-async fn a_refusal_is_a_failed_call_naming_the_receiving_bmo() {
+async fn a_failed_relay_is_a_failed_call_naming_the_receiving_bmo() {
   let asked = stub(
     StatusCode::CONFLICT,
-    json!({ "code": "relay-refused", "error": "b refused the line: the receiving BMO would not take it" }),
+    json!({ "code": "relay-failed", "error": "b did not take the line: its turn was stopped" }),
   );
   let api = server(asked).await;
   let answer = send_with(&api, &session(Some("a"), None), input("b", "hello", Some(-5)), false)
@@ -175,7 +176,7 @@ async fn a_refusal_is_a_failed_call_naming_the_receiving_bmo() {
     .unwrap();
 
   assert!(answer.is_error);
-  assert!(answer.plain().contains("b refused the line"), "{}", answer.plain());
+  assert!(answer.plain().contains("b did not take the line"), "{}", answer.plain());
 }
 
 #[tokio::test]
@@ -195,7 +196,7 @@ async fn a_call_in_no_agents_turn_reaches_nothing() {
 #[tokio::test]
 async fn agency_is_asked_where_the_data_roots_env_file_names_it() {
   let agency = super::agency_named_by_its_file().await;
-  let api = Api::read(agency.root.path(), |_| None);
+  let api = Api::read(agency.root.path(), |_| None).unwrap();
 
   send_with(&api, &session(Some("a"), None), input("b", "hello", Some(-5)), false)
     .await

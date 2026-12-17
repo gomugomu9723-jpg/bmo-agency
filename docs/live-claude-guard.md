@@ -165,8 +165,9 @@
   checkout's that holds it, so a write in the job's own checkout is never read as the enclosing one's. A job's
   own checkout or one it borrowed that stands in a job tree under the data root reaches the other checkouts and
   umbrellas through the tree's links (`docs/worker-slots.md`, 「Names and places」), so each of those is also
-  read as spelled through the tree, beside its own path. A program that is no job's, or a store the hook cannot read, makes no checkout
-  another worker's.
+  read as spelled through the tree, beside its own path. The main copies the tree's links name are other workers'
+  checkouts too, each read by its own path as its repository's (`docs/worker-slots.md`, 「The main copies」). A
+  program that is no job's, or a store the hook cannot read, makes no checkout another worker's.
 - **What it refuses of a shell command** that names such a checkout, read the way the shell splits it —
   behind assignments and runners, and inside the text handed to a shell's `-c` or to `eval`:
   - a redirect into it;
@@ -336,55 +337,22 @@ This is what the hook does on every line, whether or not it judges as the job gu
 - **Nothing opens it.** The refusal names the program and the word it was read in, and says how to read the
   file's keys.
 
-## A supervisor writes in no code repository
-
-- **Why:** a change of code is a job's: it runs in a checkout of its own, is checked, and lands through its
-  close. A supervisor that edits a checkout or commits there lands nothing through a check, and its edit stands
-  under whatever job holds the checkout.
-- **What it refuses:** on a supervisor's program — the shell hook that refuses Claude Code and judges no job — a
-  shell command that writes into a code checkout agency holds on the machine, or changes one through git, read
-  as the job guard reads a write into another worker's checkout, and a file tool's write of a file inside one.
-  Every checkout of every repository the store holds counts.
-- **What it lets through:** reading a checkout, git's reading verbs there, and every write outside the code
-  checkouts: the supervisor's own place, its brain's documents and any other folder.
-- **What it answers with:** the refusal names the checkout and its repository and says to file the change as an
-  item and launch it.
-
-## A supervisor deploys only through the hosted tool
+## A supervisor never writes into a deploy tree
 
 - **Why:** a repository goes live through the testbed's deployment, asked with the hosted deploy tool once its
-  change has landed through a job's close; the testbed's own deploy verb already refuses a harness's shell. A
-  supervisor that copies a build, flips a deploy link or edits a file in a deploy tree by hand puts code live
-  that no check passed and no deployment recorded.
-- **What it refuses:** on a supervisor's program, the same hook as above, a shell command that writes into a
-  repository's deploy tree, or changes one through git, read as a write into a code checkout is, and a file
-  tool's write of a file inside one. A deploy tree is the root the testbed declaration of a repository agency
-  holds a checkout of on this machine names, in any spelling of the home.
-- **What it lets through:** reading a deploy tree, and every write outside the deploy trees, the data root among
+  change has landed on main; the testbed's own deploy verb already refuses a harness's shell. A supervisor that
+  copies a build, flips a deploy link or edits a file in a deploy tree by hand puts code live that no check
+  passed and no deployment recorded.
+- **What it refuses:** on a supervisor's program — the shell hook that refuses Claude Code and judges no job — a
+  shell command that writes into a repository's deploy tree, or changes one through git, read as the job guard
+  reads a write into another worker's checkout, and a file tool's write of a file inside one. A deploy tree is
+  the root the testbed declaration of a repository agency holds a checkout of on this machine names, in any
+  spelling of the home.
+- **What it lets through:** reading a deploy tree and every write outside the deploy trees, the data root among
   them.
-- **What it answers with:** the refusal names the tree and its repository and says a change lands through a job's
-  close and goes live with its repository's batch deployment, through the hosted deploy tool.
-
-## A supervisor installs and kills nothing on the machine
-
-- **Why:** an action that changes the operations machine, an install for the machine or a stop of a process, is the
-  owner's own step. A supervisor's own shell stands on the operations machine, so it is held to that, and a question
-  to the owner is no way around it: a question is a decision between options open to doubt, never an approval of a
-  command.
-- **What it holds:** on a supervisor's program, the same hook as above, a shell command any of whose simple
-  commands, read as the guard reads every command (past `sudo` and the other runners, into a shell's `-c` text
-  and a substitution), stops a process (`kill`, `pkill`, `killall`, `fuser -k`, `systemctl stop` or `kill`) or
-  installs, removes or upgrades a package for the machine (the system's package managers, `dpkg` and `rpm`,
-  `pip`, `pipx`, `cargo`, `gem` and `go install`, `uv tool`, `make install`, and `npm`, `pnpm`, `yarn` or `bun`
-  run globally) is refused, saying what it does and that the step is the owner's; nobody is asked.
-- **An environment of the supervisor's own is not the machine:** a package installed by an environment's own
-  installer, a `pip` named by its path in a virtualenv's `bin` (a virtualenv made in the supervisor's scratchpad
-  among them), or `python -m pip` and `uv pip`, lands in that environment alone and runs as every other command
-  does.
-- **What it lets through:** every other command, reading a process or a package among them, and the system's
-  own verbs, which stop a job, cut a turn past its bound or deploy through their own code and never through a
-  supervisor's shell. A job's shell is not asked about: its work stands in its own checkout and passes its
-  close.
+- **What it answers with:** the refusal names the tree and its repository and says a change goes live with its
+  repository's batch deployment, through the hosted deploy tool.
+- **Nothing opens it.**
 
 ## The same hook sends a heavy command to the testbed
 

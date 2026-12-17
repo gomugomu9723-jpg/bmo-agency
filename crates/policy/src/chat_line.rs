@@ -1,20 +1,30 @@
-//! The chat line (docs/launch-lines.md): what its system prompt is made of, the tools it holds, and every
-//! fixed line of the room's block.
+//! The chat line (docs/launch-lines.md): what its system prompt is made of, the tools it holds, and what
+//! the owner is told of a room's answer.
 
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct System {
-  pub opening: String,
+  pub page: String,
   pub absolute_rules: String,
-  pub manual: String,
+  /// The paragraph the owner's user numbers are told in, after the page; `{owner}` is filled.
+  pub owner: String,
   pub rulebooks: Vec<String>,
   /// The platform's rulebooks a supervisor of no account, or one serving the platform, reads on this line.
   pub platform: Vec<String>,
   /// The rulebooks under prompts/rules/ any other supervisor of an account reads on this line in the platform's
   /// rulebooks' place: where its work stands.
   pub account: Vec<String>,
+}
+
+impl System {
+  /// The owner paragraph for every user number the owner writes as.
+  pub fn owner_paragraph(&self, owner: &[i64]) -> String {
+    let numbers = owner.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+
+    crate::fill_marks(&self.owner, &[("owner", &numbers)])
+  }
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,19 +45,6 @@ pub struct Tools {
 pub struct Persona {
   pub base_layer: String,
   pub header: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Room {
-  pub head: String,
-  pub name: String,
-  pub replaces: String,
-  pub writing: String,
-  pub shows: String,
-  pub road: String,
-  pub end: String,
-  pub mark: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,7 +74,6 @@ pub struct ChatLine {
   pub system: System,
   pub tools: Tools,
   pub persona: Persona,
-  pub room: Room,
   pub downgrade: Downgrade,
   pub fallback: Fallback,
 }

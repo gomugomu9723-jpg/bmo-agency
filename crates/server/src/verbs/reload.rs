@@ -44,7 +44,7 @@ const CHAT_DOCUMENTS: [&str; 9] = [
   "platform/preservation.md",
   "rules/own-node.md",
 ];
-const CHAT_SYSTEM_DOCUMENTS: [&str; 2] = ["agents/chat/context.md", "agents/chat/manual.md"];
+const CHAT_SYSTEM_DOCUMENTS: [&str; 1] = ["agents/chat/system.md"];
 
 /// A path made whole without the file system: `.` dropped and `..` taking its parent away, as Node
 /// resolves.
@@ -75,20 +75,6 @@ pub struct Places {
 }
 
 impl Places {
-  /// The places of a process standing on a ground: its code tree, read as the tree, the checkout and here
-  /// alike.
-  pub fn of_ground(ground: &crate::places::Ground) -> Self {
-    let tree = ground.code_root();
-
-    Self {
-      brain: ground.roots.data.join("brain"),
-      deploy: ground.roots.deploy.clone(),
-      checkouts: vec![tree.clone()],
-      here: tree.clone(),
-      tree,
-    }
-  }
-
   // The path relative to the brain root, for a whole path that lies inside the brain and is not the root.
   fn brain_relative(&self, path: &str) -> Option<String> {
     let path = Path::new(path);
@@ -168,20 +154,8 @@ fn is_agent_document(path: &str) -> bool {
   matches!(document_parts(path).first(), Some(&"rules" | &"platform" | &"agents"))
 }
 
-/// Whether a document is part of a chat session's turn rather than its system prompt or something read with
-/// a tool: the session carries its new text on its next turn without being told.
-pub fn is_chat_turn_document(path: &str) -> bool {
-  let joined = document_parts(path).join("/");
-
-  joined == "agents/chat/owner.md" || joined == "agents/chat/capabilities.md"
-}
-
 /// Whether a document is part of a chat session's own system prompt.
 pub fn is_chat_prompt_document(path: &str) -> bool {
-  if is_chat_turn_document(path) {
-    return false;
-  }
-
   let joined = document_parts(path).join("/");
 
   joined == HARNESS
@@ -266,10 +240,7 @@ pub async fn reload(
   }
 
   // What a session reads with its turns or with a tool is told by the consumer holding its rooms.
-  let spoken: Vec<&String> = paths
-    .iter()
-    .filter(|path| !is_chat_turn_document(path) && !is_chat_prompt_document(path))
-    .collect();
+  let spoken: Vec<&String> = paths.iter().filter(|path| !is_chat_prompt_document(path)).collect();
 
   if !spoken.is_empty() {
     tell_server("/documents/reload", json!({ "paths": spoken, "now": immediate })).await;

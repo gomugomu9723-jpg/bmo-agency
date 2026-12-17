@@ -3,9 +3,13 @@
 //! that does not read as a whole number at least the setting's least is no word, and the default stands.
 
 use policy::job_notices::JOB_NOTICES;
+use policy::job_review::JOB_REVIEW;
 use sea_orm::ConnectionTrait;
 
 use crate::queue::settings;
+
+/// The owner's own settings row of the flush minutes.
+pub const MINUTES_KEY: &str = "deploy_flush_minutes";
 
 /// One setting: the field a caller reads and writes it by, the settings row it stands in, its default where no row
 /// says one (none for no bound), and the least value a caller may set.
@@ -17,22 +21,6 @@ pub struct NoticeSetting {
 }
 
 const ONE: fn() -> u64 = || 1;
-
-/// The most waiting items the queue's standing lists; none by default, every waiting item listed.
-pub const STANDING_MOST_ITEMS: NoticeSetting = NoticeSetting {
-  field: "standingMostItems",
-  row: "standing_most_items",
-  default: || None,
-  least: ONE,
-};
-
-/// How long the standing a minute pass read is carried, in seconds.
-pub const STANDING_FRESH_SECONDS: NoticeSetting = NoticeSetting {
-  field: "standingFreshSeconds",
-  row: "standing_fresh_seconds",
-  default: || Some(JOB_NOTICES.catalogue.fresh_seconds),
-  least: ONE,
-};
 
 /// How long a standing notice waits after it was last told before it is told again, in seconds; never shorter
 /// than the sender's pass, which tells it.
@@ -68,6 +56,32 @@ pub const WAIT_RAISE_SECONDS: NoticeSetting = NoticeSetting {
   least: ONE,
 };
 
+/// How long a job may stand under review with no turn running before its orderer is told again, in seconds.
+pub const REVIEW_RETELL_SECONDS: NoticeSetting = NoticeSetting {
+  field: "reviewRetellSeconds",
+  row: "review_retell_seconds",
+  default: || Some(JOB_REVIEW.review_retell_seconds.unsigned_abs()),
+  least: ONE,
+};
+
+/// How long a job may stand under review with no turn running before the owner's room is told as well, in
+/// seconds.
+pub const REVIEW_RAISE_SECONDS: NoticeSetting = NoticeSetting {
+  field: "reviewRaiseSeconds",
+  row: "review_raise_seconds",
+  default: || Some(JOB_REVIEW.review_raise_seconds.unsigned_abs()),
+  least: ONE,
+};
+
+/// How long a job may stand under review with no turn running before it gives its checkout and seat up, in
+/// seconds.
+pub const REVIEW_PARK_SECONDS: NoticeSetting = NoticeSetting {
+  field: "reviewParkSeconds",
+  row: "review_park_seconds",
+  default: || Some(JOB_REVIEW.review_park_seconds.unsigned_abs()),
+  least: ONE,
+};
+
 /// How long a job stands starting before its orderer is told once more, in seconds.
 pub const STARTING_SECONDS: NoticeSetting = NoticeSetting {
   field: "startingSeconds",
@@ -84,25 +98,17 @@ pub const DEPLOY_STALE_MINUTES: NoticeSetting = NoticeSetting {
   least: ONE,
 };
 
-/// How many of a failed deployment's journal lines its notice carries.
-pub const DEPLOY_JOURNAL_LINES: NoticeSetting = NoticeSetting {
-  field: "deployJournalLines",
-  row: "deploy_journal_lines",
-  default: || Some(JOB_NOTICES.deploy_journal_lines as u64),
-  least: ONE,
-};
-
 /// Every setting, in the order the settings route answers them.
 pub const ALL: [NoticeSetting; 9] = [
-  STANDING_MOST_ITEMS,
-  STANDING_FRESH_SECONDS,
   NOTICE_RETELL_SECONDS,
   NOTICE_OWE_GRACE_SECONDS,
   WAIT_RETELL_SECONDS,
   WAIT_RAISE_SECONDS,
+  REVIEW_RETELL_SECONDS,
+  REVIEW_RAISE_SECONDS,
+  REVIEW_PARK_SECONDS,
   STARTING_SECONDS,
   DEPLOY_STALE_MINUTES,
-  DEPLOY_JOURNAL_LINES,
 ];
 
 impl NoticeSetting {
@@ -153,4 +159,35 @@ impl NoticeSetting {
 
     written.map_err(|why| why.detail)
   }
+}
+
+/// The settings row that says whether a job's report is examined by its orderer (docs/api.md, 「settings」).
+pub const ORDERER_EXAMINES_ROW: &str = "orderer_examines";
+
+/// Whether a job's report is examined by its orderer: the settings row where it says `true` or `false`, else the
+/// policy's default.
+pub async fn orderer_examines(db: &impl sea_orm::ConnectionTrait) -> bool {
+  match crate::queue::settings::get(db, ORDERER_EXAMINES_ROW).await.ok().flatten().as_deref() {
+    Some("true") => true,
+    Some("false") => false,
+    _ => JOB_REVIEW.orderer_examines,
+  }
+}
+
+/// The flush minutes in force: the platform's word on the chain where it says one, else the settings row that
+/// stood until the value moved, else the policy's (docs/api.md, 「settings」).
+pub async fn deploy_flush_minutes(ground: &crate::places::Ground) -> i64 {
+  let Some(standing) =
+    crate::chain_settings::of(&policy::organisation::ORGANISATION.settings.deploy_flush_minutes.key)
+  else {
+    return JOB_NOTICES.deploy_flush_minutes;
+  };
+
+  crate::chain_settings::text(ground, &standing)
+    .await
+    .ok()
+    .flatten()
+    .and_then(|value| value.trim().parse::<i64>().ok())
+    .filter(|minutes| *minutes > 0)
+    .unwrap_or(JOB_NOTICES.deploy_flush_minutes)
 }

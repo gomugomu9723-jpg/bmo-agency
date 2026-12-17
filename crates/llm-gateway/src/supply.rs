@@ -1,8 +1,7 @@
 //! Who a request is for and what it may reach, as the store says (docs/own-llm.md, 「The keys」, 「Personal
-//! members」 and 「The gateway」): the call keys by their digests, the people's own keys for a gateway road,
-//! which accounts hold an open
-//! platform reservation, without which a call key reaches nothing of the platform's, and which hold an open
-//! reservation of an organisation unit's supply, which opens that unit's names and no others. All of it is
+//! members」 and 「The gateway」): the call keys by their digests, the people's own keys for a gateway road, and
+//! which accounts hold an open reservation of an organisation unit's supply, which opens that unit's names and no
+//! others. All of it is
 //! read on the launcher's beat, on a connection opened read-only for each reading, and what a request finds
 //! missing from the last reading is looked up in the store once more before it is refused, so a key issued
 //! or a reservation opened a moment ago is taken.
@@ -11,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bmo_chain::Chain;
 use sha2::{Digest, Sha256};
 use sqlx::{AnyConnection, Connection, Row};
 use store::open_read;
@@ -74,9 +74,6 @@ pub struct Reading {
   pub call_keys: HashMap<String, i64>,
   /// Every row of personal supply, open or not.
   pub personal: Vec<PersonalKey>,
-  /// Each account holding an open platform reservation, with the latest moment one of them expires, none
-  /// where one never does.
-  pub reservations: HashMap<i64, Option<i64>>,
   /// Each account holding an open reservation of an organisation unit's supply, with the units it names;
   /// these open the unit's names alone, never the platform's.
   pub unit_reservations: HashMap<i64, Vec<i64>>,
@@ -89,11 +86,6 @@ pub fn digest(key: &str) -> String {
 
 fn now_ms() -> i64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64)
-}
-
-// Whether a reservation expiring at `expires_at` is open at `now`.
-fn unexpired(expires_at: Option<i64>, now: i64) -> bool {
-  expires_at.is_none_or(|at| at > now)
 }
 
 /// The store as the gateway reads it now.
@@ -131,46 +123,27 @@ async fn read_on(store: &mut AnyConnection) -> Result<Reading, sqlx::Error> {
     })
   })
   .collect::<Result<Vec<_>, sqlx::Error>>()?;
-  let mut reservations: HashMap<i64, Option<i64>> = HashMap::new();
   let mut unit_reservations: HashMap<i64, Vec<i64>> = HashMap::new();
   for row in sqlx::query(
-    "SELECT account, unit_id, expires_at FROM supply_reservations WHERE state = 'open' \
+    "SELECT account, unit_id FROM supply_reservations WHERE state = 'open' AND unit_id IS NOT NULL \
      AND (expires_at IS NULL OR expires_at > $1)",
   )
   .bind(now_ms())
   .fetch_all(&mut *store)
   .await?
   {
-    let (account, unit, expires_at) = (
-      row.try_get::<i64, _>("account")?,
-      row.try_get::<Option<i64>, _>("unit_id")?,
-      row.try_get::<Option<i64>, _>("expires_at")?,
-    );
+    let (account, unit) = (row.try_get::<i64, _>("account")?, row.try_get::<i64, _>("unit_id")?);
+    // An organisation reservation opens its unit's names alone (docs/own-llm.md, 「The gateway」).
+    let held = unit_reservations.entry(account).or_default();
 
-    match unit {
-      // An organisation reservation opens its unit's names alone; the platform's door asks a reservation
-      // of the platform's own (docs/own-llm.md, 「The gateway」).
-      Some(unit) => {
-        let held = unit_reservations.entry(account).or_default();
-
-        if !held.contains(&unit) {
-          held.push(unit);
-        }
-      }
-      None => {
-        let latest = reservations.entry(account).or_insert(expires_at);
-        *latest = match (*latest, expires_at) {
-          (Some(held), Some(read)) => Some(held.max(read)),
-          _ => None,
-        };
-      }
+    if !held.contains(&unit) {
+      held.push(unit);
     }
   }
 
   Ok(Reading {
     call_keys,
     personal,
-    reservations,
     unit_reservations,
   })
 }
@@ -184,27 +157,6 @@ async fn account_of_digest(address: &str, digest: &str) -> Result<Option<i64>, s
       .fetch_optional(&mut store)
       .await
       .and_then(|row| row.map(|row| row.try_get::<i64, _>("account")).transpose());
-  let _ = store.close().await;
-  read
-}
-
-/// The latest expiry of the account's open platform reservations that have not expired, as the store says
-/// now, none expiring where one never does; none where the account holds none.
-async fn supplied_now(address: &str, account: i64) -> Result<Option<Option<i64>>, sqlx::Error> {
-  let mut store = open_read(address).await?;
-  let read = async {
-    sqlx::query(
-      "SELECT expires_at FROM supply_reservations WHERE account = $1 AND unit_id IS NULL AND state = 'open' \
-       AND (expires_at IS NULL OR expires_at > $2) ORDER BY expires_at DESC NULLS FIRST LIMIT 1",
-    )
-    .bind(account)
-    .bind(now_ms())
-    .fetch_optional(&mut store)
-    .await?
-    .map(|row| row.try_get::<Option<i64>, _>("expires_at"))
-    .transpose()
-  }
-  .await;
   let _ = store.close().await;
   read
 }
@@ -231,13 +183,42 @@ pub struct Supply {
   /// The store's address, where a miss is looked up.
   address: String,
   held: Mutex<Reading>,
+  /// The account service a unit's key is judged by, where the platform judges permissions.
+  units: Option<Chain>,
 }
+
+/// The object a unit's key is judged on: every member of the gateway no one owns.
+const UNITS_OBJECT: &str = "agency/gateway:*";
 
 impl Supply {
   pub fn new(address: String) -> Supply {
     Supply {
       address,
       held: Mutex::new(Reading::default()),
+      units: None,
+    }
+  }
+
+  /// The same supply, a unit's key judged by `units`.
+  #[must_use]
+  pub fn judging(mut self, units: Option<Chain>) -> Supply {
+    self.units = units;
+    self
+  }
+
+  /// Whether a unit the account service knows by `key` holds the gateway; none does where no service judges, and a
+  /// service that does not answer allows nothing.
+  pub async fn unit_holds(&self, key: &str) -> bool {
+    let Some(units) = &self.units else {
+      return false;
+    };
+
+    match units.check_caller(key, "editor", UNITS_OBJECT, None).await {
+      Ok(verdict) => verdict.holds,
+      Err(why) => {
+        eprintln!("llm-gateway: a unit's key could not be judged: {why}");
+        false
+      }
     }
   }
 
@@ -278,34 +259,6 @@ impl Supply {
       Err(fault) => {
         eprintln!(
           "llm-gateway: the supply of account {account} on unit {unit} could not be looked up: {fault}; it is refused"
-        );
-        false
-      }
-    }
-  }
-
-  /// Whether the account may reach platform supply: only on an open reservation, looked up in the store once
-  /// more where the last reading holds none.
-  pub async fn supplied(&self, account: i64) -> bool {
-    if self
-      .held
-      .lock()
-      .unwrap()
-      .reservations
-      .get(&account)
-      .is_some_and(|expires| unexpired(*expires, now_ms()))
-    {
-      return true;
-    }
-    match supplied_now(&self.address, account).await {
-      Ok(Some(expires_at)) => {
-        self.held.lock().unwrap().reservations.insert(account, expires_at);
-        true
-      }
-      Ok(None) => false,
-      Err(fault) => {
-        eprintln!(
-          "llm-gateway: the supply of account {account} could not be looked up: {fault}; it is refused"
         );
         false
       }

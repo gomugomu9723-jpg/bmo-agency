@@ -48,21 +48,86 @@ every node shares are `docs/work-nodes.md`.
 - **One client module asks them,** `tool_call::relations`: one check, a batch of checks answered in order, and the
   idempotent write and removal of a tuple, each on the account service's own token. The server reaches it through
   `crate::relations`, which turns a check the service did not answer into a 503 `access-unchecked`: nothing is
-  allowed on an unanswered check, and a person's call where no account service is named is refused so. Only the
-  platform's own call, which names no person, is judged by no check.
-- **A row is never the administrator's by being ownerless.** A row filed under no account and no unit is the
-  platform's, reached by the platform's own call and by a person standing `admin` on the platform; no account
-  reaches it otherwise, and no seed or route files it under one.
+  allowed on an unanswered check, and in console mode a person's call where no account service is named is refused
+  so (「The platform mode」). A call that names no person is the calling service's, judged at the front by its
+  credential (「A unit's key」).
+- **A row is never the administrator's by being ownerless.** A row filed under no account and no unit is owned by
+  `system:root`, which `relations::reconcile` writes as the row's `owner`; a person reaches it by standing `admin` on
+  the platform, and no seed or route files it under an account.
 - **Agency writes the owner relation of every row it files under an account or a unit,** and removes the ones it
   wrote once the row is gone or moved: `relations::reconcile` sets the service right against the store after each
   change a route made, on a beat of `policy/organisation.toml`'s `relations.reconcile_seconds` and once as the
   server starts, which is the backfill of the rows a store already holds. The tuples it wrote stand in the store's
   `relation_writes` (`docs/store.md`), so it removes only its own. A write the service does not take is tried on the
   next pass.
+- **A run acts for its owner as long as it is open:** `(agency/run:<id>, act_for, agency/user:<owner>)` is written as
+  the run opens (`run_ledger::start`) for a run whose agent is filed under an account and taken away as it closes
+  (`run_ledger::end`); the beat of `relations.run_seconds` is the backfill of a run opened before the tuple was
+  written and the repair of one the account service did not take. A run of no account has no tuple.
+- **A run's token is judged by that tuple** on the routes that take it, `POST /borrowings`, `POST /work-done` and
+  `DELETE /repositories/{name}`: the run must be open, its tuple must stand, and its owner must hold what the route
+  needs (`editor` on the repository, `editor` on the job's holder, `admin` on the platform for a removal). The run of
+  an agent no account owns stands for the platform instead, which must own the object as `system:root`. A run that
+  has ended is refused 403, an account service that does not answer or, in console mode, is not named 503; standalone
+  mode, which judges no permission, takes the token as it always did.
+- **The platform's own supply and secret space are rows of their own,** `agency/supply:platform` and
+  `agency/secret-space:platform`. A run of no account goes out on the supply only where the key that asks holds
+  `viewer` on the first, and what no account and no unit owns reads the secret space only for a key that holds it on
+  the second; agency's own processes ask under their key, which `relations.toml` gives both, and a unit calling under
+  its own key under that one. A key that holds neither is refused 403, an account service that does not answer 503,
+  and no caller that names no one reads either by default. A person reads the platform's secret space beside their
+  own where they hold `viewer` on it, which a platform administrator does.
+
+## A unit's key
+
+- **Agency calls under one key, `service:agency`,** the file `env/identity/agency.token` of the data root, which the
+  deploy step `identity` makes before the flip. Every process of agency (the server, the harness, the tools, the tool
+  hosts' MCP servers) sends it as `Caller-Key` on a call to the account service and as the bearer to the units that
+  take a key; where the file stands not, the token the deployment names is what a call carries.
+- **A unit still on its old release is asked again under its old token.** A call to the node service, the brain, the
+  gate, the arbiter's master, the receiver, the job service, the mail service or a hook's consumer on this machine
+  that the unit refuses 401 or 403 under the key is made once more, the same request, under the token the deployment names for that unit, and the second answer stands; a
+  refusal of both, or of the key where no token is named, is reported as before, and there is never a third try. The
+  same holds for an agency process calling agency's server, the verbs and the pane head's report among them, the
+  control token being the old token there, and for a
+  one-shot send such as a handoff `tell`, a pull request's filing or an item's filing. The retry is made by the
+  `credential` crate, in the one layer each callee's requests are sent through; the node service, brain and gate are
+  asked through a client for each credential. A call to the account service carries `Caller-Key` beside its token
+  and is never asked again. The refusal is said once for each callee in a process, with neither credential in it.
+- **`relations.toml` is agency's design as relations,** compiled into the server and declared to the account service
+  under the key as the server starts, again after a pause until the service answers; a refusal is said once and the
+  declaration stops. Each line names its subject, relation, object and why, and every object stands in `agency/`; what
+  agency allows another unit to do in that unit's namespace is the other unit's file.
+- **A key is judged by the door of the route,** the first segment of its path: `agency/route:<segment>`, `viewer` for a
+  read and `editor` for any other method, and, where the call names a person with `Owner-Key`, `act_for` on
+  `agency/user:<id>`. A key the account service holds nothing for is refused 403, a bearer with no account service
+  named 401, and a service that does not answer 503. The control token stays accepted beside the keys.
+- **A change of a node record by a service** asks `editor` on `agency/node:<name>` as well, the route's door being
+  only the way in.
 - **A notice about a row goes to its owner's room:** a job's report to the room its item names, else the private
   room of the account owning the supervisor that ordered it; a model's or a node's availability change to its
   owning account's room (`docs/agent-control.md`, 「An item's change is told to its orderer」). A notice of the
   platform's names no room and is placed by its receiver.
+
+## The platform mode
+
+- **One start setting decides how permissions are judged:** the platform mode the install keeps at the data root's
+  `env/platform-mode`, the bare word `standalone` or `console`. The server reads it once as its ground stands, a
+  verb or a tool as it starts, and keeps it. Nothing else decides it, never whether the account service is named.
+  A file missing, unreadable or empty, or holding another word, is console mode, said in one line naming the file.
+  Each deployment writes the input's default, `console`, there before the flip where the file holds no word (the
+  `platform-mode` deploy step), and leaves a word standing there as it is.
+- **The mode stands in the relation client alone,** `tool_call::relations`, beside the account service's settings
+  it is read with (`tool_call::account_service`); every check, write and removal goes through it.
+- **Standalone mode judges nothing:** every relation check is allowed and every platform administrator check
+  answers yes, with no account service asked; no relation is written or removed, and `reconcile` passes over. A
+  delegation chain setting no account service is named for says nothing, so its default stands.
+- **Console mode allows only what an explicit relation tuple says.** A check where no account service is named,
+  where it does not answer, answers other than 2xx, answers unreadably or answers a batch with the wrong count
+  allows nothing; a delegation chain setting asked where no account service is named, or which it does not
+  answer, lets nothing through either, its default never standing in for it; no answer is kept past a failed read.
+- **The deployment's own call is judged by its token in both modes:** the control token admits it, and an empty
+  configured token matches nothing.
 
 ## A hosted entry's path
 
@@ -89,14 +154,18 @@ every node shares are `docs/work-nodes.md`.
     store and the outboxes that those rooms' ids name, and the picture a room of its own wears;
   - **the work folders of its own agents:** the workspace kept under the data root for every supervisor and role
     agent whose owner account it is, where its runs work (`docs/agent-control.md`, 「Asking a worker directly」).
-    A job's workbench folder is no part of it: the run of a job is the deployment's own hand and keeps the whole
-    machine (`docs/worker-bench.md`, 「Workbench folder」).
   Everything else is outside an account's ground: the owner's home, every folder of the data root but those,
   another account's home, another room's kept files, the stores' tokens and keys, and the system's own files.
+- **A job's run stands on the ground of the account it acts for, and on its own two folders beside it:** the
+  account its orderer's row hands the run (`docs/agent-ownership.md`, 「What the supervisor's row carries」), the
+  work folder of the worker it runs on, and that worker's workbench folder (`docs/worker-bench.md`, 「Workbench
+  folder」). A hosted entry holds a job's run to these folders: it is never the deployment's own hand there.
+- **A unit's ground is the work folders of the agents filed under it,** as an account's is of its own agents.
 - **The ground is answered by the units that keep its folders:** the isolation home and each agent's work folder
-  by agency (`GET /person-ground/{ownerAccount}`), the kept files of the rooms by the unit holding the rooms,
-  which hands the whole to the opening. No entry gathers folders of its own, and no unit adds a folder to
-  another's answer.
+  by agency (`GET /person-ground/{ownerAccount}`), the same for a running job's account with its worker's two
+  folders after them (`GET /run-ground/{worker}`) and a unit's agents' work folders (`GET /unit-ground/{unit}`),
+  the kept files of the rooms by the unit holding the rooms, which hands the whole to the opening. No entry
+  gathers folders of its own, and no unit adds a folder to another's answer.
 - **A path outside the ground is refused in one sentence that tells nothing of the file.** The same refusal answers
   a path that climbs out, a folder that is not the caller's, a file that stands and a file that does not, so no
   refusal ever tells a caller whether what it named is there.

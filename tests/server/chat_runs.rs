@@ -370,3 +370,291 @@ async fn every_turn_of_a_round_keeps_what_it_spent_and_the_usage_groups_it_by_ro
     (&json!("round:-5:3"), &json!(6), &Value::Null)
   );
 }
+
+// A supervisor's session whose program stands but never comes to rest: the turn waits for it before its words
+// go in, the state the program of a turn that never started was left in.
+struct Waiting {
+  scratch: crate::support::common::Scratch,
+  sessions: Arc<HerdrSessions>,
+  ground: Arc<Ground>,
+  session: agent_session::SessionId,
+  _herdr: crate::support::common::herdr::HerdrModel,
+  _home: tempfile::TempDir,
+}
+
+const AGENT: &str = "chat-agent";
+
+// A tool host that issues a program its session token.
+fn tool_host(socket: &std::path::Path) {
+  let listener = tokio::net::UnixListener::bind(socket).unwrap();
+  let app = axum::Router::new().route(
+    "/tool-sessions",
+    axum::routing::post(|| async {
+      (
+        axum::http::StatusCode::CREATED,
+        axum::Json(json!({
+          "token": "a tool token", "holderName": AGENT, "namespaces": [], "capabilities": [], "grants": [],
+          "shown": [], "variables": {}, "variablesFile": null, "labels": {}, "expiresAt": null, "createdAt": 1,
+        })),
+      )
+    }),
+  );
+
+  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+}
+
+// The program's place as a program standing there leaves it, which never reads at rest.
+async fn stands(place: agency_server::lines::place::Place, pane: String) {
+  loop {
+    if let Some(program) = place.program()
+      && !place.program_alive().is_some_and(|running| running.identity == program.identity)
+    {
+      let mut process = std::process::Command::new("sleep")
+        .arg("600")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+      let identity = agent_host::identity::ProcessIdentity::of(process.id() as i32).unwrap();
+      let at = agency_server::now_ms();
+
+      std::thread::spawn(move || process.wait());
+      std::fs::write(
+        place.path.join("running.json"),
+        json!({ "identity": program.identity, "pid": identity.pid, "birth": identity.birth, "loop": identity,
+                "starts": 1, "startedAt": at, "paneId": pane, "recent": [] })
+        .to_string(),
+      )
+      .unwrap();
+    }
+
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+  }
+}
+
+impl Waiting {
+  async fn up(scope: Scope, arbiter: Option<&str>) -> Self {
+    let scoped = matches!(scope, Scope::Room(_));
+
+    let scratch = crate::support::common::Scratch::new().await;
+    let home = tempfile::tempdir().unwrap();
+    let line = crate::support::grounds::seeded(scratch.db(), home.path()).await;
+
+    crate::support::grounds::deepseek_balance(&line, 5.0).await;
+    crate::support::rows::own_key(scratch.db(), crate::support::rows::OWNER, "deepseek").await;
+    crate::support::relations::Stub::on(scratch.db(), &home.path().join("data")).await;
+    supervisor(
+      scratch.db(),
+      AGENT,
+      &[
+        ("provider", "deepseek".into()),
+        ("model", "deepseek-flash".into()),
+        ("serves_platform", 1i64.into()),
+        ("session_scope", if scoped { "room" } else { "agent" }.into()),
+      ],
+    )
+    .await;
+
+    let config = home.path().join("config");
+
+    std::fs::create_dir_all(config.join("herdr")).unwrap();
+
+    let herdr = crate::support::common::herdr::HerdrModel::stand(config.join("herdr").join("herdr.sock"));
+    let at = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    let tools = home.path().join("tools.sock");
+
+    tool_host(&tools);
+
+    let machine = harness_providers::Machine::with_env(
+      [
+        ("HOME".to_owned(), at(home.path())),
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("XDG_CONFIG_HOME".to_owned(), at(&config)),
+        ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
+        ("BMO_MCP_HOST_SOCKET".to_owned(), at(&tools)),
+        ("BMO_MCP_HOST_ISSUER_TOKEN".to_owned(), "issuer".to_owned()),
+      ],
+      home.path().join("data"),
+    );
+    let mut variables = vec![("AGENCY_SOURCE_DIR", at(&home.path().join("source")))];
+
+    if let Some(arbiter) = arbiter {
+      variables.push(("AGENCY_ARBITER_URL", arbiter.to_owned()));
+    }
+
+    let service = crate::support::common::service(&scratch, &variables);
+    let ground = Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr.socket.clone())));
+    let place = agency_server::lines::place::Place::of(&ground.roots.data, AGENT);
+    let (_, pane) = herdr.workspace("played", serde_json::Value::Null, None);
+
+    herdr.agent_status(&pane, "working");
+    std::fs::create_dir_all(&place.path).unwrap();
+    tokio::spawn(stands(place, pane));
+
+    let places = Places::new(ground, Arc::default());
+    let ground = places.ground.clone();
+    let sessions = Arc::new(HerdrSessions::new(places));
+    let session = sessions
+      .start(Start {
+        agent: AGENT.into(),
+        scope,
+      })
+      .await
+      .unwrap()
+      .id;
+
+    Self {
+      scratch,
+      sessions,
+      ground,
+      session,
+      _herdr: herdr,
+      _home: home,
+    }
+  }
+
+  fn turn(&self) -> Turn {
+    Turn {
+      session: self.session.clone(),
+      prompt: "hello".into(),
+      context: TurnContext {
+        room: Some(RoomBlock {
+          chat_id: -5,
+          text: "the room's block".into(),
+          mark: "[a]".into(),
+        }),
+        round: Some("round:-5:1000:1".into()),
+        ..TurnContext::default()
+      },
+    }
+  }
+
+  // The turn sent and its run's name, once the turn stands.
+  async fn going(
+    &self,
+  ) -> (tokio::task::JoinHandle<Result<agent_session::TurnEnd, agent_session::Fault>>, String) {
+    let sessions = self.sessions.clone();
+    let turn = self.turn();
+    let sent = tokio::spawn(async move { sessions.send_turn(turn).await });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+
+    loop {
+      if let Some(run) = self.sessions.turn_run(&self.session) {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+        return (sent, run);
+      }
+
+      assert!(std::time::Instant::now() < deadline, "the turn stands");
+      tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+  }
+
+  async fn ledger_outcome(&self) -> Option<String> {
+    let runs = run_ledger::search(
+      self.scratch.db(),
+      &run_ledger::Search {
+        limit: 10,
+        round: Some("round:-5:1000:1".into()),
+        ..run_ledger::Search::default()
+      },
+    )
+    .await
+    .unwrap()
+    .runs;
+
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    runs[0].outcome.clone()
+  }
+}
+
+async fn stopped_by_its_run_name(scope: Scope) {
+  let waiting = Waiting::up(scope, None).await;
+  let (sent, run) = waiting.going().await;
+
+  agency_server::queue::stops::Stops::of(&waiting.ground, None)
+    .cancel(&run)
+    .await
+    .unwrap();
+
+  let ended = tokio::time::timeout(std::time::Duration::from_secs(30), sent)
+    .await
+    .expect("the stop ends the turn")
+    .unwrap()
+    .unwrap();
+
+  assert_eq!(ended.outcome, agent_session::Outcome::Stopped, "{ended:?}");
+  assert_eq!(ended.ending.as_deref(), Some("stopped"));
+  assert_eq!(waiting.ledger_outcome().await.as_deref(), Some("stopped"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_turn_of_a_room_session_stopped_by_its_run_name_before_its_program_comes_to_rest_ends_stopped()
+ {
+  stopped_by_its_run_name(Scope::Room("-5".into())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_turn_of_an_agent_session_stopped_by_its_run_name_before_its_program_comes_to_rest_ends_stopped()
+ {
+  stopped_by_its_run_name(Scope::Agent).await;
+}
+
+// An arbiter that holds each demand's answer open until a better rank takes its card, then says so.
+async fn arbiter(taken: Arc<std::sync::atomic::AtomicBool>) -> String {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let base = format!("http://{}", listener.local_addr().unwrap());
+  let app = axum::Router::new().route(
+    "/demands/{id}",
+    axum::routing::get(move |axum::extract::Path(id): axum::extract::Path<i64>| {
+      let taken = taken.clone();
+
+      async move {
+        let gone = taken.load(std::sync::atomic::Ordering::Acquire);
+
+        if !gone {
+          tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+
+        axum::Json(json!({
+          "id": id, "serviceName": "arena", "cards": [], "state": "waiting",
+          "taken": if gone { json!("agency a-better-rank") } else { Value::Null }, "outranked": gone,
+        }))
+      }
+    }),
+  );
+
+  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+  base
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_turn_whose_card_was_taken_ends_failed_and_the_ledger_does_not_close_it_stopped() {
+  let taken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+  let waiting = Waiting::up(Scope::Room("-5".into()), Some(&arbiter(taken.clone()).await)).await;
+  let (sent, run) = waiting.going().await;
+  let held = agency_server::cards::Held {
+    demand: 1,
+    node: "n1".into(),
+    service: "arena".into(),
+    asked: false,
+    within: None,
+    lent: false,
+    context_tokens: None,
+  };
+  let watching = agency_server::cards::watch_turn(&waiting.ground, &held, &run);
+
+  taken.store(true, std::sync::atomic::Ordering::Release);
+
+  let ended = tokio::time::timeout(std::time::Duration::from_secs(30), sent)
+    .await
+    .expect("the taken card ends the turn")
+    .unwrap()
+    .unwrap();
+
+  watching.finish(&waiting.ground).await;
+  assert_ne!(ended.outcome, agent_session::Outcome::Stopped, "{ended:?}");
+  assert_eq!(ended.ending.as_deref(), Some(agency_server::cards::CARD_TAKEN), "{ended:?}");
+  assert_ne!(waiting.ledger_outcome().await.as_deref(), Some("stopped"));
+}

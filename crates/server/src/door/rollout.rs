@@ -56,7 +56,7 @@ impl Homes {
       },
       None => Self {
         resident: under,
-        user: PathBuf::from(ground.machine().var("HOME").unwrap_or_default()).join(".codex"),
+        user: ground.machine().home().join(".codex"),
       },
     }
   }

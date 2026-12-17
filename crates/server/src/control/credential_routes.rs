@@ -57,7 +57,7 @@ async fn order_of(ground: &Ground, person: i64) -> Order {
 
 fn owner_view(owner: Owner) -> Value {
   match owner {
-    Owner::Platform => json!({ "owner": "platform", "ownerAccount": null, "ownerUnit": null }),
+    Owner::Nobody => json!({ "owner": "none", "ownerAccount": null, "ownerUnit": null }),
     Owner::Person(account) => json!({ "owner": "person", "ownerAccount": account, "ownerUnit": null }),
     Owner::Unit(unit) => json!({ "owner": "unit", "ownerAccount": null, "ownerUnit": unit }),
   }
@@ -101,7 +101,6 @@ fn account_view(account: &Account) -> Value {
     "kind": account.credential.kind().word(),
     "name": account.name,
     "place": account.place,
-    "lendable": account.lendable,
     "state": state,
   })
 }
@@ -121,7 +120,6 @@ fn key_view(key: &Key) -> Value {
     "kind": "key",
     "name": null,
     "place": key.place,
-    "lendable": false,
     "state": state,
   })
 }
@@ -173,7 +171,7 @@ impl Route for CredentialList {
       (None, None, Acting::Person(person)) => Some(person),
       _ => None,
     };
-    let holder = credentials::holder(&ground, person, unit).await?;
+    let holder = credentials::holder(&ground, person, unit).await;
     let order = match person {
       Some(person) => Some(order_of(&ground, person).await),
       None => None,
@@ -183,7 +181,7 @@ impl Route for CredentialList {
     for account in claude_accounts::accounts(&ground.db).await? {
       let owner = Owner::of_account(&account);
 
-      if holder.may_name(owner, account.lendable) {
+      if holder.may_name(owner) {
         items.push(item(account_view(&account), owner, order.as_ref(), person));
       }
     }
@@ -191,13 +189,13 @@ impl Route for CredentialList {
     for key in credentials::keys(&ground.db).await? {
       let owner = Owner::of_key(&key);
 
-      if holder.may_name(owner, false) {
+      if holder.may_name(owner) {
         items.push(item(key_view(&key), owner, order.as_ref(), person));
       }
     }
 
     let (kind, units) = match &holder {
-      Holder::Platform => ("platform", Vec::new()),
+      Holder::Nobody => ("none", Vec::new()),
       Holder::Person { units, .. } => ("person", units.clone()),
       Holder::Unit { units } => ("unit", units.clone()),
     };

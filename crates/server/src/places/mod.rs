@@ -20,7 +20,6 @@ mod ground;
 pub mod heads;
 pub mod home;
 pub mod idle_supports;
-pub mod item_sweep;
 pub mod job_trees;
 pub mod loan_branch;
 pub mod locks;
@@ -193,6 +192,15 @@ impl Places {
         if let Err(why) = crate::chain::declare(&crate::apps::service(&declaring.ground)).await {
           eprintln!("agency: the delegation chain's kinds were not declared: {why}");
         }
+      });
+
+      let designing = self.clone();
+
+      // The relations the unit's design holds (relations.toml), declared under its own key as soon as the account
+      // service answers.
+      tokio::spawn(async move {
+        crate::designed::declare(&crate::apps::service(&designing.ground), &designing.ground.roots.data)
+          .await;
       });
 
       let linking = self.clone();

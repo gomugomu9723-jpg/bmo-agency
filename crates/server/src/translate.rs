@@ -24,7 +24,6 @@ use crate::lines::{Trees, read_required, role_prompt};
 use crate::order::Entry;
 use crate::places::Ground;
 use crate::road::{self, Ask};
-use crate::role_agents::RoleAgent;
 use crate::run_ledger;
 use crate::run_log::lines::Line;
 use crate::run_log::{AgentKind, RunLog, Target};
@@ -183,9 +182,11 @@ pub async fn review_app(ground: &Ground, supervisor: &str, input: &str) -> Resul
     .map_err(|why| why.detail)?
     .ok_or_else(|| format!("no supervisor named {supervisor} is held"))?;
   let order = held.order();
-  // A supervisor's turn walks its owner's logins.
-  let ask = Ask::of(road::Row::Supervisor(&held.name), LINE, &order)
-    .carrying(crate::control::claude_accounts::Carrying::of_owner(held.owner_account, None));
+  // A supervisor's turn walks the logins its supply took, its owner's otherwise.
+  let ask = Ask::of(road::Row::Supervisor(&held.name), LINE, &order).carrying(crate::supply::carrying(
+    crate::supply::chosen_for(&ground.roots.data, &held.name).as_ref(),
+    crate::control::claude_accounts::Carrying::of_owner(held.owner_account, None),
+  ));
   let resolution = road::resolve(ground, &ask).await?;
   let Some(taken) = resolution.road().cloned() else {
     road::went(ground, &resolution, None, &[]).await;
@@ -354,17 +355,10 @@ pub async fn translate(
   let answer = if on_the_gateway(&taken.provider) {
     recorded(ground, (Work::Translation(purpose), language), &taken, &system, &input).await
   } else if taken.provider == crate::lines::runner::PROVIDER {
-    let entry = held.agent_of_road(&taken.provider, &taken.model).and_then(RoleAgent::entry);
+    let entry = resolution.taken().map(|step| &step.entry);
 
-    apart_on_claude(
-      ground,
-      &trees,
-      Work::Translation(purpose),
-      (&taken.model, entry.as_ref()),
-      &system,
-      &input,
-    )
-    .await
+    apart_on_claude(ground, &trees, Work::Translation(purpose), (&taken.model, entry), &system, &input)
+      .await
   } else {
     Err(format!("{} carries no translation", taken.provider))
   }
@@ -418,8 +412,8 @@ async fn recorded(
   let at = crate::now_ms();
   let unit = format!("{KEY}:{at}:{}", RECORDED.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
   let _going = Going::new(&unit);
-  let ledger = run_ledger::open(
-    db,
+  let ledger = run_ledger::start(
+    ground,
     &run_ledger::Opening {
       agent: work.role().to_owned(),
       kind: AgentKind::Role,
@@ -479,7 +473,7 @@ async fn recorded(
       spent: answered.as_ref().ok().and_then(|(_, spent)| *spent),
     };
 
-    if let Err(run_ledger::NotClosed::Store(why)) = run_ledger::close(db, id, &closing).await {
+    if let Err(run_ledger::NotClosed::Store(why)) = run_ledger::end(ground, id, &closing).await {
       eprintln!("{unit}: the translation could not be closed in the ledger: {}", why.detail);
     }
   }
@@ -613,7 +607,7 @@ impl Attempt<String> for OnLogin<'_> {
       &session,
     )
     .map_err(|why| Failure::error(why.detail))?;
-    let env = command_env(self.ground.env(), account.as_ref(), &Runs::here(self.ground), false)
+    let env = command_env(self.ground.env(), account.as_ref(), &Runs::here(self.ground), false, None)
       .map_err(|why| Failure::error(why.detail))?;
     let cwd = self.trees.agents.join(AGENT);
 

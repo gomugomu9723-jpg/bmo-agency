@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_session::{Apart, SessionId, TurnEnd};
+use agent_session::{Apart, EngineError, Failure, Outcome, SessionId, TurnEnd};
 use policy::fill_marks;
 use policy::resident_turn::RESIDENT_TURN;
 use policy::supervisor_runner::SUPERVISOR_RUNNER;
@@ -43,8 +43,7 @@ use crate::door::turn::{
   AsideOutcome, RestStep, RoundLook, RoundRest, kill_line, kill_looks, rest_end_line, takes_words_mid_turn,
 };
 use crate::herdr_backend::{RoadWalked, TurnEnded, close_turn_run, spent_of};
-use crate::job_run_failing::JobFailing;
-use crate::job_stall::JobStall;
+use crate::job_listener::{self, Marked, Moment};
 use crate::lines::place::Place;
 use crate::places::Ground;
 use crate::places::locks::{agent_lock_path, hold};
@@ -78,7 +77,42 @@ pub struct InFlight {
   pub ledger: Option<i64>,
   #[serde(default)]
   pub job: Option<i64>,
+  /// The seat a role session started with no slot stands on, which nothing else keeps.
+  #[serde(default)]
+  pub seat: Option<String>,
   pub started_at: i64,
+}
+
+impl InFlight {
+  /// Whether the turn is a room's chat turn, whose words the door puts in as lines of the chat page's grammar
+  /// (docs/agent-control.md, 「A chat's words are lines」): a turn carried for a room and for no job.
+  pub fn on_chat(&self) -> bool {
+    self.chat_id.is_some() && self.job.is_none()
+  }
+
+  /// The words put into this turn, in the chat's own one line where it is a chat's.
+  pub fn wrapped(&self, words: &str) -> String {
+    if self.on_chat() {
+      crate::door::turn::chat_line(words, now_ms())
+    } else {
+      words.to_owned()
+    }
+  }
+
+  /// The words put into this turn: the job's own where it is no chat's, else the chat's one line built from the
+  /// words of the chat's keys.
+  pub fn spoken(&self, job: &str, chat: &str) -> String {
+    if self.on_chat() {
+      crate::door::turn::chat_line(chat, now_ms())
+    } else {
+      job.to_owned()
+    }
+  }
+
+  /// The call clock the turn is held to: the chat's, whose cuts are worded as lines, or the call clock's.
+  pub fn clock(&self) -> ToolClock {
+    if self.on_chat() { ToolClock::chat() } else { ToolClock::from(&TOOL_CLOCK.call) }
+  }
 }
 
 /// A turn kept while it goes; a store that would not take it is said and never fails the turn.
@@ -169,11 +203,6 @@ pub async fn kept(db: &sea_orm::DatabaseConnection, run: &str) -> bool {
   settings::get(db, &format!("{PREFIX}{run}")).await.ok().flatten().is_some()
 }
 
-/// Whether a turn of an agent's is kept in flight, its program carrying it whoever waits on it.
-pub async fn carried_for(db: &sea_orm::DatabaseConnection, agent: &str) -> bool {
-  in_flight(db).await.is_ok_and(|turns| turns.iter().any(|turn| turn.agent == agent))
-}
-
 /// The turns kept in flight, as the store holds them.
 pub async fn in_flight(db: &sea_orm::DatabaseConnection) -> Result<Vec<InFlight>, Refusal> {
   let mut turns = vec![];
@@ -195,6 +224,13 @@ pub async fn in_flight(db: &sea_orm::DatabaseConnection) -> Result<Vec<InFlight>
 pub enum Came {
   Answered(Box<Reply>),
   Failed(String),
+  /// A turn its program's own failed request ended, with the error's words and the kind the program named.
+  Errored {
+    error: String,
+    kind: Option<String>,
+  },
+  /// A job's turn stopped from outside, handed back at once without waiting on its program's record.
+  Stopped,
 }
 
 /// Where a kept turn stands in its agent's pane program's record.
@@ -378,7 +414,7 @@ pub fn hook_round_end(
   }) = round.filter(|_| span_named(&record_of(&place.path).1, &turn.run).is_none())
   else {
     *rest = RoundRest::default();
-    crate::watches::machine_turn::park(&turn.run, false);
+    crate::turn_waits::park(&turn.run, false);
 
     return None;
   };
@@ -388,7 +424,7 @@ pub fn hook_round_end(
 
   // A program resting while the round waits only for its own background work is no work of its agent's, on a
   // picked-up turn as on a live one (docs/role-agents.md, 「When an agent is busy」).
-  crate::watches::machine_turn::park(&turn.run, going && at_rest);
+  crate::turn_waits::park(&turn.run, going && at_rest);
 
   // This wait reads the place's hooks with no door standing: it holds no road to the program, so it waits no
   // wake out — the silence bound ends the round, or the session where one can be ended.
@@ -485,8 +521,8 @@ fn came_of(
   let read = read_turn(lines, 0);
   let answered = answered_since(lines, 0);
 
-  if let Some((error, _)) = turn_error(&read, answer_written(lines, 0), failure) {
-    return Came::Failed(error);
+  if let Some((error, kind)) = turn_error(&read, answer_written(lines, 0), failure) {
+    return Came::Errored { error, kind };
   }
 
   if !answered {
@@ -526,8 +562,9 @@ pub struct OwnPane {
 
 /// The pane of its own a kept turn went out in, found through the open execution its run opened and that
 /// execution's liveness row; none where the run opened no such execution. The program is the one the row
-/// names, else the process whose command line carries the session.
-pub async fn own_pane(db: &sea_orm::DatabaseConnection, run: &str) -> Option<OwnPane> {
+/// names, else the process whose command line carries the session. A row that cannot be read is an error naming
+/// the run.
+pub async fn own_pane(db: &sea_orm::DatabaseConnection, run: &str) -> Result<Option<OwnPane>, String> {
   let row = one(
     db,
     r#"SELECT l."execution", l."pane", l."session", l."records", l."program_pid", l."program_birth",
@@ -539,27 +576,45 @@ pub async fn own_pane(db: &sea_orm::DatabaseConnection, run: &str) -> Option<Own
     vec![run.into()],
   )
   .await
-  .ok()
-  .flatten()?;
-  let text = |column: &str| row.try_get::<Option<String>>("", column).ok().flatten();
-  let records: Vec<String> = text("records").and_then(|records| serde_json::from_str(&records).ok())?;
-  let body: Value = text("body").and_then(|body| serde_json::from_str(&body).ok())?;
-  let session = text("session").unwrap_or_default();
-  let pid = row.try_get::<Option<i64>>("", "program_pid").ok().flatten();
+  .map_err(|why| format!("run {run}: its pane could not be read: {}", why.detail))?;
+  let Some(row) = row else {
+    return Ok(None);
+  };
+  let fault =
+    |what: &str, why: &dyn std::fmt::Display| format!("run {run}: its {what} could not be read: {why}");
+  let text = |column: &str| row.try_get::<Option<String>>("", column).map_err(|why| fault(column, &why));
+  let Some(records) = text("records")? else {
+    return Ok(None);
+  };
+  let records: Vec<String> = serde_json::from_str(&records).map_err(|why| fault("records", &why))?;
+  let Some(body) = text("body")? else {
+    return Ok(None);
+  };
+  let body: Value = serde_json::from_str(&body).map_err(|why| fault("body", &why))?;
+  let session = text("session")?.unwrap_or_default();
+  let pid = row
+    .try_get::<Option<i64>>("", "program_pid")
+    .map_err(|why| fault("program_pid", &why))?;
   let program = match pid.and_then(|pid| i32::try_from(pid).ok()) {
     Some(pid) => Some(crate::door::liveness::Program {
       pid,
-      birth: text("program_birth"),
+      birth: text("program_birth")?,
     }),
     None => crate::door::liveness::program_of_session(&session),
   };
 
   let named = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_owned);
 
-  Some(OwnPane {
-    execution: text("execution")?,
-    pane: text("pane"),
-    transcript: records.first().map(std::path::PathBuf::from)?,
+  let (Some(execution), Some(transcript)) =
+    (text("execution")?, records.first().map(std::path::PathBuf::from))
+  else {
+    return Ok(None);
+  };
+
+  Ok(Some(OwnPane {
+    execution,
+    pane: text("pane")?,
+    transcript,
     session,
     program: program.clone(),
     started_at: body.get("startedAt").and_then(Value::as_i64).unwrap_or_default(),
@@ -569,7 +624,7 @@ pub async fn own_pane(db: &sea_orm::DatabaseConnection, run: &str) -> Option<Own
     role: named("role"),
     line: named("line"),
     cwd: program.and_then(|program| program_cwd(program.pid)),
-  })
+  }))
 }
 
 // The folder a program stands in, as its own process names it.
@@ -597,6 +652,7 @@ async fn carried_apart(ground: &Ground, turn: &InFlight, place: &Place, pane: Op
       cwd: pane.cwd.clone().unwrap_or_default(),
       role: pane.role.clone(),
       line: pane.line.clone(),
+      seat: turn.seat.clone(),
       ..Apart::default()
     }),
     None => {
@@ -610,6 +666,7 @@ async fn carried_apart(ground: &Ground, turn: &InFlight, place: &Place, pane: Op
         cwd: cwd.unwrap_or_default(),
         role: row.text("role").map(str::to_owned),
         line: row.text("line").map(str::to_owned),
+        seat: turn.seat.clone(),
         ..Apart::default()
       })
     }
@@ -703,6 +760,10 @@ fn standing_in(lines: &[Value]) -> Standing {
 
 // Why a turn no record names ended.
 const LOST: &str = "agency restarted while the turn went, and no record its program keeps names it";
+/// The ending of a job's turn let go at the server's start for its job to be launched again: the end its repeated
+/// send is answered with is no end of the job's, and `continues` names the session its program worked in.
+pub const LET_GO: &str = "let-go";
+
 // Why a turn whose program went away while it was attached to ended.
 const GONE: &str = "the pane program went away while the turn was picked up after agency restarted";
 
@@ -1019,12 +1080,26 @@ pub async fn at_start(ground: &Arc<Ground>) -> Result<usize, Refusal> {
       ground.turn_keys.stand(&turn.session, key);
     }
 
-    let (now, pane) = found(ground, &place, &turn).await;
+    // A turn whose record cannot be read is left as it stands, its job's turn neither lost nor launched again,
+    // and the reason is logged.
+    let (now, pane) = match found(ground, &place, &turn).await {
+      Ok(found) => found,
+      Err(why) => {
+        eprintln!("turn {}: where it stands could not be read, so it is left as it is: {why}", turn.run);
+        continue;
+      }
+    };
     // The pane of its own the turn went out in, closed once its end is handed back, though the turn is read
     // in its place: a job's turn has its hooks write into a place of its own and stands in a pane of its own.
     let own = match &pane {
       Some(pane) => Some(pane.clone()),
-      None => own_pane(&ground.db, &turn.run).await,
+      None => match own_pane(&ground.db, &turn.run).await {
+        Ok(own) => own,
+        Err(why) => {
+          eprintln!("turn {}: its pane could not be read, so it is left as it is: {why}", turn.run);
+          continue;
+        }
+      },
     };
     // A turn read going in the place its hooks write into has lost its program where the program of its pane
     // of its own no longer runs.
@@ -1044,7 +1119,7 @@ pub async fn at_start(ground: &Arc<Ground>) -> Result<usize, Refusal> {
       // No program took a job's turn, so the job is launched again from the words it keeps; the pane of its
       // own that stands on nothing is closed with its rows.
       Standing::Lost if turn.job.is_some() => {
-        let_go(ground, &turn, own.as_ref(), "no program took it; its job is launched again").await
+        let_go(ground, &turn, own.as_ref(), None, "no program took it; its job is launched again").await
       }
       // A job's turn whose program did not outlive the restart goes out again in a new program on the session
       // that program was working in, its job launched again after the pickup.
@@ -1055,13 +1130,19 @@ pub async fn at_start(ground: &Arc<Ground>) -> Result<usize, Refusal> {
         };
 
         if let Some(worked) = &worked {
-          crate::job_review::keep_resumption(&ground.db, job, worked, &RESIDENT_TURN.resumed_words).await;
+          let resumes = Moment::Resumes {
+            worked: worked.clone(),
+            words: RESIDENT_TURN.resumed_words.clone(),
+          };
+
+          job_listener::tell(ground, Some(job), resumes).await;
         }
 
         let_go(
           ground,
           &turn,
           own.as_ref(),
+          worked.map(|worked| worked.session),
           "its program did not outlive the restart; its job is resumed",
         )
         .await
@@ -1101,12 +1182,19 @@ pub async fn at_start(ground: &Arc<Ground>) -> Result<usize, Refusal> {
 }
 
 // A job's kept turn let go for its job to be launched again after the pickup: its progress read ended, a send
-// repeated under its key answered failed as the turn's end, its rows and its pane of its own closed, and the turn
-// no longer kept, so the launches that follow the pickup take its job up.
-async fn let_go(ground: &Ground, turn: &InFlight, own: Option<&OwnPane>, why: &str) {
+// repeated under its key answered failed as the turn's end, marked as let go, its rows and its pane of its own
+// closed, and the turn no longer kept, so the launches that follow the pickup take its job up.
+async fn let_go(
+  ground: &Ground,
+  turn: &InFlight,
+  own: Option<&OwnPane>,
+  continues: Option<String>,
+  why: &str,
+) {
   ground.outputs.ended(&SessionId(turn.session.clone()), turn.turn);
 
-  // A job's caller is the job itself, launched again from the words it keeps.
+  // A job's caller is the job itself, launched again from the words it keeps: here after this pickup, or by a
+  // pipeline apart that reads this end.
   if let Some(key) = &turn.key {
     let end = TurnEnd::failed(&turn.run, LOST.to_owned(), None);
 
@@ -1118,6 +1206,8 @@ async fn let_go(ground: &Ground, turn: &InFlight, own: Option<&OwnPane>, why: &s
         key,
         &TurnEnd {
           turn: turn.turn,
+          ending: Some(LET_GO.to_owned()),
+          continues,
           ..end
         },
       )
@@ -1132,7 +1222,7 @@ async fn let_go(ground: &Ground, turn: &InFlight, own: Option<&OwnPane>, why: &s
 /// The session a job's turn a standing program carried worked in, read off that turn's open row, since such a turn
 /// has no pane of its own: the session the row went out on, else the one the record the program writes names, on
 /// the provider, model and effort the row names; none where no open row is a standing program's.
-pub fn resident_worked(rows: &[Row]) -> Option<crate::job_review::Resumed> {
+pub fn resident_worked(rows: &[Row]) -> Option<crate::job_listener::Resumed> {
   rows.iter().find_map(|row| {
     let resident = row.body.get("resident").filter(|resident| resident.is_object())?;
     let written = resident
@@ -1147,7 +1237,7 @@ pub fn resident_worked(rows: &[Row]) -> Option<crate::job_review::Resumed> {
       .or(written)
       .filter(|session| !session.is_empty())?;
 
-    Some(crate::job_review::Resumed {
+    Some(crate::job_listener::Resumed {
       provider: row.text("provider").unwrap_or_default().to_owned(),
       account: None,
       model: row.text("model").unwrap_or_default().to_owned(),
@@ -1160,10 +1250,10 @@ pub fn resident_worked(rows: &[Row]) -> Option<crate::job_review::Resumed> {
 
 /// The session a job's turn whose program went away is resumed on: the one the transcript its program wrote
 /// names, on the provider, model and effort its execution row names.
-pub fn resumed_from(own: &OwnPane) -> crate::job_review::Resumed {
+pub fn resumed_from(own: &OwnPane) -> crate::job_listener::Resumed {
   let written = own.transcript.file_stem().map(|stem| stem.to_string_lossy().into_owned());
 
-  crate::job_review::Resumed {
+  crate::job_listener::Resumed {
     provider: own.provider.clone(),
     account: None,
     model: own.model.clone(),
@@ -1175,17 +1265,33 @@ pub fn resumed_from(own: &OwnPane) -> crate::job_review::Resumed {
 
 // Where a kept turn stands as the pickup reads it: in its place's record, else in a pane of its own, which a
 // turn no place names may have gone out in.
-async fn found(ground: &Ground, place: &Place, turn: &InFlight) -> (Standing, Option<OwnPane>) {
+async fn found(
+  ground: &Ground,
+  place: &Place,
+  turn: &InFlight,
+) -> Result<(Standing, Option<OwnPane>), String> {
   let now = standing(place, turn);
 
-  if now != Standing::Lost {
-    return (now, None);
+  // A job's turn still in its place's inbox, with no program recorded there and no pane of its own, was never taken:
+  // the process that would have started its program is gone, so it is lost and its job is launched again, rather
+  // than kept for a program nobody starts (docs/sessions.md, 「A restart hands the session over」).
+  if now == Standing::Going
+    && turn.job.is_some()
+    && place.running().is_none()
+    && waiting_in_inbox(&place.path, &turn.run)
+    && own_pane(&ground.db, &turn.run).await?.is_none()
+  {
+    return Ok((Standing::Lost, None));
   }
 
-  match own_pane(&ground.db, &turn.run).await {
+  if now != Standing::Lost {
+    return Ok((now, None));
+  }
+
+  Ok(match own_pane(&ground.db, &turn.run).await? {
     Some(pane) => (standing_in_pane(&pane), Some(pane)),
     None => (Standing::Lost, None),
-  }
+  })
 }
 
 /// The turns this process carries that a restart would cut (docs/sessions.md, 「A restart hands the session
@@ -1205,7 +1311,7 @@ pub async fn unresumable(ground: &Ground) -> Result<Vec<InFlight>, Refusal> {
 
     // A turn waiting for its node's link has started nothing, and the next server ends it with why
     // (docs/sessions.md, 「A restart hands the session over」), so the deployment waits on none.
-    if found(ground, &place, &turn).await.0 == Standing::Lost
+    if found(ground, &place, &turn).await.map_err(Refusal::failed)?.0 == Standing::Lost
       && node_waited(&ground.db, &turn.run).await.is_none()
     {
       cut.push(turn);
@@ -1235,7 +1341,8 @@ async fn agent_stands(ground: &Ground, turn: &InFlight) -> bool {
 // A turn the program goes on with, waited on with its place's program held, so no turn of this process
 // goes into it meanwhile, and handed back once the record says it ended; a program gone is a turn gone. A
 // cancellation of its run cuts it short with its surface's interrupt, as the door carrying a live turn
-// does, and the record's end of it is handed back as any other. A thrown-away session's place it was
+// does: a job's turn is handed back stopped at once, and its place and pane ended with it, while a turn of
+// no job is waited on and the record's end handed back as any other. A thrown-away session's place it was
 // carried in is ended once the end is handed back, its session ending with its turn, and the pane of the
 // turn's own, `own`, is closed, as the door closes it with its run, whether the turn was read in it (`pane`) or
 // in its place.
@@ -1250,7 +1357,7 @@ async fn attach(
   {
     let _held = hold(agent_lock_path(&ground.roots.data, name)).await;
 
-    waited(ground, &place, pane.as_ref(), own.as_ref(), &turn, ToolClock::from(&TOOL_CLOCK.call)).await;
+    waited(ground, &place, pane.as_ref(), own.as_ref(), &turn, turn.clock()).await;
   }
 
   close_pane(ground, own.as_ref()).await;
@@ -1289,9 +1396,9 @@ pub fn holds_call_clock(turn: &InFlight) -> bool {
 // its program the one in its pane of its own (`own`) wherever it is read. Its record is read into the run log
 // on every look, so the log follows the turn as a live one's would. A
 // job's turn, a role session's and a supervisor's are held to the same tool clock as a door's: a blocked
-// call is cut so the turn can go on, and a stop cuts it so the stop's words can be read. A job's turn past
-// its bound is cut and its item released, and a call of a job's gone silent and idle is asked about. The
-// asks opened on its calls close with it.
+// call is cut so the turn can go on, and a stop cuts it — at once for a job's turn, so the stop's words can
+// be read for another's. A job's turn past its bound is cut and its item released, and a call of a job's
+// gone silent and idle is asked about. The asks opened on its calls close with it.
 pub async fn waited(
   ground: &Ground,
   place: &Place,
@@ -1303,33 +1410,14 @@ pub async fn waited(
   let mut asks = turn
     .job
     .map(|job| CallAsks::new(&turn.run, &turn.agent, job, JobService::of(ground.vars())));
-  let mut stall = turn.job.map(JobStall::new);
-  let mut failing = turn.job.map(JobFailing::new);
 
-  followed(
-    ground,
-    place,
-    pane,
-    own.or(pane),
-    turn,
-    clock,
-    asks.as_mut(),
-    stall.as_mut(),
-    failing.as_mut(),
-  )
-  .await;
+  followed(ground, place, pane, own.or(pane), turn, clock, asks.as_mut()).await;
 
   if let Some(asks) = asks.as_mut() {
     asks.ended(&ground.db, &ground.events, None).await;
   }
 
-  if let Some(stall) = stall.as_mut() {
-    stall.ended(&ground.db, ground.vars()).await;
-  }
-
-  if let Some(failing) = failing.as_mut() {
-    failing.ended(&ground.db, ground.vars()).await;
-  }
+  job_listener::tell(ground, turn.job, Moment::Ended).await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1341,8 +1429,6 @@ async fn followed(
   turn: &InFlight,
   clock: ToolClock,
   mut asks: Option<&mut CallAsks>,
-  mut stall: Option<&mut JobStall>,
-  mut failing: Option<&mut JobFailing>,
 ) {
   let every = Duration::from_millis(RESIDENT_TURN.inbox_poll_ms);
   let mut unseen = 0u32;
@@ -1450,7 +1536,9 @@ async fn followed(
 
         if takes_words_mid_turn(provider) {
           if let (Some(herdr), Some(target)) = (&ground.herdr, target.as_deref()) {
-            let _ = herdr.call("agent.prompt", json!({ "target": target, "text": cut.words }), None).await;
+            let _ = herdr
+              .call("agent.prompt", json!({ "target": target, "text": turn.wrapped(&cut.words) }), None)
+              .await;
           }
         } else {
           surface_interrupt(ground, &turn.run, own).await;
@@ -1479,7 +1567,9 @@ async fn followed(
         if let (Some(words), true, Some(herdr), Some(target)) =
           (answered.words, takes_words_mid_turn(provider), &ground.herdr, target.as_deref())
         {
-          let _ = herdr.call("agent.prompt", json!({ "target": target, "text": words }), None).await;
+          let _ = herdr
+            .call("agent.prompt", json!({ "target": target, "text": turn.wrapped(&words) }), None)
+            .await;
         }
       }
 
@@ -1515,18 +1605,30 @@ async fn followed(
           (takes_words_mid_turn(provider), &ground.herdr, target.as_deref())
         {
           let words = fill_marks(
-            &policy::tool_clock::TOOL_CLOCK.stall.repeat_words,
+            if turn.on_chat() {
+              &TOOL_CLOCK.chat.repeat_words
+            } else {
+              &TOOL_CLOCK.stall.repeat_words
+            },
             &[("count", &count.to_string())],
           );
-          let _ = herdr.call("agent.prompt", json!({ "target": target, "text": words }), None).await;
+          let _ = herdr
+            .call("agent.prompt", json!({ "target": target, "text": turn.wrapped(&words) }), None)
+            .await;
           println!("{}: {count} alike tool calls in a row told in its turn", turn.run);
         }
       }
 
       // A job's turn standing still is told to its item's orderer as a live turn's is.
       while let Some(change) = watch.take_stall() {
-        if let Some(stall) = stall.as_deref_mut() {
-          stall.heard(&ground.db, ground.vars(), &change).await;
+        job_listener::tell(ground, turn.job, Moment::Stall(change)).await;
+      }
+
+      // A check that came to its end is kept with the state of the job's checkouts, and its turn is told where
+      // it failed again over checkouts nobody changed.
+      while let Some(done) = watch.take_finished() {
+        if let Some(looping) = job_listener::tell(ground, turn.job, Moment::RunFinished(done)).await {
+          told_looping(ground, turn, &mut following.log, provider, target.as_deref(), &looping).await;
         }
       }
     }
@@ -1539,15 +1641,7 @@ async fn followed(
         eprintln!("{}: job {job} was not marked stopped for its loop: {}", turn.run, refused.detail);
       }
 
-      if let Err(why) = store::run(
-        &ground.db,
-        r#"UPDATE "jobs" SET "end_cause" = 'loop' WHERE "id" = $1"#,
-        vec![job.into()],
-      )
-      .await
-      {
-        eprintln!("{}: job {job}'s loop was not kept as why it ended: {}", turn.run, why.detail);
-      }
+      job_listener::tell(ground, Some(job), Moment::Looped).await;
 
       println!("{}: {}", turn.run, why);
       following.log.write(&ground.db, Line::note(&why)).await;
@@ -1598,7 +1692,17 @@ async fn followed(
         cut_tools(ground, turn, records, program, watch, &mut following.log, now).await;
       }
 
-      interrupt(ground, &turn.run, own).await;
+      // A job's turn is cut at once with the surface's interrupt, as the door cuts it, and handed back stopped
+      // without waiting on the program's record: its place and pane end with the hand-back, taking the
+      // program with them. A kept turn of no job is interrupted as its own kind is and waited on.
+      if turn.job.is_some() {
+        surface_interrupt(ground, &turn.run, own).await;
+        following.feed(ground, turn, place, pane).await;
+
+        return hand_back(ground, place, turn, Came::Stopped, true).await;
+      } else {
+        interrupt(ground, &turn.run, own).await;
+      }
     } else if let (Some(seen), Some(bound)) = (stop_seen_at, stop_bound_ms)
       && now - seen >= bound
     {
@@ -1624,22 +1728,28 @@ async fn followed(
     // A round resting on a command of its own holds that command to the same clock as its calls before its own
     // rest rule is read: the ask, the stall telling, and nothing cut but what a verdict cuts (docs/agent-control.md,
     // 「A command the round rests on is held to the same clock」).
-    if let (Some(resting), Some(program)) = (resting.as_mut(), program) {
+    if let Some(resting) = resting.as_mut() {
       let waited = round
         .as_ref()
         .filter(|_| looked.as_ref().is_some_and(|looked| looked.at_rest()))
         .filter(|round| round.work_going());
+      let shells: Vec<RestCall> = round
+        .as_ref()
+        .filter(|round| round.work_going())
+        .map(|round| {
+          shells_left(&round.lines)
+            .into_iter()
+            .map(|shell| RestCall {
+              task: shell.task,
+              command: shell.command,
+              description: shell.description,
+              started_at: shell.at,
+            })
+            .collect()
+        })
+        .unwrap_or_default();
 
-      if let Some(HookedRound { lines, .. }) = waited {
-        let shells: Vec<RestCall> = shells_left(lines)
-          .into_iter()
-          .map(|shell| RestCall {
-            task: shell.task,
-            command: shell.command,
-            started_at: shell.at,
-          })
-          .collect();
-
+      if let (Some(HookedRound { lines, .. }), Some(program)) = (waited, program) {
         resting.note_records(lines, 0, now);
 
         if let Some(record) = following.tail.as_ref().map(Tail::path) {
@@ -1654,8 +1764,6 @@ async fn followed(
           resting,
           &mut RestTold {
             asks: asks.as_deref_mut(),
-            stall: stall.as_deref_mut(),
-            failing: failing.as_deref_mut(),
             log: &mut following.log,
             target: target.as_deref(),
             provider,
@@ -1663,6 +1771,11 @@ async fn followed(
           now,
         )
         .await;
+      } else if round.is_some() {
+        // A command that ended while the program woke, or with nothing of the round going, is handed over now,
+        // since no later rest may come to look.
+        resting.retire(&shells, now);
+        rest_finished(ground, turn, resting, &mut following.log, target.as_deref(), provider).await;
       }
     }
 
@@ -1733,7 +1846,9 @@ fn target_of(place: &Place, pane: Option<&OwnPane>) -> Option<String> {
 
 // The words offered to a picked-up turn typed into its program wherever a word goes in — at work, or at rest on
 // background work of the round's own that still goes — one offer a look, each answered with what became of it.
-// An offer this look cannot put in is answered by it, so the speaker waits a look and not the turn's end.
+// An offer this look cannot put in is answered by it, so the speaker waits a look and not the turn's end. An
+// offer is typed as its speaker composed it, a room's lines among them; only the door's own words are worded for
+// the turn's line.
 async fn took_words(
   ground: &Ground,
   place: &Place,
@@ -1798,7 +1913,7 @@ pub async fn watch_tools(
 
   // A turn waiting on shell commands alone asks nothing of the model, on a picked-up turn as on a live one
   // (docs/role-agents.md, 「When an agent is busy」).
-  crate::watches::machine_turn::read_calls(&turn.run, records, 0);
+  crate::turn_waits::read_calls(&turn.run, records, 0);
 
   keep_notes(ground, &notes, log).await
 }
@@ -1820,13 +1935,11 @@ pub async fn cut_tools(
   keep_notes(ground, &notes, log).await
 }
 
-// What a picked-up round's resting commands are answered and told through: the job's asks, its stall notice, its
-// notices of runs that keep failing, the log the clock's lines go to, and where words are put when a cut ends a
+// What a picked-up round's resting commands are answered and told through: the job's asks, the
+// log the clock's lines go to, and where words are put when a cut ends a
 // command.
 struct RestTold<'a> {
   asks: Option<&'a mut CallAsks>,
-  stall: Option<&'a mut JobStall>,
-  failing: Option<&'a mut JobFailing>,
   log: &'a mut RunLog,
   target: Option<&'a str>,
   provider: &'a str,
@@ -1867,7 +1980,9 @@ async fn rest_tools(
       if takes_words_mid_turn(told.provider)
         && let (Some(herdr), Some(target)) = (&ground.herdr, told.target)
       {
-        let _ = herdr.call("agent.prompt", json!({ "target": target, "text": words }), None).await;
+        let _ = herdr
+          .call("agent.prompt", json!({ "target": target, "text": turn.wrapped(&words) }), None)
+          .await;
       }
     }
   }
@@ -1879,16 +1994,20 @@ async fn rest_tools(
   }
 
   while let Some(change) = resting.take_stall() {
-    if let Some(stall) = told.stall.as_deref_mut() {
-      stall.heard(&ground.db, ground.vars(), &change).await;
-    }
+    job_listener::tell(ground, turn.job, Moment::Stall(change)).await;
   }
+
+  rest_finished(ground, turn, resting, told.log, told.target, told.provider).await;
 
   while let Some(one) = resting.take_failing() {
     let counts = one.log.counts.unwrap_or_default();
     let lines = crate::door::turn::resting_lines(&one.log.lines);
     let words = fill_marks(
-      &TOOL_CLOCK.round.failing_words,
+      if turn.on_chat() {
+        &TOOL_CLOCK.chat.failing_words
+      } else {
+        &TOOL_CLOCK.round.failing_words
+      },
       &[
         ("command", &one.command),
         ("minutes", &one.minutes.max(1).to_string()),
@@ -1899,9 +2018,7 @@ async fn rest_tools(
       ],
     );
 
-    if let Some(failing) = told.failing.as_deref_mut() {
-      failing.heard(&ground.db, ground.vars(), &one).await;
-    }
+    job_listener::tell(ground, turn.job, Moment::RunFailing(one)).await;
 
     let line = format!("{}: its background run was told as failing", turn.run);
 
@@ -1911,8 +2028,51 @@ async fn rest_tools(
     if takes_words_mid_turn(told.provider)
       && let (Some(herdr), Some(target)) = (&ground.herdr, told.target)
     {
-      let _ = herdr.call("agent.prompt", json!({ "target": target, "text": words }), None).await;
+      let _ = herdr
+        .call("agent.prompt", json!({ "target": target, "text": turn.wrapped(&words) }), None)
+        .await;
     }
+  }
+}
+
+// The commands the round rested on that came to their end, kept with the job's checks; the turn is told where one
+// failed again over checkouts nobody changed.
+async fn rest_finished(
+  ground: &Ground,
+  turn: &InFlight,
+  resting: &mut RestClock,
+  log: &mut RunLog,
+  target: Option<&str>,
+  provider: &str,
+) {
+  while let Some(done) = resting.take_finished() {
+    if let Some(looping) = job_listener::tell(ground, turn.job, Moment::RunFinished(done)).await {
+      told_looping(ground, turn, log, provider, target, &looping).await;
+    }
+  }
+}
+
+// A job marked for a check it runs again over checkouts nobody changed: the log keeps the line and the turn is told
+// the same facts where its provider takes words mid-turn.
+async fn told_looping(
+  ground: &Ground,
+  turn: &InFlight,
+  log: &mut RunLog,
+  provider: &str,
+  target: Option<&str>,
+  looping: &Marked,
+) {
+  let line = format!("{}: {}", turn.run, looping.note);
+
+  println!("{line}");
+  log.write(&ground.db, Line::note(&line)).await;
+
+  if takes_words_mid_turn(provider)
+    && let (Some(herdr), Some(target)) = (&ground.herdr, target)
+  {
+    let _ = herdr
+      .call("agent.prompt", json!({ "target": target, "text": turn.wrapped(&looping.words) }), None)
+      .await;
   }
 }
 
@@ -2087,7 +2247,7 @@ async fn filed(ground: &Ground, turn: &InFlight) -> usize {
 pub async fn hand_back(ground: &Ground, place: &Place, turn: &InFlight, came: Came, noted: bool) {
   let db = &ground.db;
 
-  crate::watches::machine_turn::released(&turn.run);
+  crate::turn_waits::released(&turn.run);
   let (written, records) = record_of(&place.path);
   let rows = open_rows(ground, &turn.run).await;
   // What the turn's own program left says of the session it worked in, the road it went out on and the effort it
@@ -2096,8 +2256,15 @@ pub async fn hand_back(ground: &Ground, place: &Place, turn: &InFlight, came: Ca
   // the session over」).
   let worked = match turn.job {
     Some(_) => match own_pane(db, &turn.run).await {
-      Some(pane) => Some(resumed_from(&pane)),
-      None => resident_worked(&rows),
+      Ok(Some(pane)) => Some(resumed_from(&pane)),
+      Ok(None) => resident_worked(&rows),
+      Err(why) => {
+        eprintln!(
+          "turn {}: its pane could not be read, so no session is kept for its job: {why}",
+          turn.run
+        );
+        None
+      }
     },
     None => None,
   };
@@ -2149,6 +2316,8 @@ pub async fn hand_back(ground: &Ground, place: &Place, turn: &InFlight, came: Ca
         text: match &came {
           Came::Answered(_) => SUPERVISOR_RUNNER.log.answered.clone(),
           Came::Failed(why) => why.clone(),
+          Came::Errored { error, .. } => error.clone(),
+          Came::Stopped => "the turn was stopped from outside".to_owned(),
         },
         state: Some(if answered { "succeeded" } else { "failed" }),
         ..Line::default()
@@ -2170,6 +2339,24 @@ pub async fn hand_back(ground: &Ground, place: &Place, turn: &InFlight, came: Ca
       spent_of(&reply.spend),
     ),
     Came::Failed(why) => (TurnEnd::failed(&turn.run, why.clone(), None), None),
+    Came::Errored { error, kind } => (
+      TurnEnd {
+        failure: Some(crate::job_run::claude::turn::failure_of(
+          &crate::job_run::claude::failure::of_errored(error, kind.as_deref(), &turn.run),
+        )),
+        engine_error: Some(EngineError { kind: kind.clone() }),
+        ending: Some("errored".to_owned()),
+        ..TurnEnd::failed(&turn.run, error.clone(), None)
+      },
+      None,
+    ),
+    Came::Stopped => (
+      TurnEnd {
+        failure: Some(Failure::Stopped),
+        ..TurnEnd::of(&turn.run, Outcome::Stopped)
+      },
+      None,
+    ),
   };
 
   end.turn = turn.turn;
@@ -2179,7 +2366,7 @@ pub async fn hand_back(ground: &Ground, place: &Place, turn: &InFlight, came: Ca
     if let Some(chat_id) = turn.chat_id.filter(|_| !source.is_empty()) {
       let reply = match &came {
         Came::Answered(reply) => Some(reply.as_ref()),
-        Came::Failed(_) => None,
+        Came::Failed(_) | Came::Errored { .. } | Came::Stopped => None,
       };
 
       ground.events.publish(road_walked(chat_id, turn, &source, reply));
@@ -2189,7 +2376,7 @@ pub async fn hand_back(ground: &Ground, place: &Place, turn: &InFlight, came: Ca
       spend_told(ground, turn, reply).await;
     }
 
-    close_turn_run(db, turn.ledger, &end, spent, None).await;
+    close_turn_run(ground, turn.ledger, &end, spent, None).await;
   }
 
   if end.ending.is_none() {
@@ -2211,11 +2398,13 @@ pub async fn hand_back(ground: &Ground, place: &Place, turn: &InFlight, came: Ca
   if let Some(job) = turn.job {
     // The session the program worked in is kept for the review's next turn before the end is written, however
     // that end came: an earlier turn's session never stands in its place.
-    if let Some(worked) = &worked {
-      crate::job_review::session_picked_up(db, job, worked).await;
-    }
+    let ended = Moment::PickedUpEnded {
+      worked,
+      prefix: end.prefix.clone(),
+      end: Box::new(end),
+    };
 
-    crate::control::work::job_turn_ended(ground, job, end).await;
+    job_listener::tell(ground, Some(job), ended).await;
   }
 
   forget(db, &turn.run, "its end was handed back").await;

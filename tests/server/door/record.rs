@@ -341,11 +341,11 @@ fn a_round_hands_on_each_turns_answer_with_what_opened_the_turn() {
     words("ROUND"),
     step("a"),
     queue("enqueue"),
-    response("b", "<<SEND>> the reply"),
+    response("b", "the first reply"),
     end(),
     queue("dequeue"),
     words("MORE FOR THIS TURN."),
-    response("c", "<<SKIP: nothing new>>"),
+    response("c", "the second reply"),
     end(),
     notice,
     response("d", "the task finished"),
@@ -353,16 +353,16 @@ fn a_round_hands_on_each_turns_answer_with_what_opened_the_turn() {
   ];
   let round = read_round(&lines, Notices::Joined);
 
-  assert_eq!(round.text, "<<SKIP: nothing new>>\n\nthe task finished");
+  assert_eq!(round.text, "the second reply\n\nthe task finished");
   assert_eq!(
     round.answers,
     [
       agent_session::TurnAnswer {
-        text: "<<SEND>> the reply".into(),
+        text: "the first reply".into(),
         opened: agent_session::Opened::Handed,
       },
       agent_session::TurnAnswer {
-        text: "<<SKIP: nothing new>>".into(),
+        text: "the second reply".into(),
         opened: agent_session::Opened::Handed,
       },
       agent_session::TurnAnswer {
@@ -558,6 +558,35 @@ fn a_turn_whose_conversation_ends_on_the_program_s_error_rests_on_it() {
   assert!(!rests_on_error(&[prompt.clone(), full.clone(), said("hi")], 0));
   assert!(!rests_on_error(&[full.clone(), prompt.clone()], 0));
   assert!(!rests_on_error(&[full, notice, prompt], 2));
+}
+
+// The notice of a background task the program took up as a line, the queue operation that carried it and a
+// tool's answer with nothing of anyone's beside it are what the program wrote beside the conversation: the
+// turn keeps resting on the error under them, and a word of the conversation after it is the turn going on.
+#[test]
+fn a_turn_rests_on_its_error_under_the_lines_the_program_wrote_beside_the_conversation() {
+  let full = json!({ "type": "assistant", "isApiErrorMessage": true, "error": "rate_limit", "message": { "id": "r", "model": "<synthetic>", "content": [{ "type": "text", "text": "You've hit your weekly limit" }] } });
+  let prompt = json!({ "type": "user", "message": { "content": "say hi" } });
+  let taken_notice = json!({ "type": "user", "message": { "role": "user", "content": "<task-notification>\n<task-id>t-1</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>" } });
+  let queued = json!({ "type": "queue-operation", "operation": "dequeue", "content": "<task-notification>\n<task-id>t-1</task-id>\n<status>completed</status>\n</task-notification>" });
+  let tool_answer = json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t-1", "content": "done" }] } });
+
+  assert!(rests_on_error(&[prompt.clone(), full.clone(), taken_notice.clone()], 0));
+  assert!(rests_on_error(&[prompt.clone(), full.clone(), queued.clone(), tool_answer.clone()], 0));
+  // The error's own words and kind are still read off the line behind them.
+  let read = read_turn(&[prompt.clone(), full.clone(), taken_notice.clone(), queued.clone()], 0);
+
+  assert_eq!(read.error.as_deref(), Some("You've hit your weekly limit"));
+  assert_eq!(read.error_kind.as_deref(), Some("rate_limit"));
+
+  // A word of the conversation after the error is the turn going on past it.
+  let spoke = |words: &str| json!({ "type": "user", "message": { "role": "user", "content": words } });
+
+  assert!(!rests_on_error(
+    &[prompt.clone(), full.clone(), taken_notice.clone(), spoke("go on")],
+    0
+  ));
+  assert!(!rests_on_error(&[prompt, full, tool_answer, spoke("and now this")], 0));
 }
 
 // An answer the record holds is the round's once a turn wrote its end after it: a step a turn took before its failed
@@ -1738,6 +1767,34 @@ fn a_subagent_noticed_by_its_task_alone_ends_on_its_last_notice() {
   assert!(!branches_going(&finished), "its last notice names its task alone");
   assert!(!background_going(&finished));
   assert_eq!(read_round(&finished, Notices::Joined).state, RoundState::Ended);
+}
+
+/// A resumed subagent's notice writes the call that resumed it: its task still finds the call that launched it.
+#[test]
+fn a_resumed_subagent_noticed_with_the_resuming_call_ends_its_launch() {
+  let notice = "<task-notification>\n<task-id>a7f3</task-id>\n<tool-use-id>toolu_m</tool-use-id>\n<status>killed</status>\n<summary>Agent \"Review\" was stopped</summary>\n</task-notification>";
+  let records = vec![
+    words("ROUND"),
+    tool(
+      "toolu_a",
+      "Agent",
+      json!({ "description": "Review", "prompt": "x", "run_in_background": true }),
+    ),
+    launched_as("toolu_a", "Async agent launched successfully.\nagentId: a7f3 (internal ID)"),
+    tool("toolu_m", "SendMessage", json!({ "to": "a7f3", "message": "go on" })),
+    launched_as("toolu_m", r#"{"success":true,"resumedAgentId":"a7f3"}"#),
+    response("b", "handed back to the subagent"),
+    end(),
+    json!({ "type": "queue-operation", "operation": "enqueue", "content": notice }),
+    queue("dequeue"),
+    words(notice),
+    response("c", "the review is in"),
+    end(),
+  ];
+
+  assert!(!branches_going(&records));
+  assert!(!background_going(&records));
+  assert_eq!(read_round(&records, Notices::Joined).state, RoundState::Ended);
 }
 
 /// the shape these programs' records hold, measured: a notice the program took up once it had rested goes in as

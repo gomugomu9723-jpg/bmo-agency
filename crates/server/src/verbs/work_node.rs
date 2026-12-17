@@ -17,6 +17,7 @@ use policy::providers::claude_code::CLAUDE_CODE;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use store::{all, one, run};
+use tool_call::account_service::{AccountService, Mode};
 
 use super::work_node_hub::{HubDoor, HubHands};
 use super::work_node_isolated::{IsolatedDoor, IsolatedHands};
@@ -26,6 +27,7 @@ use super::work_node_setup::{
 };
 use super::{Answer, VerbError, deploy_link, home, service};
 use crate::control::claude_accounts::{Account, accounts};
+use crate::deployed::read_json;
 use crate::peers::node::{NodeKind, NodeService};
 use crate::watches::links::{
   Roots, SETUP_CLAUDE, deployed_commit, link_heard, link_refused, link_unit, node_path,
@@ -176,10 +178,6 @@ fn node_dir(data_root: &Path, node: &str) -> PathBuf {
 // the machine id its Linux shell reads.
 fn setup_record(data_root: &Path, node: &str) -> PathBuf {
   node_dir(data_root, node).join("setup.json")
-}
-
-fn read_json(path: &Path) -> Option<Value> {
-  serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 // How long ago a moment was, in whole minutes.
@@ -556,9 +554,41 @@ async fn logins(
   )
 }
 
+// Refused unless agency's key holds `editor` on `node/node:<name>`, and where that cannot be asked.
+pub(crate) async fn judge_reach(data_root: &Path, node: &str) -> Result<(), VerbError> {
+  let mode = Mode::read(data_root);
+
+  if mode != Mode::Console {
+    return Ok(());
+  }
+
+  let service = AccountService::read(data_root, mode, |name| std::env::var(name).ok());
+  let object = format!("node/node:{node}");
+  let unchecked = |why: &str| {
+    VerbError::Refused(format!("{node}: whether agency may reach it could not be checked: {why}"))
+  };
+  let Some(key) = service.key.as_deref() else {
+    return Err(unchecked("agency holds no key"));
+  };
+  let verdict = crate::chain::of(&service)
+    .check_caller(key, "editor", &object, None)
+    .await
+    .map_err(|why| unchecked(&why))?;
+
+  if !verdict.holds {
+    return Err(VerbError::Refused(format!("{node}: agency holds no editor on {object}")));
+  }
+
+  Ok(())
+}
+
 // The door to a node the node service keeps, over its SSH login or through its hub, and the label herdr shows it
-// by; refused for a node the service does not keep or that takes no work.
-async fn service_door(nodes: &dyn NodeService, node: &str) -> Result<(Door, String), VerbError> {
+// by; refused for a node the service does not keep, one agency may not reach or one that takes no work.
+async fn service_door(
+  data_root: &Path,
+  nodes: &dyn NodeService,
+  node: &str,
+) -> Result<(Door, String), VerbError> {
   let unreachable = |fault: crate::peers::PeerFault| VerbError::Refused(fault.to_string());
   let unlisted = || VerbError::Refused(format!("{node} is no node the node service keeps"));
   let no_route = || VerbError::Refused(format!("{node} has no route the node service names"));
@@ -569,6 +599,9 @@ async fn service_door(nodes: &dyn NodeService, node: &str) -> Result<(Door, Stri
     .into_iter()
     .find(|row| row.node == node)
     .ok_or_else(unlisted)?;
+
+  judge_reach(data_root, &row.node).await?;
+
   let door = match row.kind {
     NodeKind::Ssh => Door::Ssh(SharedLogin::new(
       nodes.ssh_login(node).await.map_err(unreachable)?.ok_or_else(no_route)?,
@@ -623,7 +656,7 @@ async fn stand(
 
       (Door::Isolated(door), node.clone())
     }
-    None => service_door(nodes, node).await?,
+    None => service_door(data_root, nodes, node).await?,
   };
 
   let held = workplace(db, node).await?;

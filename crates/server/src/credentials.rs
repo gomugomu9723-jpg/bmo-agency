@@ -85,11 +85,11 @@ pub async fn keys(db: &DatabaseConnection) -> Result<Vec<Key>, Refused> {
   .collect()
 }
 
-/// Whose a credential is.
+/// Whose a credential is: a person's or a unit's, or no one's, which only the deployment's own rows name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
-  /// The platform's: no person's and no unit's.
-  Platform,
+  /// No person's and no unit's.
+  Nobody,
   Person(i64),
   Unit(i64),
 }
@@ -100,7 +100,7 @@ impl Owner {
     match (account.owner_account, account.owner_unit) {
       (_, Some(unit)) => Self::Unit(unit),
       (Some(person), None) => Self::Person(person),
-      (None, None) => Self::Platform,
+      (None, None) => Self::Nobody,
     }
   }
 
@@ -109,7 +109,7 @@ impl Owner {
     match (key.owner_account, key.owner_unit) {
       (Some(person), _) => Self::Person(person),
       (None, Some(unit)) => Self::Unit(unit),
-      (None, None) => Self::Platform,
+      (None, None) => Self::Nobody,
     }
   }
 }
@@ -118,14 +118,12 @@ impl Owner {
 /// unit with its own path, itself first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holder {
-  /// The deployment's own row.
-  Platform,
-  /// A person's row, with whether the relations answer them `admin` on the platform, which names the platform's
-  /// credentials as the platform's own rows do.
+  /// The deployment's own row, which no one owns.
+  Nobody,
+  /// A person's row.
   Person {
     account: i64,
     units: Vec<i64>,
-    platform: bool,
   },
   Unit {
     units: Vec<i64>,
@@ -133,39 +131,37 @@ pub enum Holder {
 }
 
 impl Holder {
-  /// Whether a road of this holder may name a credential of `owner`, lendable where a Claude account is lent to
-  /// other people's runs.
-  pub fn may_name(&self, owner: Owner, lendable: bool) -> bool {
+  /// Whether a road of this holder may name a credential of `owner`: a person's own, and a unit's of their path; no
+  /// other person's, since another person's run goes out on a credential only through their organisation's, and none
+  /// of no one's, which the deployment's own rows alone name (docs/supply.md, 「Who owns a login」).
+  pub fn may_name(&self, owner: Owner) -> bool {
     match (self, owner) {
-      (Self::Platform, Owner::Platform) => true,
-      (Self::Platform, _) => false,
-      (Self::Person { account, .. }, Owner::Person(person)) => *account == person || lendable,
-      (Self::Person { units, .. } | Self::Unit { units }, Owner::Unit(unit)) => {
-        units.contains(&unit) || lendable
-      }
-      (Self::Unit { .. }, Owner::Person(_)) => lendable,
-      (Self::Person { platform, .. }, Owner::Platform) => *platform || lendable,
-      (Self::Unit { .. }, Owner::Platform) => lendable,
+      (Self::Nobody, Owner::Nobody) => true,
+      (Self::Nobody, _) => false,
+      (Self::Person { account, .. }, Owner::Person(person)) => *account == person,
+      (Self::Person { units, .. } | Self::Unit { units }, Owner::Unit(unit)) => units.contains(&unit),
+      (Self::Unit { .. }, Owner::Person(_)) => false,
+      (Self::Person { .. } | Self::Unit { .. }, Owner::Nobody) => false,
     }
   }
 }
 
-/// The source of a person's order a run on a credential of `owner` goes out on: their own, their unit's, or the
-/// platform's.
+/// The source of a person's order a run on a credential of `owner` goes out on: their own, their unit's, or none,
+/// a credential no one they stand for owns being no source of theirs (docs/supply.md, 「The sources」).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
   Personal,
   Organisation(i64),
-  Platform,
+  Nothing,
 }
 
 /// What a person's run on a credential of `owner` takes: their own where it is theirs, a unit's of their `path`
-/// where that unit's, and a platform source for every other, lent to them.
+/// where that unit's, and nothing for every other.
 pub fn wanted(owner: Owner, person: i64, path: &[i64]) -> Wanted {
   match owner {
     Owner::Person(own) if own == person => Wanted::Personal,
     Owner::Unit(unit) if path.contains(&unit) => Wanted::Organisation(unit),
-    _ => Wanted::Platform,
+    _ => Wanted::Nothing,
   }
 }
 
@@ -191,32 +187,19 @@ pub fn sources_for(
       Ok((vec![organisation.to_owned()], vec![unit]))
     }
     Wanted::Organisation(_) => Err(organisation),
-    Wanted::Platform => {
-      let platform: Vec<String> = order
-        .iter()
-        .filter(|source| *source != PERSONAL && *source != organisation)
-        .cloned()
-        .collect();
-
-      if platform.is_empty() { Err(PLATFORM) } else { Ok((platform, Vec::new())) }
-    }
+    Wanted::Nothing => Err(PLATFORM),
   }
 }
 
-/// The owner of the credential a road names on `provider`, with whether it is lent to other people's runs; none
-/// where it names none the store holds, a key of another road, or a login of another provider.
+/// The owner of the credential a road names on `provider`; none where it names none the store holds, a key of
+/// another road, or a login of another provider.
 pub async fn owner_named(
   db: &DatabaseConnection,
   provider: &str,
   reference: &str,
-) -> Result<Option<(Owner, bool)>, Refused> {
+) -> Result<Option<Owner>, Refused> {
   if let Some(id) = key_id(reference) {
-    return Ok(
-      key(db, id)
-        .await?
-        .filter(|key| key.road == provider)
-        .map(|key| (Owner::of_key(&key), false)),
-    );
+    return Ok(key(db, id).await?.filter(|key| key.road == provider).map(|key| Owner::of_key(&key)));
   }
 
   // The login must be one of the road's own provider, as the key above must be of its own road: an account of
@@ -226,7 +209,7 @@ pub async fn owner_named(
       .await?
       .iter()
       .find(|account| account.id == reference && account.provider == provider)
-      .map(|account| (Owner::of_account(account), account.lendable)),
+      .map(Owner::of_account),
   )
 }
 
@@ -238,25 +221,20 @@ pub fn keyed_road(provider: &str) -> bool {
     && harness_providers::provider(provider).is_some_and(|found| found.models_on_gateway())
 }
 
-/// The holder a row of `owner` or `unit` stands for: the platform for a row of neither, a person with their path
-/// and whether they stand `admin` on the platform, or a unit with its own.
-pub async fn holder(
-  ground: &crate::places::Ground,
-  owner: Option<i64>,
-  unit: Option<i64>,
-) -> Result<Holder, Refused> {
+/// The holder a row of `owner` or `unit` stands for: no one for a row of neither, a person with their path, or
+/// a unit with its own.
+pub async fn holder(ground: &crate::places::Ground, owner: Option<i64>, unit: Option<i64>) -> Holder {
   if let Some(unit) = unit {
-    return Ok(Holder::Unit {
+    return Holder::Unit {
       units: crate::supply::sources::unit_path(ground, unit).await,
-    });
+    };
   }
 
-  Ok(match owner {
+  match owner {
     Some(account) => Holder::Person {
       account,
       units: crate::supply::sources::path_for(ground, account).await,
-      platform: crate::relations::is_admin(ground, account).await?,
     },
-    None => Holder::Platform,
-  })
+    None => Holder::Nobody,
+  }
 }

@@ -43,6 +43,9 @@ desktop coding agent whose models and tools are served from elsewhere.
 - **An organisation unit holds nodes, many units a node and many nodes a unit,** each a record of the unit and
   the node (`docs/api.md`, 「unit-nodes」). A node a unit holds is the unit's and the units under it: it is an
   owned node whose owners are the accounts designated onto it, and no account reaches it by being in the unit.
+- **A unit's node is written as the unit's owner relation:** each record stands in the account service as `owner`
+  of `agency/node:<node>` for `unit:<unit>`, written and taken back with the record as every owned row's is
+  (`docs/account-isolation.md`, 「Relations」).
 - **Who may give a unit a node:** the deployment's own call and the administrator's give a unit a node no account
   holds as its own; a person who heads a unit holding the node delegates it down, to a unit they head as well,
   a head of a unit heading the units below it as the chain answers (`docs/api.md`, 「Who a caller acts for」). The
@@ -105,8 +108,8 @@ desktop coding agent whose models and tools are served from elsewhere.
     provider, its place opened on the node, its folder read as the node reads this machine's roots. On Claude
     Code the program in that place is Claude Code on the run's line, on the login its supply source takes
     (`docs/supply.md`, 「Choosing a source as a run starts」): the person's own login signed in on the node, their
-    own `api-key` account, or, on a node the account shares with no other, the token for the nodes of the first
-    lendable login the walk offers among those that run on a node (`docs/work-nodes.md`, 「The logins on a node」). On another provider it is that road's own
+    own `api-key` account, or the token for the nodes of their organisation's login (`docs/work-nodes.md`, 「The
+    logins on a node」). On another provider it is that road's own
     program, on the account's call key;
   - the link mirrors each of these places as it mirrors a worker's: its program and settings sent, its running
     record and its transcripts brought back;
@@ -201,10 +204,6 @@ desktop coding agent whose models and tools are served from elsewhere.
 - **The node tool runs an owner's command inside that owner's root.** The access read answers `root`, the node
   path of the caller's account's root where its record names the node co-owned, null otherwise (`docs/api.md`,
   「person-nodes」), and the node service's tool starts the command there, refusing where the folder is missing.
-- **No login lent to an account is placed on a node it co-owns.** Since every account's programs there read every
-  other's, a platform login lent to a co-owning account would be the others' too; a run of such an account on Claude
-  Code goes out on its own login, its organisation's or none, and a program already standing there on a lent login
-  is let go between its turns (`docs/supply.md`, 「The lendable accounts」).
 - **One account's programs still read every other account's root on the node.** No launch wrap hides them, since
   one that hid `<node root>/accounts` alone would not confine a program running as the node's one user:
   - every program of that user that stands outside the wrap — the herdr session, the agent host, the far end —
@@ -235,7 +234,7 @@ reached the way the node already reaches the tool host: over the link, behind th
 
   | Capability | Left out of the configuration | Handed in its place | The record holds |
   |---|---|---|---|
-  | `jobs.file` | `job`, `agency` | the tool host's `agency` namespace, agency's own job tools — `file_item`, `stop_job`, `review_job` (`docs/tools.md`, 「The job tools on a node」) — with the job service's queue readings `bmo/todo_list` and `bmo/todo_show` shown by name | `jobs.file` |
+  | `jobs.file` | `job`, `agency` | the tool host's `agency` namespace, agency's own job tools — `file_item`, `stop_job`, `move_job`, `review_job` (bmo-pipeline's `docs/tools.md`, 「The job tools on a node」) — with the job service's queue readings `bmo/todo_list` and `bmo/todo_show` shown by name | `jobs.file` |
   | `web.pages` | `explorer` | the tool host's `web` namespace, the explorer service's `web_search` and `web_fetch` | `web.read` |
   | `documents.file` | `artifact` | the tool host's `artifact` namespace, the artifact service's own entries of its harness tools (the artifact service's `docs/api.md`) | `documents.file` |
 
@@ -949,7 +948,10 @@ them unless it is held off, and the listing of 「Attaching skills and MCP serve
 `bmo-agency node work setup <node> --install`, `check` and `sync` still stand, read and bring up a PC's workplace by
 the administrator's own call, with the steps an SSH node's take (`docs/work-nodes.md`, 「The workplace on a node」),
 through the hub the node service names for the node: its control address, its settings file, and the agent's name,
-every request carrying a credential scoped to that agent (「Who reaches a node」). Such a workplace needs a Linux
+every request carrying a credential scoped to that agent (「Who reaches a node」). A node the node service keeps, over
+SSH or through its hub, is reached only where agency's key holds `editor` on `node/node:<name>`, which the node
+service's relations declare; a key that does not, and an account service that does not answer, refuse the step before
+the node or its hub is asked; the link watch writes no link spec for such a node. Such a workplace needs a Linux
 shell, WSL on a Windows PC, with a user manager running while nobody is logged in, bubblewrap for the person's
 personal tools, and jake's agent offering the link's two ports to stream to (`policy/person-nodes.toml`).
 

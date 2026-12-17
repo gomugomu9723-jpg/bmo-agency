@@ -15,8 +15,8 @@ use agency_server::door::place_run::{
   read_status,
 };
 use agency_server::verbs::agent_status::{
-  Asked, CLOSED_INPUT, Ground, Refuses, agent_status, notice_mark_output, shell_guard, typed_hook_output,
-  typed_submission,
+  Asked, CLOSED_INPUT, Ground, Refuses, add_context, agent_status, notice_mark_output, shell_guard,
+  typed_hook_output, typed_submission,
 };
 use agency_server::wording::{WORDING_DOCUMENT, parse_glossary};
 use axum::Router;
@@ -31,16 +31,20 @@ const SESSION: &str = "7b357775-bf0e-4e3a-8b77-823abe359a4d";
 // The wording document of the code tree a hook reads, holding one banned term a line can carry alone.
 const GLOSSARY: &str = "# Wording\n\n## Banned terms\n\n- en · utilise → use\n";
 
+// The hook's whole environment is `env`: its data root is one of its own, holding no key until a test writes
+// one, so nothing of the environment the test runs in, a real key or a session token, reaches what it sends.
 struct Hook {
   place: tempfile::TempDir,
   config: tempfile::TempDir,
   tree: tempfile::TempDir,
+  data: tempfile::TempDir,
   env: BTreeMap<String, String>,
 }
 
 impl Hook {
   fn new() -> Self {
     let tree = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
 
     std::fs::write(tree.path().join(WORDING_DOCUMENT), GLOSSARY).unwrap();
 
@@ -48,12 +52,21 @@ impl Hook {
       place: tempfile::tempdir().unwrap(),
       config: tempfile::tempdir().unwrap(),
       tree,
-      env: BTreeMap::new(),
+      env: BTreeMap::from([("BMO_DATA_DIR".to_owned(), data.path().to_string_lossy().into_owned())]),
+      data,
     }
   }
 
   fn path(&self) -> &Path {
     self.place.path()
+  }
+
+  // Agency's key written into the hook's data root (docs/account-isolation.md, 「A unit's key」).
+  fn hold_key(&self, key: &str) {
+    let identity = self.data.path().join("env/identity");
+
+    std::fs::create_dir_all(&identity).unwrap();
+    std::fs::write(identity.join("agency.token"), key).unwrap();
   }
 
   // One call of the hook with its flags, handed `payload`, at the moment named.
@@ -384,6 +397,13 @@ async fn a_failed_requests_end_is_a_turns_end_counted_and_never_held() {
 
 // A service answering `/turn-contexts` with a composition, writing down what it was asked and with what token.
 async fn composing() -> (u16, Arc<Mutex<Vec<(Option<String>, Value)>>>) {
+  composing_refusing(None).await
+}
+
+// The same service refusing 401 the one bearer named, as a server that does not take agency's key yet.
+async fn composing_refusing(
+  refused: Option<&'static str>,
+) -> (u16, Arc<Mutex<Vec<(Option<String>, Value)>>>) {
   let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
   let port = listener.local_addr().unwrap().port();
   let asked = Arc::new(Mutex::new(vec![]));
@@ -398,9 +418,15 @@ async fn composing() -> (u16, Arc<Mutex<Vec<(Option<String>, Value)>>>) {
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
       let body = request.into_body().collect().await.unwrap().to_bytes();
+      let refuses = refused.is_some_and(|refused| token.as_deref() == Some(&format!("Bearer {refused}")));
 
       heard.lock().unwrap().push((token, serde_json::from_slice(&body).unwrap()));
-      axum::Json(json!({ "context": "<round of the owner's chat>" }))
+
+      if refuses {
+        (StatusCode::UNAUTHORIZED, axum::Json(json!({ "error": "unauthorized" })))
+      } else {
+        (StatusCode::OK, axum::Json(json!({ "context": "<round of the owner's chat>" })))
+      }
     }
   });
 
@@ -499,14 +525,79 @@ async fn a_persons_typed_line_is_handed_the_services_composition_and_nothing_els
     serde_json::from_str::<Value>(&said[0]).unwrap(),
     json!({ "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "<round of the owner's chat>" } })
   );
+  assert_eq!(bearers(&asked.lock().unwrap()), ["the control token"]);
   assert_eq!(
-    *asked.lock().unwrap(),
-    [(
-      Some("Bearer typed-token".to_owned()),
-      json!({ "text": "sort out today's plan", "sessionId": SESSION })
-    )]
+    bodies(&asked.lock().unwrap()),
+    [json!({ "text": "sort out today's plan", "sessionId": SESSION })]
   );
   assert!(read_run(hook.path()).unwrap().person);
+}
+
+/// a typed line is asked under agency's key with the control token behind it, and under the control token alone
+/// where the key is its run's session token (docs/account-isolation.md, 「A unit's key」)
+#[tokio::test]
+async fn a_typed_line_is_asked_under_agencys_key_and_again_under_the_control_token_where_it_is_refused() {
+  async fn typed(hook: Hook) -> Vec<String> {
+    let line = json!({ "prompt": "sort out today's plan", "session_id": SESSION });
+
+    begin_run(hook.path(), "chat:9", "chat", now() - 1_000, BTreeMap::new()).unwrap();
+    assert!(hook.call("submit", &["--compose-typed"], &line).await.is_empty());
+    end_run(hook.path(), now()).unwrap();
+
+    hook.call("submit", &["--compose-typed"], &line).await
+  }
+  let keyed = |port: u16, run: Option<&str>| {
+    let mut hook = Hook::new();
+
+    hook.hold_key("agency-key");
+    hook.env.insert("AGENCY_CONTROL_PORT".into(), port.to_string());
+    hook.env.insert("AGENCY_CONTROL_TOKEN".into(), "typed-token".into());
+    if let Some(run) = run {
+      hook.env.insert("BMO_MCP_TOKEN".into(), run.to_owned());
+    }
+    hook
+  };
+
+  let (port, asked) = composing().await;
+  let said = typed(keyed(port, Some("a-run's-token"))).await;
+
+  assert_eq!(
+    serde_json::from_str::<Value>(&said[0]).unwrap()["hookSpecificOutput"]["additionalContext"],
+    json!("<round of the owner's chat>")
+  );
+  assert_eq!(bearers(&asked.lock().unwrap()), ["agency's key"]);
+
+  let (port, asked) = composing_refusing(Some("agency-key")).await;
+  let said = typed(keyed(port, None)).await;
+
+  assert_eq!(
+    serde_json::from_str::<Value>(&said[0]).unwrap()["hookSpecificOutput"]["additionalContext"],
+    json!("<round of the owner's chat>")
+  );
+  assert_eq!(bearers(&asked.lock().unwrap()), ["agency's key", "the control token"]);
+
+  let (port, asked) = composing().await;
+
+  typed(keyed(port, Some("typed-token"))).await;
+  assert_eq!(bearers(&asked.lock().unwrap()), ["the control token"]);
+}
+
+// The bearers a service heard, each named by the test's own credential it is; any other is named only as such,
+// so a real key that reached the service is never printed by a failing test.
+fn bearers(asked: &[(Option<String>, Value)]) -> Vec<&'static str> {
+  asked
+    .iter()
+    .map(|(bearer, _)| match bearer.as_deref() {
+      Some("Bearer typed-token") => "the control token",
+      Some("Bearer agency-key") => "agency's key",
+      Some(_) => "another bearer",
+      None => "no bearer",
+    })
+    .collect()
+}
+
+fn bodies(asked: &[(Option<String>, Value)]) -> Vec<Value> {
+  asked.iter().map(|(_, body)| body.clone()).collect()
 }
 
 /// a word the service pushed that lands after the turn's end is the round's, not a typed line
@@ -760,19 +851,22 @@ async fn a_typed_line_goes_on_with_a_line_saying_why_where_the_service_cannot_co
     said["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned()
   };
   let refused = refusing().await;
+  // A data root holding no key, so the token the program names is the one bearer.
+  let data = tempfile::tempdir().unwrap();
   // A port nothing listens on: one bound and let go.
   let gone = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
 
   assert!(
-    context(typed_hook_output("plan", SESSION, gone, None).await)
-      .contains("could not be composed (the program has no AGENCY_CONTROL_TOKEN to ask agency with)")
+    context(typed_hook_output("plan", SESSION, gone, None, None, data.path()).await)
+      .starts_with("[typed][time:")
   );
   assert!(
-    context(typed_hook_output("plan", SESSION, refused, Some("t")).await)
-      .contains("(agency answered 501: no consumer composes a typed line)")
+    context(typed_hook_output("plan", SESSION, refused, Some("t"), None, data.path()).await)
+      .ends_with("]: plan")
   );
   assert!(
-    context(typed_hook_output("plan", SESSION, gone, Some("t")).await).ends_with("so it goes on as typed.")
+    context(typed_hook_output("plan", SESSION, gone, Some("t"), None, data.path()).await)
+      .ends_with("]: plan")
   );
 }
 
@@ -830,6 +924,18 @@ fn a_dsh_shell_refuses_before_it_runs_and_runs_every_other_command() {
 
 const NOTICE: &str = "<task-notification>\n<task-id>a60</task-id>\n<status>completed</status>\n<result>Six sets.</result>\n</task-notification>";
 
+/// a notice the program hands itself on a line that carries nothing apart is marked as the harness's own word,
+/// where the chat line's page says it once instead
+#[tokio::test]
+async fn a_notice_on_a_line_carrying_nothing_apart_is_marked_as_the_harness_s_own() {
+  let hook = Hook::new();
+  let notice = json!({ "session_id": "s", "prompt": NOTICE });
+
+  begin_run(hook.path(), "job:1", "a job", now(), BTreeMap::new()).unwrap();
+
+  assert_eq!(hook.call("submit", &[], &notice).await, [notice_mark_output()]);
+}
+
 /// on a line that carries its background apart, a stop writes each task it names running under the room of the
 /// run standing in the place, once; the notice's submit is written beside it and is the program's own turn,
 /// opening no person's turn and composing nothing; and the run closes at the stop with the work still running
@@ -861,10 +967,9 @@ async fn a_supervisor_s_stop_writes_its_background_under_the_room_and_the_notice
 
   let notice = json!({ "session_id": "s", "prompt": NOTICE });
 
-  assert_eq!(
-    hook.call("submit", &carry, &notice).await,
-    [notice_mark_output()],
-    "a notice is composed nothing and marked as the harness's own"
+  assert!(
+    hook.call("submit", &carry, &notice).await.is_empty(),
+    "a notice is composed nothing and marked nothing: the page says what a task notification is"
   );
 
   let run = read_run(hook.path()).unwrap();
@@ -893,6 +998,86 @@ async fn a_supervisor_s_stop_writes_its_background_under_the_room_and_the_notice
   assert!(
     matches!(&lines[1], BackgroundLine::Notice { notice, .. } if notice.task == "a60" && notice.ended())
   );
+}
+
+/// a call's hook asks the brain nothing where the program holds no session token, and the memories a prompt calls
+/// up join what the submit hook already adds, in its one answer
+#[tokio::test]
+async fn the_step_recall_needs_the_session_s_token_and_answers_a_submit_once() {
+  let hook = Hook::new();
+  let call = json!({ "session_id": "s", "tool_name": "Read", "tool_input": { "file_path": "/a/b.rs" } });
+
+  assert!(hook.call("recall", &[], &call).await.is_empty());
+  assert!(!hook.path().join("step-recall").exists());
+
+  let mut printed = vec![notice_mark_output()];
+
+  add_context(&mut printed, "Memories this step calls up:\n- one");
+
+  let said: Value = serde_json::from_str(&printed[0]).unwrap();
+  let context = said["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+
+  assert_eq!(printed.len(), 1);
+  assert_eq!(said["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+  assert!(context.contains("not a new instruction"), "{context}");
+  assert!(context.ends_with("\n\nMemories this step calls up:\n- one"), "{context}");
+}
+
+/// a call's hook calls `bmo use bmo/brain_recall` for a step and hands the program the memories under their line,
+/// and nothing where the answer's block is empty
+#[tokio::test]
+async fn a_call_s_hook_hands_on_what_the_brain_calls_up_and_nothing_for_an_empty_block() {
+  let hook = Hook::new();
+  let bin = tempfile::tempdir().unwrap();
+  let answered = |block: &str| {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let answer = json!({ "block": block, "chosen": [] });
+    let stand_in = bin.path().join("bmo");
+    let asked = bin.path().join("asked");
+
+    std::fs::write(&stand_in, format!("#!/bin/sh\necho \"$@\" > '{}'\necho '{answer}'\n", asked.display()))
+      .unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+  };
+  let called = |file: &str| {
+    let payload = json!({ "session_id": "s", "hook_event_name": "PostToolUse", "tool_name": "Read",
+      "tool_input": { "file_path": file } });
+    let mut child = std::process::Command::new(crate::support::binary::path("bmo-agency"))
+      .args(["agent-status", "recall", "--place"])
+      .arg(hook.path())
+      .env_clear()
+      .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+      .env("BMO_DATA_DIR", hook.data.path())
+      .env("BMO_MCP_TOKEN", "a-session-token")
+      .stdin(std::process::Stdio::piped())
+      .stdout(std::process::Stdio::piped())
+      .spawn()
+      .unwrap();
+
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), payload.to_string().as_bytes()).unwrap();
+
+    String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+  };
+
+  answered("- [#1 tip] Walk first.");
+
+  let said: Value = serde_json::from_str(called("/a/one.rs").trim()).unwrap();
+  let asked = std::fs::read_to_string(bin.path().join("asked")).unwrap();
+
+  assert_eq!(said["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+  assert_eq!(
+    said["hookSpecificOutput"]["additionalContext"],
+    "Memories this step calls up:\n- [#1 tip] Walk first."
+  );
+  assert!(
+    asked.starts_with("use bmo/brain_recall --json ") && asked.contains("\"step\":true"),
+    "{asked}"
+  );
+
+  answered("");
+
+  assert_eq!(called("/a/two.rs"), "");
 }
 
 /// a job's line carries nothing apart: neither its stop nor a notice's submit writes a background record, and

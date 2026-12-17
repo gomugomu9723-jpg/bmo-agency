@@ -82,7 +82,6 @@ binaries = [
   "app-put-tool",
   "skill-put-tool",
   "secret-request-tool",
-  "jobs-tool",
   "agents-tool",
   "person-nodes-tool",
   "relay-tool",
@@ -105,6 +104,38 @@ units = ["deploy/*.service"]
 # is not counted, since the next server picks it up and its caller re-attaches by its key, nor is a running
 # job, whose lease pass takes its item again (docs/sessions.md, 「A restart hands the session over」).
 quiet = "sh deploy/quiet"
+
+# The platform mode every unit reads once as it starts (bmo-web's docs/accounts.md, 「The platform mode」), written
+# before the flip as the value the install input `platform.mode` declares by default, `console`, where the data root
+# holds no word for it, so no unit starts on a value nobody wrote. A word standing there, kept by the install's
+# `--set` or by hand, is left as it stands.
+[[deploy.step]]
+id = "platform-mode"
+phase = "before-flip"
+command = '''
+set -eu
+mode="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/env/platform-mode"
+if ! grep -q '[^[:space:]]' "$mode" 2>/dev/null; then
+  mkdir -p "${mode%/*}"
+  printf 'console\n' > "$mode.writing"
+  mv "$mode.writing" "$mode"
+fi
+'''
+
+# The key this service calls the account service and the units it reaches under (`service:agency`), made once under
+# the data root's `env/identity/` and left as it stands, so the relations of `relations.toml` are declared on it.
+[[deploy.step]]
+id = "identity"
+phase = "before-flip"
+command = '''
+set -eu
+key="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/env/identity/agency.token"
+if [ ! -s "$key" ]; then
+  mkdir -p "${key%/*}"
+  ( umask 077; printf 'sk-bmo-%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" > "$key.writing" )
+  mv "$key.writing" "$key"
+fi
+'''
 
 # The verbs' binary, linked into `.local/bin` under the home directory beside `bmo`, which serves the nouns it
 # declares from there (bmo-cli's docs/api.md, 「The unit command」).
@@ -275,17 +306,6 @@ bmo-pocket put tools/secret_request/.placed --placed --service agency --allow ro
 '''
 
 [[deploy.step]]
-id = "place-jobs"
-phase = "before-flip"
-command = '''
-set -eu
-rm -rf tools/jobs/.placed
-mkdir -p tools/jobs/.placed
-cp bin/jobs-tool tools/jobs/tool.toml tools/jobs/file_item.json tools/jobs/rewrite_item.json tools/jobs/stop_job.json tools/jobs/review_job.json tools/jobs/manual.md tools/jobs/.placed/
-bmo-pocket put tools/jobs/.placed --placed --service agency --allow jobs.file
-'''
-
-[[deploy.step]]
 id = "place-agents"
 phase = "before-flip"
 command = '''
@@ -403,20 +423,6 @@ command = '''
 if [ ! -e "$HOME/.local/bin/herdr" ] && [ -x bin/herdr ]; then
   mkdir -p "$HOME/.local/bin"
   ln -sfn "$HOME/.local/share/bmo-agency/deploy/bin/herdr" "$HOME/.local/bin/herdr"
-fi
-'''
-
-# The chat line's documents linked into the data root's prompts folder, where the receiver reads the room block's
-# owner document, from the deploy tree, so each release's documents are the ones read. A folder standing there is
-# left as it stands.
-[[deploy.step]]
-id = "link-chat-documents"
-phase = "before-flip"
-command = '''
-data="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}"
-mkdir -p "$data/prompts"
-if [ ! -e "$data/prompts/chat" ] || [ -L "$data/prompts/chat" ]; then
-  ln -sfn "$HOME/.local/share/bmo-agency/deploy/prompts/agents/chat" "$data/prompts/chat"
 fi
 '''
 

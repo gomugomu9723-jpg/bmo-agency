@@ -18,7 +18,7 @@ use procfs::FromRead as _;
 use serde_json::{Value, json};
 use store::all;
 
-use super::{Answer, VerbError};
+use super::{Answer, VerbError, mb};
 use crate::Refusal;
 use crate::now_ms;
 use crate::places::Ground;
@@ -147,13 +147,7 @@ async fn open_runs(db: &sea_orm::DatabaseConnection) -> Result<Vec<RunRow>, Refu
 }
 
 async fn open_jobs(db: &sea_orm::DatabaseConnection) -> Result<Vec<JobRow>, Refusal> {
-  let rows = all(
-    db,
-    r#"SELECT "id", "item_id", "worker_name", "state", "started_at", "run_name" FROM "jobs"
-       WHERE "state" IN ('starting', 'running') ORDER BY "started_at""#,
-    vec![],
-  )
-  .await?;
+  let rows = crate::job_facts::starting_or_running(db).await?;
 
   Ok(
     rows
@@ -311,11 +305,6 @@ pub fn elapsed(at: i64) -> String {
   } else {
     format!("{}h {}m", seconds / 3600, seconds % 3600 / 60)
   }
-}
-
-fn mb(kilobytes: Option<i64>) -> String {
-  kilobytes
-    .map_or_else(|| "-".to_owned(), |kb| format!("{:.1}", (kb as f64 * 10.0 / 1024.0).round() / 10.0))
 }
 
 fn machine_line(machine: &MachineRow) -> String {

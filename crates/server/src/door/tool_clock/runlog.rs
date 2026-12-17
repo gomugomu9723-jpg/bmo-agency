@@ -20,6 +20,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Seek as _, SeekFrom};
+use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use super::written_files;
@@ -28,7 +29,8 @@ use super::written_files;
 const TAIL_BYTES: u64 = 262_144;
 
 /// What a runner counted, summed over the summary lines of its own shape.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Counts {
   pub passed: u64,
   pub failed: u64,
@@ -44,7 +46,8 @@ impl Counts {
 
 /// What the watch read of one command's log: the path a person opens, the moment it was last seen growing, the
 /// last lines it holds, and what the runner counted where it prints counts.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LogRead {
   pub path: String,
   pub grew_at: i64,
@@ -114,7 +117,7 @@ impl LogWatch {
       return None;
     }
 
-    let read = tail(path.as_str(), chars);
+    let read = tail(path.as_str(), TAIL_BYTES, chars);
     let counts = counts_in(&read);
     let keep = read.len().saturating_sub(lines);
 
@@ -127,20 +130,36 @@ impl LogWatch {
   }
 }
 
-/// The end of a log as its lines, oldest first: each trimmed, its control characters taken out and cut at `chars`,
-/// empty lines let go; none where the file cannot be read.
-fn tail(path: &str, chars: usize) -> Vec<String> {
+impl LogWatch {
+  /// What the runner counted in the command's log as it stands now, read of the file its tree was seen writing
+  /// most, else of `fallback`: for a run that has ended, whose processes no read can find any more. None where no
+  /// log is known or it holds no summary.
+  pub fn last_counts(&self, fallback: Option<&str>, chars: usize) -> Option<Counts> {
+    let path = self
+      .files
+      .iter()
+      .max_by_key(|(path, (size, grew))| (*size, *grew, path.len()))
+      .map(|(path, _)| path.as_str())
+      .or(fallback)?;
+
+    counts_in(&tail(path, TAIL_BYTES, chars)).filter(|counts| !counts.untouched())
+  }
+}
+
+/// The last `bytes` of a log as its lines, oldest first: each trimmed, its control characters taken out and cut at
+/// `chars`, empty lines let go; none where the file cannot be read.
+pub(super) fn tail(path: impl AsRef<Path>, bytes: u64, chars: usize) -> Vec<String> {
   let Ok(mut file) = std::fs::File::open(path) else { return vec![] };
   let Ok(meta) = file.metadata() else { return vec![] };
-  let mut bytes = vec![];
+  let mut read = vec![];
 
-  if file.seek(SeekFrom::Start(meta.len().saturating_sub(TAIL_BYTES))).is_err()
-    || file.read_to_end(&mut bytes).is_err()
+  if file.seek(SeekFrom::Start(meta.len().saturating_sub(bytes))).is_err()
+    || file.read_to_end(&mut read).is_err()
   {
     return vec![];
   }
 
-  let text = String::from_utf8_lossy(&bytes);
+  let text = String::from_utf8_lossy(&read);
 
   text
     .lines()

@@ -79,6 +79,11 @@ impl Trees {
     Self::read(&|name| machine.var(name).map(str::to_owned))
   }
 
+  /// The trees as this process's environment names them.
+  pub fn of_process() -> Self {
+    Self::read(&|name| std::env::var(name).ok())
+  }
+
   /// The deploy tree's link: the named one, else `deploy` under agency's own installation directory in
   /// the home.
   pub fn deploy_link(&self, home: &Path) -> PathBuf {
@@ -124,6 +129,21 @@ impl Config {
         .map(PathBuf::from),
       trees: Trees::read(&variable),
     })
+  }
+
+  /// The same configuration with agency's own key, `service:agency`, as the credential of each service of the migrated
+  /// set it calls (the node service, the brain, the gate, the arbiter's master) in place of the token the deployment
+  /// names, which each of them is asked again under where it refuses the key (the `credential` crate); none leaves
+  /// the tokens as they stand.
+  pub fn under_key(mut self, key: Option<&str>) -> Self {
+    let Some(key) = key.map(str::to_owned) else { return self };
+
+    self.peers.node = self.peers.node.map(|peer| peer.under_key(&key));
+    self.peers.brain = self.peers.brain.map(|peer| peer.under_key(&key));
+    self.peers.gate = self.peers.gate.map(|gate| gate.under_key(&key));
+    self.peers.arbiter = self.peers.arbiter.map(|master| master.under_key(&key));
+
+    self
   }
 
   /// The brain repository: the folder the deployment names, else `brain` under the data root.

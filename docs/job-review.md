@@ -3,11 +3,13 @@
 A job does not end on its worker's word. Every turn of a job that answers is a report, and where its stage is
 examined the report is examined by the supervisor that ordered the work before the job goes on or ends: the
 supervisor questions the worker, sends the work back, or passes it, one report at a time, as often as it takes.
-A job whose item's work order holds steps runs them one stage at a time: a stage whose step is examined is
-examined before the next is handed over, and a stage whose step is not examined runs on of itself, its work
-carried to the next stage by a mark of its own («A stage that is not examined runs on»). The work whole is
-examined once more at the end. Every move of the examination, and every report that ran on, is written onto the
-item's review in the job service, in order.
+A job runs its stages one at a time: a stage whose work is examined is examined before the next is handed over,
+the investigation and the implementation, which are not examined, run on of themselves on their turn's word that
+the step is done («A stage that is not examined runs on»), and the verifier alone rules on the change the
+implementation left («Stages»). The stages are the nodes of the default pipeline, `AHAS Dev`. Where the
+investigation divides the work into parts, an implementation runs for each part and the verification rules once on
+the whole («Parts»). Every move of the
+examination, and every report that ran on, is written onto the item's review in the job service, in order.
 
 This document states how a job goes through its review: its stages, the checks, what the supervisor may do at
 each, the ceiling past which the work may be put to the owner, the owner's word, and the record. How a job is
@@ -32,15 +34,22 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
   written onto the item's review, and the job waits on its orderer's move. No turn runs, and the job keeps its
   agent's seat: the agent answers for the job until it ends, so no other job is let in on it meanwhile, however
   long that job has waited for the agent (`docs/role-agents.md`, 「Which agent a run takes」). A job under review
-  runs no turn, yet holds its agent until it ends, unless its review is parked or its commit merged
-  (`docs/role-agents.md`, 「When an agent is busy」). The seat is the
+  runs no turn, yet holds its agent until it ends, unless its review is parked — while the owner's question waits
+  past its due time (「The owner's word」), or with no turn running past the review's park span (「The checks」) —
+  or its commit merged (`docs/role-agents.md`, 「When an agent is busy」). A job the examination reaches the close
+  with nothing left to merge does not stand here: it ends at once and gives the seat back with its end
+  (「The close's turn」). The
+  seat is the
   job's slot lease, bound to none of its turns, so the end of the turn that reported does not give it back,
   and neither does a restart of agency while the job stands under review (`docs/role-slots.md`, 「The line」).
   The job's assignment keeps its checkout, every checkout lent to it stays lent (`docs/worker-slots.md`,
   「Loans across a job's review」), and its item's lease is renewed on the same clock as a running job's
   (`docs/api.md`, 「assignments and jobs」).
 - **A turn the review asks for runs the job again:** the job is `running` while it goes and `reviewing` once it
-  has answered, as many times as the review asks. A turn that ends in anything but an answer — failed, blocked,
+  has answered, as many times as the review asks. A failed verification writes the job `running` as the
+  orderer's rejection does, so a job that waits for a seat or a checkout for the work it was sent back reads as
+  that wait and never as a review; and a parked review that waits to take its checkout again stands under a
+  `checkout` hold naming the repository. A turn that ends in anything but an answer — failed, blocked,
   stopped, cut — ends the job as any job's turn ends it, its review left as it stood.
 - **The job keeps where its review stands,** read on every read of the job (`docs/api.md`, 「assignments and
   jobs」): its stages, the stage under way and how many there are, the round, the check due now — kept while a
@@ -48,7 +57,8 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
   its work was sent back (`rejections`), the owner's question where the work was put to the owner, and whether
   its checkout was given up while that question waited (「The owner's word」 below).
 - **A stop reaches a job under review as it reaches any job:** no turn carries it, so it is written stopped at
-  once, its assignment released and its lease given back.
+  once, its assignment released, the permission it holds taken back and its lease given back (「The job's
+  end」).
 
 ## The head every word opens with
 
@@ -70,36 +80,181 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
 - **The head is composed as the words go out,** from the same reading of the job's row its other words are composed
   from, and it stands in the words kept for a turn: a job launched again after a restart opens with the head of the
   stage it was carried on to, and a turn whose session could not be resumed carries the head with its own words
-  above the record of the review so far.
+  above the stage's own record, never the record of the stages before it.
 
 ## Stages
 
-- **Every job runs in the same two stages,** whose words stand in `policy/job-review.toml`: the investigation,
-  which settles briefly what the goal needs done, where and how, and the work. No item carries steps of its own,
-  and nothing of a work order is read or written.
-- **The investigation is not examined:** its turn saying with `bmo job done` that it is done whole hands the work
-  stage over. The work is examined, and its pass hands the close over; the job ends once the close's report passed.
-- **A review opens on the investigation,** and a rejection sends the stage under way back whole.
+- **Every job runs a pipeline,** a graph of nodes and the edges that say which follows which. The item's label
+  `pipeline=<name>` names it, and an item with none runs the default pipeline, `AHAS Dev` unless the setting
+  `job-pipeline-default` names another; a name no pipeline stands under refuses the launch 409 `no-pipeline`. The
+  pipelines and every version written of them are kept in the store (`pipelines`, `pipeline_versions`) and edited
+  through the job pipeline's own routes (bmo-pipeline's `docs/api.md`, 「Pipelines」). A job keeps the name and
+  version it began on in `review_nodes`, so editing a pipeline moves no job under way.
+- **`AHAS Dev` is the policy's pipeline,** in `policy/job-review.toml`, installed into the store where nobody has
+  written one under its name. Its three working nodes are the job's stages, with their words and roles: the
+  investigation, run by the scout, which settles briefly what the goal needs done, where and how; the
+  implementation, run by the coder, which does the work; and the verification, run by the verifier, which checks
+  the work against the goal and rules on it. An investigation whose report divides the work into parts runs an
+  implementation for each part, in order, and one verification of the whole (「Parts」 below). A `review` node
+  that stands aside (`aside = true`) follows each of them: the job runs on past it while the work before it
+  passes cleanly, and it holds no stage, so the stages and their numbers are the three nodes'. The report that
+  falls short is put to the orderer as that review, whose `fail` edge's `max` is how many times the work is sent
+  back before the question goes to the owner; a node with no review behind it takes `escalate_after`. No item
+  carries steps of its own, and nothing of a work order is read or written. The item's `agent-<stage>` and
+  `model-<stage>` labels name that stage's seat, and its own `agent` and `model` name the first stage's alone
+  (`docs/repositories.md`, 「An agent an item names」). A stage that names neither names no agent on the job: it
+  does not ask the line for a seat by its role or model alone, and its turn never goes out until the supervisor
+  gives it a seat. The stage gives the seat of the stage before back, keeps a `StageWait` settings row under
+  `stage_seat_wait:<job>:<key>`, and is held at its seat while the queue's take asks a free seat that may take it
+  about the stage (`docs/agent-control.md`, 「A free seat asks for the top item of its place」). The supervisor
+  answers `start`, giving the stage the asking seat's agent through the same move a supervisor's `POST /job-moves`
+  makes, or `wait`, leaving it waiting until it is asked about again; a move of the stage on its judgement names
+  the agent as well. Once an agent stands on the stage's seat the wait is forgotten, the stage's turn asks the line
+  for that agent by name, and the seat it is let in on is written on the job, kept to that stage's pass
+  (`docs/role-agents.md`, 「Which agent a run takes」). The wait is read from the store, so it stands across a
+  restart of agency. A branch of a fork that names no agent waits the same way, under its own node key.
+- **The job's row keeps where each node stands** in `review_nodes`: waiting, running, done or failed, which run of
+  a node repeated by parts, and, on a check node, how many times its `fail` edge was taken. `review_stage` is the
+  running node's place in the plan, and a row that keeps a stage number and no nodes is read as the nodes at that
+  stage.
+- **Edges that lead on together fork the job.** Where several edges that are not `fail` leave one node, the nodes
+  they lead to run at once, each a branch, and the branches meet at a `join` node. The join waits for every branch
+  and hands the node after it each branch's report under that branch's node name. While branches run, the job
+  stands at the join's stage.
+- **Each branch takes a seat of its own.** One job holds at most the policy's `branch_seats_most` of them at once,
+  and a branch past them waits for one to end. A job whose checkout stands on a linked machine does not fork,
+  and says why.
+- **A branch that fails ends the wait.** A branch fails where its check fails, or where a work node's turn ends
+  without the word that its step is done. The other running branches are stopped and the job goes along the failed
+  node's `fail` edge; where that edge is spent, or the node has none, the job puts a question to the supervisor.
+  It then stands at the failed node, the other running branches waiting: a turn the review asks for works that
+  node, and once it ends the branches that were stopped go out again, or the job passes the join where every
+  branch is done. A stop of the job cancels every branch's run.
+- **A node names the agent its run takes in one of two ways,** or neither, so that its `agent` role alone
+  stands. `seat` is an agent of the deployment by its key or label, as an item's `agent=` label names one
+  (`docs/role-agents.md`, 「Which agent a run takes」). `declare` is an agent the node holds in itself: its
+  `prompt`, `provider`, `model` and, where it needs one, `effort`; the pipeline registers it with the agency as a
+  declaration of its own and takes it a seat. A node never names both, and a `join` names neither.
+- **Only nodes that commit nothing run in parallel,** since branches share the job's checkout. A node whose
+  `commits` is set runs beside no other, and a graph that would run it so is refused with that reason, both as it
+  is saved and as it runs. A graph is refused as well where a node that two or more such edges lead into is not a
+  `join`, or a `join` has fewer than two; where branches meet anywhere but at their join; where a node with
+  `repeat` runs beside another; and where a `fail` edge of a node inside a branch leads anywhere but to the node
+  that forked it or one before. A branch is one line of nodes from its fork to its join, so a graph is refused too
+  where a branch is empty, forks again or ends before the join, and where any `fail` edge leads into a branch or a
+  join.
+- **Each stage keeps the seat its own turn ran on:** the agent, the role it ran as and the road its turns went
+  out on, written on the job under the stage's number as that stage settles its seat — the launch settles the
+  first stage's, and the turn going out settles every one after it. A read of the job answers the plan's stages
+  in their own order, each with its own seat and whether its turn has settled one yet, so two parts'
+  implementations are told apart by the agents each took rather than by the one the job last took
+  (`docs/api.md`, 「assignments and jobs」).
+- **Each stage is given only what it needs of the work before it:** the investigation its item's goal, background
+  and conversation; the implementation its goal and the investigation's report, or its own part of it; the
+  verification its goal, the implementation's report and the diff of the job's branch against its main, whole or
+  as files (「The turns the review asks for」). The
+  item's conversation is given to the investigation alone, and no stage's session is carried into the next
+  (「The turns the review asks for」 below).
+- **The investigation and the implementation are not examined:** each turn saying with `bmo job done` that its step
+  is done whole hands the next stage over — the investigation the implementation, or the first part's
+  implementation where its report divided the work, and the implementation the verification, carrying its own
+  report and the diff of the change, carried as files where it is large. Neither report is read by the orderer where it ran on: the verifier is the
+  one that judges what the coder did («The turns the review asks for»). Where a step cannot run on, what was found
+  is told with its report all the same («A stage that is not examined runs on»).
+- **The verification is ruled on by the verifier itself.** Its turn saying with `bmo job done` that the result
+  passes passes the stage, and its report leaving the word unsaid fails it. A failed verification hands the
+  last part's implementation the work again, with the verifier's grounds, counted as a sending back; the
+  implementation's next run-on hands the verification the change again. A `fail` edge loops so up to its `max`;
+  the next failed verdict puts a question to the supervisor, as `escalate` does (「The owner's word」). A check's
+  pass follows its `pass` edge where one leads on, and waits for the close where none does: the default
+  pipeline's verification has none, so its passing hands the close over, and the job ends once the close's report
+  passed. Where no commit stands outside its main, no close turn
+  can bring a report, so the verifier's own report is the final one: it is examined as the close's report is, with
+  the checks the work named under it, and the job ends once that passed.
+- **Work no change to its code can make pass goes to the orderer at once.** A verifier that finds what stands in
+  the way outside the code, such as a live environment that lacks something, a decision only a person makes or
+  another item that has to go live first, says so with `bmo job done --blocked '<what stands in the way>'`. The
+  stage is not passed and the implementation is not handed the work again, since it would only come back to the
+  same finding until the rounds ran out: the orderer examines the verification's report at once, told what stands
+  in the way, and settles it, puts it to the owner or holds the item. Only the verification says it; any other
+  stage puts what stands in its way to its supervisor with `bmo job ask`.
+- **The verifier commits nothing and mends nothing.** It checks the change as it stands; the coder mends it when
+  the verifier fails it. A report whose turn said the result passes but a checkout holds files no commit took is
+  a fail, so no work reaches the close outside a commit.
+- **A node is one of six kinds.** `work`, `check` and `join` are described above; three more let a graph carry
+  what a stage does beside a turn of an agent.
+  - An `instruction` node carries out its `instruction` on the report of the node before it, which is put ahead of
+    the instruction as it is for a `work` node. Its `agent` may stay empty, and then its turn runs on the seat of
+    the nearest node before it that names one. It is not examined: it runs on once its turn said its step is done.
+  - A `tool` node runs no turn. It calls the tool its `tool` table names (`namespace`, `name` and an `input`
+    table) as the job's own run would, and the tool's result is its report, handed to the node after it. A tool
+    that fails or is refused makes `tool_failed` its report, with no word that the step is done, so the orderer
+    examines it. Its `instruction`, `agent`, `seat` and `declare` stay empty; its step reads `namespace/name`.
+    A job that starts again after a restart calls the tool of the node it stood at once more.
+  - A `review` node has the report of the node before it reviewed by the orderer, with the rulings the orderer
+    gives each stage today: pass, send back, ask, correct and put to the owner. Its `pass` edge is the pass and its
+    `fail` edge the sending back, which loops to the node before it and has a `max`; asking, correcting and putting
+    to the owner leave the job at the review. It is examined by the orderer (`Examiner::Orderer`), and its turns
+    run on the seat of the node it reviews. A review with `aside` set stands aside as the first item of this list
+    says; it may follow a `check` node too, and has one `pass` edge at most. A review without it is a stage of its
+    own, and reviews a `work` or `instruction` node.
+  - A graph can carry the default pipeline's own shape with them: the investigation, the implementation of each
+    part and the verification whose `fail` edge loops to the implementation, a `review` that stands aside behind
+    each.
+- **A review opens on the investigation,** or, on a job resumed from an earlier one, on the stage that job stood at
+  (「A stopped job resumed」), and a rejection sends the stage under way back whole. A verifier's
+  fail is a sending back to the implementation and is counted as one.
+
+## Parts
+
+- **Parts hand the coder the work a piece at a time.** The coder runs on a cheaper model, which keeps to a short
+  instruction better than a long one, so an investigation whose list is more than one coder turn carries well
+  divides it into parts: its turn names each with `bmo job done --part '<the steps it covers>'`, two or more, at
+  most the policy's `parts_most`, each at most `part_chars`. One part, or none, is the work as one line. The parts
+  are the investigation's alone; no later stage names or changes one. The report the parts were named with is kept
+  on the job as its finding.
+- **The plan then runs the investigation, one implementation for each part in the order they were named, and one
+  verification of the whole work.** A job of n parts runs n + 2 stages. Each part's implementation runs on as
+  every implementation does, and its word that the part is done hands the next part's implementation over, or
+  the verification after the last. The verifier rules once, after the last part, on the implementation's report
+  and the diff of the whole change: its fail sends the last part's
+  implementation the work again with its grounds, and its pass hands over the close.
+- **What a part's turns are given:** each implementation the investigation's report and its part's step; the
+  verification the report of the last implementation, the investigation's report as the plan, and the diff of the
+  job's checkouts against their mains. A part may change any repository the job holds, its own and those lent to
+  it, and the implementation commits in every checkout it changed.
+- **A part's implementation runs as the coder and the verification as the verifier,** so `agent-implementation`
+  and `model-implementation` name the seat of every part's implementation, and `agent-verification` and
+  `model-verification` the verification's (`docs/repositories.md`, 「An agent an item names」).
 
 ## A stage that is not examined runs on
 
-- **The step says so, and its turn is asked for the word that it is done.** A step whose task holds `examined`
-  false is worked by one turn that is not examined as it ends (the job service's `docs/api.md`, 「Work orders and
-  tasks」). The turn handed that stage is told to say with `bmo job done` that the step is done, and only where it
-  is done whole («The worker's word that the work is done»). Nothing is read off the report's words.
-- **With the word the stage runs on.** Where the turn's word stands as its end is heard, every checkout the job holds is clean
-  of uncommitted files, and every commit those checkouts hold stands in the repository the step names — or the
-  step names none, and no commit stands outside the checkout the job was launched on — then the report is written
-  onto the item's review as any report is, with no verdict beside it since none was given, the stage's task is
-  `done`, and the next stage is handed over in the same session at once. No check comes due, no instruction goes to
-  the orderer, and no wait is written: the job goes on running while nobody is told of it. A plan never ends on a
-  step that is not examined, so a stage running on always has a stage behind it to hand over.
+- **The step says so, and its turn is asked for the word that it is done.** A stage whose policy row names no
+  examiner is worked by one turn that is not examined as it ends. The turn handed that stage is told to say with
+  `bmo job done` that the step is done, and only where it is done whole («The worker's word that the work is
+  done»), then to end the turn with its report and call no tool after it; a step that changed no file has nothing
+  to commit. Nothing is read off the report's words.
+- **With the word the stage runs on.** Where the turn's word stands as its end is heard, every checkout the
+  job holds is clean of uncommitted files, and every commit those checkouts hold stands in the repository
+  the step names — or the step names none, and no commit stands outside the checkout the job was launched on
+  — then the report is written onto the item's review as any report is, with no verdict beside it since none
+  was given, the stage's task is `done`, and the next stage is handed over in a new session of its own at
+  once. No check comes due, no instruction goes to the orderer, and no wait is written: the job goes on
+  running while nobody is told of it. A plan never ends on a step that is not examined, so a stage running
+  on always has a stage behind it to hand over.
+- **The checks its word named ride the final report.** The checks owed once the change is live that the word
+  running a stage on named are kept on the job with the run-on, each stage's latest whole word standing, and go
+  under the job's final report — the close's report, or the verifier's where nothing is left to merge — to the
+  orderer, who files each one («The worker's word that the work is done»). The review line for that report names
+  the checks owed once the change is live, and the report in the job's record carries them under the policy's
+  heading, so the orderer reads them there. Where agency examines the final report itself, the checks make it the
+  orderer's to examine: the close's word names none, so the checks kept on the job stand as its word. A stage
+  that runs on is asked for them with the word itself, since no examination of its report carries them anywhere.
 - **Where the work is not whole, the orderer is told at once.** Without the word, where a checkout holds files no
-  commit took, where a commit stands in a repository other than the step's own, where the stage's task cannot be
-  read to say what it examines, or where the job's work order has finished, the report is examined as an examined
-  stage's report is: the check comes due and its instruction goes to the orderer at once, carrying what was found
-  with the report. The orderer's moves are the same as at any other report, and its pass hands the next stage over
-  as it would have.
+  commit took, where the stage's task cannot be read to say what it examines, or where the job's work order has
+  finished, the report is examined as an examined stage's report is: the check comes due and its instruction goes
+  to the orderer at once, carrying what was found with the report. The orderer's moves are the same as at any
+  other report, and its pass hands the next stage over as it would have.
 - **The judgement is made once, and what a restart leaves uncarried goes out again from what the row keeps.** It
   is made as the turn's end is heard, from the turn's word, the stage's task and the job's checkouts, and it
   is the same road whether the end came back in the running process or was read off the record. Where a restart
@@ -109,8 +264,8 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
   hears a turn's end with no places of its own to carry the next stage's turn on, it tells the orderer at once,
   with that finding, rather than leaving a stage handed to nobody.
 - **What ran on is still looked at, upstream.** Nothing a stage committed reaches a main branch but through the
-  examination's permission, which no run-on gives: the close is reached only by a pass, and the stage before it is
-  examined, so the investigation's report is read with the work's.
+  examination's permission, which no run-on gives: the close is reached only by a pass, and the verifier rules on
+  the change with the implementation's report and its diff before it, so no work runs on to the close unjudged.
 
 ## The close's turn
 
@@ -120,6 +275,12 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
   `open` phase of the item's record of closes, and only the caller the settings mark as supervising writes it:
   a job's own close merges nothing that no examination passed, whatever the job's own plan or its worker says
   (the job service's `docs/api.md`, 「Where its closes stand」).
+- **Where the job holds nothing its mains do not, no close is owed and the verifier's report is the final one.**
+  A pass reaching the close over checkouts that hold no commit their main branch does not — a job that only
+  verified or read the live system, or that changed nothing — owes no close turn and waits for none, so no job
+  stands in the close's wait holding the seat of an agent another job waits on. The verifier's report is examined
+  as the close's report is, told to the orderer with the checks the work named under it, and the job ends with
+  that pass, recorded once, its seat and its checkout given back.
 - **Only a commit merges, so a work turn commits what it changed.** The work's turns are told to commit before
   they end, and an examined report is told to its examiner with the files its checkouts hold outside any commit.
   A pass that would carry the work past its last stage — to the close or to the job's end — over such files sends
@@ -128,6 +289,12 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
   same way, naming why, so a failed reading never lets the work end unseen. Whoever passes it, the orderer, agency's own review or the pass over a
   check the policy holds not, a job never ends with its work outside a commit, and the close's turn is handed only
   for commits that already stand, never to commit for the work.
+- **A permission no job can use is never left standing.** The permission is written after the job was read as
+  reviewing, so the review reads the job again once it is written: a job a stop has meanwhile ended has the entry
+  taken back and no close turn goes out. A review that opens takes back every `open` or `testing` entry its item
+  still holds, past the check that leaves a review already opened alone, so a job raised again is permitted only by
+  its own review's close, whatever an earlier job's end left behind (「The job's end」). Both take the entries back
+  as the job's end does, one call each under the ordinary caller.
 - **The permission names what was examined,** and the close compares the checkout's head with it before it
   fetches, rebases, prepares or checks anything. A head holding other commits is refused naming both, and is new
   work: it goes back through the examination, and the close turn that follows permits the new commit. A clean
@@ -155,12 +322,31 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
   itself, on the turn's word alone («The worker's word that the work is done»), and reads nothing off the words:
   - words whose turn's word stands pass the work, a report as well as an answer, and so does the owner's ruling;
   - where that word named checks owed once the change is live, the orderer takes the words instead, with the checks
-    under them, to pass the work and file each check a job can make as its own item; a check only the owner can make
-    holds nothing and is left on the closed item in his language as its `owner-check` label, which his console lists;
+    under them, to pass the work and, once the item is live, make each check its own tools reach; no check is filed as
+    an item or run as a job, and a check only the owner can make holds nothing and is left on the closed item in his
+    language as its `owner-check` label, which his console lists;
   - a report whose turn did not say it, or whose word a moved checkout left behind, is answered with the policy's
     question to the worker, whether anything is left and every check done;
   - an answer whose turn did not say it goes to the orderer, told why above it, who settles what it can and puts
     only the rest to the owner. No turn goes out of agency's own on it, and the round stands.
+- **A review's present wait has a moment the console reads.** The writing that makes a check due, makes the close
+  or the live stage owed, or puts the owner's question stamps `review_since` itself, and the minute pass keeps
+  it while the review waits on any of them, parked or not, so `jobWaiting` of a job under review answers
+  `review` with its check, its orderer and that moment (`docs/api.md`, 「assignments and jobs」).
+- **A review left standing with no turn running is told again, raised, and past its park span given up.** The
+  minute pass marks when each job's present review wait began, the job's `review_since`, where its row stands
+  `reviewing` with no review turn running, no owner's question out and its review not parked, and the review owes
+  a turn agency itself: the close's, the stage on the live system's, or the check due to its orderer. A job still
+  so waiting `reviewRetellSeconds` (agency's setting, ten minutes unless the owner sets another) after it was last
+  told is told to its orderer again as `job-review-waiting`, with how long it has waited and the turn it waits on;
+  one that has waited `reviewRaiseSeconds` (thirty minutes unless the owner sets another) is told once to the
+  owner's private room as well, `job-review-waiting-long`; and one that has waited `reviewParkSeconds` (an hour
+  unless the owner sets another) gives its checkout up, its row marked `review_parked` so it holds no seat
+  («The states of a job under review»), and its orderer told `job-review-held` to hand the turn it waits on, or
+  settle why none can be. The time it was last told and whether it was raised are kept on the job, so a restart
+  tells neither again early, and both are cleared once a turn goes out, an owner's question is put, the review is
+  parked or the job ends. A job whose review was so parked takes its checkout and its seat again when its next
+  turn is handed («The owner's word»).
 
 ## The worker's word that the work is done
 
@@ -171,19 +357,29 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
   it is live, each such check named with `--live-check`.
 - **The word is refused while a checkout the job holds keeps files no commit took,** naming them, so a job commits
   before it says it.
+- **The investigation names the parts with the same word,** `--part` once for each, and no other stage does: the
+  route keeps them on the job and refuses `409 not-investigation` elsewhere. A part outside the policy's bounds,
+  empty or named twice is `400 bad-request`. The route answers the parts it kept, and a word that names one part
+  says the work still runs as one line.
 - **The word belongs to the turn it was said in.** It is kept with where each checkout the job holds stood, and
   taken as the turn's end is heard: it stands only where every checkout still stands there, so a commit after it
   leaves it behind until it is said again. A turn going out, and the job's end, let go of a word no end took.
 - **Every turn whose report is read is told how to say it:** the stage that is not examined, the examined work
-  stage, the close's turn and agency's own question each close with the policy's words for it. The close's turn
-  names no check, since those owed once it is live were named as the work ended, and a check it names is refused.
+  stage, the close's turn and agency's own question each close with the policy's words for it. A rework of a stage
+  that is not examined closes with that stage's own words as well, so a rework that ends whole runs on to the
+  stage behind it, as the stage's first turn does. The close's turn names no check, since those owed once it is
+  live were named as the work ended, and a check it names is refused.
 - **What the turn made of the word is kept with the words a check is told with,** so a restart between the turn's
   end and the review's move reads it as the end left it. The checks it named go under those words wherever they
-  are told, the orderer's own examination included.
+  are told, the orderer's own examination included. Where the stage ran on instead of being examined, its named
+  checks stand kept on the job, each stage's latest whole word standing, and ride the final report to the
+  orderer («A stage that is not examined runs on»).
 
 - **Every report of an examined stage is examined by one check,** `promises`, and costs its orderer one
-  instruction and one verdict; a stage that is not examined runs on instead, its report written with no check owed
-  («A stage that is not examined runs on»). The check requires both of these together:
+  instruction and one verdict; a stage that is not examined runs on instead, its report written with no check
+  owed («A stage that is not examined runs on»). The verification's report is ruled on by the verifier, whose
+  pass or fail is the stage's verdict; its fail is a sending back to the implementation, not a check on the
+  orderer. The check requires both of these together:
   - every item the work committed to — the goal, the stage's step, a rework the review sent back, each thing the
     report itself says it would do — was carried out, and nothing of it was left for later;
   - every matter the report leaves to the owner, or calls the owner's to decide, stands on a ground that makes it
@@ -207,22 +403,20 @@ launched and how its end is told stand in `docs/api.md`, 「assignments and jobs
   for the orderer writes no patch — and a sentence that is wrong because the behaviour behind it is wrong, which is
   the work and not its wording. Where a passage is so garbled that what was done cannot be told, the orderer asks
   the worker that one fact and still writes the report itself.
-- **The orderer is told one check at a time:** an instruction naming the job, the item, the stage, the round, the
-  rejections so far, the check due now and what it requires, the language the run writes its results for a person
-  in, and the words to examine — the report, the answer to its last question, or the owner's word. It closes by
-  naming the
-  actions open on the check and saying that the verdict is the `review_job` call alone, so nothing is written in the
-  room's reply for it (「What the orderer may do」). The supervisor writes its own questions from what it read;
-  nothing composes them for it.
-- **A report's words are told with the check that comes due,** once a round. An answer to a question and the
-  owner's word are told whole with the check they come to, since nothing told them before.
-- **The result language is the run's road's:** read off the road the job's last turn answered on. A run on a
-  registration that names the languages it writes (`docs/own-llm.md`, 「What a registration holds」) writes its
-  results in the goal's language where that is one of them and in English otherwise, and the instruction says
-  so, naming the registration and its languages, and that an English report from it is no reason to send the
-  work back (`docs/worker-language.md`, 「A model that writes only some languages」). Every other run writes them
-  in the language its goal names, and the instruction says that. The words are the policy's
-  (`policy/job-review.toml`).
+- **The orderer is told one check at a time, as one line:** `#<item> review: job <job>, stage <n>/<of>, round
+  <round>, check <check>`, with a note after it where the words under review are the worker's answer to its question,
+  the owner's word, or words agency hands over because it examines nothing itself (and the checks the turn named
+  owed once the change is live). The line carries the check's name and nothing else of it: what the check requires,
+  the verdict's rules, the language the result is written in and the report itself are the chat's system page and
+  the tools it reads the job and the item with (`bmo/jobs` with `full`, the job service's `todo_show`). It is a
+  `whisper`: the verdict is the `review_job` call alone, and nothing is said in the room for it (「What the
+  orderer may do」). The supervisor writes its own questions from what it read; nothing composes them for it.
+- **The words under review are the job's record's,** told by their number: the report stands on the job once a
+  round, and an answer to a question and the owner's word are written into the review's record as they come, a
+  report or an answer whose turn named checks owed once the change is live with those checks under it. Nothing of
+  the words is copied into the line, and nothing of the result language is said in it: the page tells the
+  supervisor to read a report in the language it was written and to send nothing back for its language alone
+  (`docs/worker-language.md`, 「A model that writes only some languages」).
 - **The check due stays owed until the orderer moves.** Its instruction is a standing notice
   (`docs/agent-control.md`, 「An item's change is told to its orderer」): told again at every start of agency
   and every `noticeRetellSeconds` after it was last told (agency's setting, `docs/api.md`, 「settings」), under the same kind, so the
@@ -266,13 +460,9 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
 | `escalate` | What the owner is asked, and why | The work is put to the owner (「The owner's word」 below) |
 
 - **The call is the verdict, and the room's reply carries nothing for it:** no action's name and no account of
-  the verdict. The instruction may come into a round that is already writing a reply to the room, as words
-  pushed into a working turn (`docs/agent-control.md`, 「Words that arrive while a turn is working」), and the
-  receiver keeps the reply that round stands on where the answer after the push is its keep mark,
-  `<<KEEP>>`. So the instruction tells the supervisor to answer `<<KEEP>>` where it has nothing to add, never an
-  empty answer, which a turn's door reads as a turn that wrote no answer, and never a mark that sends
-  nothing, which would drop that reply; and, where the instruction came in a round of its own with nothing for
-  the room, a skip naming why.
+  the verdict. The line is a `whisper`, which the receiver marks as processed and not answered in the room, so a
+  round that came for it alone says nothing, and a round that is already writing a reply to the room keeps that
+  reply: no mark stands in the supervisor's words for either.
 - **The call answers the move it made, and nothing of its report:** the job's id, its item, the state the move
   left it in and the review's position as that one writing put it — the stage, how many stages there are, the
   round, the check due, the rejections and the owner's question — so the verdict's answer never carries the words
@@ -280,7 +470,8 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
   it brings back, and any end it came to, are told by the next instruction or by the job's own end and change
   nothing of the answer already given.
 - **Any reason to send the work back sends it back.** While the job's work has been sent back fewer times than
-  the review policy's ceiling, ten (`policy/job-review.toml`, `escalate_after`), `escalate` is refused 409
+  the ceiling of the stage that is running, which is the `max` of the `fail` edge of the review that stands aside
+  behind its node, else ten (`policy/job-review.toml`, `escalate_after`), `escalate` is refused 409
   `escalation-early`: the supervisor's only moves are to ask, to send it back or to pass it, and the manual
   holds it to send back whatever falls short.
 - **A check that needs the job's own commit live is reported as not confirmed, naming the commit.** A job never
@@ -291,9 +482,8 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
   action but `pass` 400 `bad-request`, a job
   whose work waits on the owner's question 409 `awaits-owner` for every action but `reject` and `pass` once the
   owner has answered.
-- **Who may act:** the supervisor whose harness plugin calls, carrying a turn now (409 `no-turn` otherwise), as
-  `POST /item-filings` reads it; the job need not be in the room of that turn, since a review instruction is
-  taken in whatever room the orderer reads it.
+- **Who may act:** the supervisor whose harness plugin calls, whatever its program is handling now; the job need
+  not be in the room the call came from, since a review instruction is taken in whatever room the orderer reads it.
 
 ## The owner's word
 
@@ -323,8 +513,10 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
   released, while its own checkout stays the job's, since every launch has a checkout of its own anyway
   (`docs/worker-slots.md`, 「A checkout for every launch」); every checkout lent to it is parked onto its
   branch and given back (`docs/worker-slots.md`, 「Loans across a job's review」), its agent is free for other work, and the
-  orderer is told `job-review-parked`, to launch the work that can go now; this is the one pause in which an
-  agent leaves a job before its end. The item stays leased, so no launch takes it as new work, and the job keeps its session.
+  orderer is told `job-review-parked`, to launch the work that can go now; this is one pause in which an agent
+  leaves a job before its end, the other being a review that stood with no turn running past its park span
+  (「The checks」), which gives the same checkout and seat up and takes them again the same way. The item stays
+  leased, so no launch takes it as new work, and the job keeps its session.
 - **The owner's settling answer is written as the round's ruling** and told to the orderer as the check due, with
   the owner's words; the orderer then sends the work back, folding the owner's word into the rework, or passes
   it.
@@ -344,17 +536,42 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
 
 ## The turns the review asks for
 
-- **Each goes on in the job's own session:** the harness session the job's last turn answered on, named by the
-  job, resumed whatever the role's own setting for keeping sessions and however long the review took, since
-  the conversation is the job's work. Where it cannot be resumed — the road moved to another provider, model
-  or effort, the prefix it was opened on moved, or, on a program whose session record agency reads, that
-  record is gone — the session is asked for its handoff first and noted on the item (`docs/sessions.md`, 「The
-  handoff a job's session leaves」), a new session opens, and the turn's prompt opens with the item's prompt, the
-  handoff and the job's review so far, read from the job service, before the turn's own words.
-- **Each goes out on the seat the job holds,** asking for no slot of its own, so the job's next stage, question
-  or rework runs on its agent before any other job waiting for that agent starts; it goes out on the job's road
-  as `docs/cache-fallback.md` resolves it. Only a job its review paused, its seat given back
-  (「The owner's word」 above), asks for a slot of its role again, as its first turn asked it.
+- **A stage handed over opens a new session of its own,** on the job's prompt, the head naming where the work
+  stands, the content that stage is given and its step (`policy/job-review.toml`, `[texts]`, `stage_report` and
+  `stage_diff`). The session of the stage before is never continued: what a stage is to know of the stage before it
+  is that stage's report, and nothing else of it. The investigation is given its item's goal, background, what was
+  found before filing it, under a heading saying to start from it, and conversation; the implementation its goal and the investigation's report, or its own part of it; the
+  verification its goal, the report of the implementation it checks, the investigation's report as the plan the
+  work was to follow (`plan_told`), what the orderer said of the work since, each sending back and correction it
+  wrote in the order they came with the latest standing (`orderer_said`), and the diff of the job's branch against
+  its main. The item's conversation is given to the investigation alone.
+- **The diff stands in the instruction up to a bound, and past it is handed as files.** Up to the policy's
+  `stage_diff_most` bytes over every repository together, the verification's instruction carries each repository's
+  diff as a section (`stage_diff`). Past it, no diff stands in the instruction: each repository's whole diff,
+  never cut, is written to `change/<repository>.diff` in the item's scratch of the job's checkout
+  (`docs/worker-bench.md`, 「An item's scratch」), and the instruction lists each file with its line and byte
+  counts (`stage_diff_files`, `stage_diff_file`), so one request stays within the line to the agent whatever the
+  change's size and the verifier can tell that it read every file to its end. The folder is emptied and written
+  anew each time the instruction is made, so a verification after a sending back or a resumed job reads the
+  change as it stands. The diff is read whole from git, and a repository whose branch cannot be read, or a file
+  or folder that cannot be written, is an error naming the item.
+  A review's kept plan, parts, session, taken seats and live checks that cannot be read, and the item's record, the reports, what
+  the orderer said or the branches a stage is given that cannot be read, end the read or the turn as an error naming
+  the job or item and the column; none of them is told as an empty plan, report, word or diff.
+- **A question, a correction, a rejection and the close go on in their stage's session:** the harness session the
+  job's last turn answered on, named by the job, resumed whatever the role's own setting for keeping sessions and
+  however long the review took, since the conversation is that stage's work. Where it cannot be resumed — the road
+  moved to another provider, model or effort, the prefix it was opened on moved, or, on a program whose session
+  record agency reads, that record is gone — the session is asked for its handoff first and noted on the item
+  (`docs/sessions.md`, 「The handoff a job's session leaves」), a new session opens, and the turn's prompt opens
+  with the item's prompt, the handoff and the stage's own record, read from the job service, before the turn's own
+  words.
+- **A stage naming no agent asks for a free seat of its role as its turn begins,** and is let in on the first
+  seat that is free and whose road answers then, which the job writes on its row for that stage. The rest go out
+  on the seat the job holds, asking for no slot of its own, so the job's next stage, question or rework runs on
+  its agent before any other job waiting for that agent starts; each goes out on the job's road as
+  `docs/cache-fallback.md` resolves it. A job its review paused, its seat given back (「The owner's word」 above),
+  asks for a slot of its role again, as its first turn asked it.
 - **What each turn is told is the policy's** (`policy/job-review.toml`): the words the review hands over, said
   to be the review's, and what the turn ends with — the answer to the question, or the report of the rework or
   of the stage.
@@ -363,6 +580,55 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
   paragraph (`docs/agent-control.md`, 「Words for a running job」), so what the owner or the orderer added
   between stages reaches the next stage without a new job.
 
+## A stage moved to another seat
+
+- **A supervisor moves a stage on its own judgement, and agency moves none by itself.** `POST /job-moves`
+  (`docs/api.md`, 「assignments and jobs」) rewrites the seat a stage names, as a launch judges it; no failure of a
+  seat, wait or road does.
+- **A stage under way goes on at once, from where it was last saved.** The job is marked moved, and the turn at
+  work is cut at once with the surface's interrupt, as a stop cuts a job's turn. Every wait the job holds — for a
+  seat in the line, for a road, for supply — reads that mark as it reads a stop, and a turn picked up across a
+  restart ends on it. The call answers as the turn is cut, with `runningWork` `graceful-resume`, and does not
+  wait for it.
+- **The turn's end hands the same stage back.** The job is not ended and its stage is not examined: what the cut
+  turn wrote is dropped, no handoff is noted on the item, what the turn spent is added to the job, and the
+  stage's turn goes out again on the stage's new seat, the seat of the old one given back as any stage's is. Its
+  session is a new one, opened on the words the turn went out with — the handoff last saved among them; where the
+  turn had continued the stage's session, those words follow the job's prompt and the stage's record, as a turn
+  does whose session cannot be resumed. It runs in the same checkouts on the same job branch, so the work already
+  committed is there and the investigation is not done again.
+- **A stop outranks a move,** the job then ending stopped as it does. A stage not yet under way, or a job no turn
+  carries, is moved by the seat alone, and its turn is asked on the new seat when it goes out.
+- **A seat a stage was moved to is promised to that job.** A live job whose current stage's seat names an agent
+  that holds no active slot request of the job's own promises that seat, and the queue's take asks no free seat of
+  the agent's name about any item or any other job's stage while the promise stands. The promise is read from the
+  job's kept stage seats and its active request alone, so it holds across a restart of agency, and it ends as the
+  job is let in on that seat, when its active request names it.
+- **A stage waiting for its supervisor is moved the same way.** A `POST /job-moves` naming the stage's agent, or
+  the queue take's `start` answer to the stage's ask, writes the agent on the stage's seat; the waiting stage
+  forgets its `StageWait`, lets its seat hold go and goes on as a stage moved by name does.
+
+## A stopped job resumed
+
+- **A supervisor resumes a job on its own judgement, and agency resumes none by itself.** `POST /jobs` with
+  `resume` (`docs/api.md`, 「assignments and jobs」) launches the item's job that stopped past its first stage, or
+  is past its verification without its close, again; the queue's own take never sends it.
+- **A job past its verification without its close goes on from the verification,** whether it ended, stopped or
+  failed there. Its checkouts were given back, so nothing says the branch still holds the commit its review
+  permitted: the verification is run again, and its pass hands the close over.
+- **The new job opens on the stage the stopped one stood at,** or, where that stood within a fork, on the node
+  that forked it. Its row takes the stopped job's plan, stage, parts,
+  finding, live checks and each node's `loops`, with the round at 1, and its `resumedFrom` names that job. It runs
+  in the item's checkouts on the same job branch, so what was committed is there, and the stopped job's handoff
+  stands ahead of its prompt.
+- **A stage that goes on is given what a stage handed over is.** An implementation is given the investigation's
+  finding; a verification the last report the stopped job's review recorded for the stage before it, the finding as
+  the plan, what the orderer said of the stopped job's work, and the change so far. Both are followed by the words of a stage that goes on from where a stopped job left off, then the
+  request the stage's step ends with. The investigation is not done again.
+- **The seat is the stage's seat as the item's labels name it now.** Changing the stage's `agent-<stage>` or
+  `model-<stage>` label before the call resumes the stage on another seat.
+- **The record opens with an entry of its own,** which names the stopped job, the stage and the plan.
+
 ## The record
 
 - **Every move is an entry of the item's review in the job service** (the job service's `docs/api.md`,
@@ -370,6 +636,7 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
   the store refused leaves no entry and no task move behind, and the same verdict made again counts once —, its
   `ref` `job:<jobId>`, its stage the stage's number or none for the final report, and its round:
   - `opened` as the job is launched, naming the stages;
+  - `plan` where the investigation divided the work, naming each part under the investigation's stage;
   - `report` for each report, the worker's words whole; where a stage ran on to the next unexamined its label
     `ran_on` says so, and where the job held checkouts the commit each one stood at as the report was written
     stands under `head.<repository>`, one label per repository;
@@ -382,10 +649,20 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
   its own.** The job service keeps an entry's labels as the caller's metadata of strings (its `docs/api.md`,
   「Reviews」) and refuses an entry whose label value is anything else, so a record entry carrying a structure
   would leave the move it records with no entry at all.
+- **Every move is a note in the job's own log too,** one line in English with a `jobReview` object in its
+  metadata: the move's `code`, the `stage` and `round` it was made at (`stage` null for the final report), and its
+  `actor` (`supervisor`, `owner`, `verifier` or `agency`), so a screen words it by the code. The codes are `handed`
+  and `answer-handed` (the report or the answer handed to the supervisor for its check), `verifier-handed`,
+  `retold`, `raised` and `gave-up` (a check long waited, told again, raised to the owner, and the checkout given
+  up), `asked`, `corrected`, `rejected`, `verifier-rejected` and `rejected-open` (files outside a commit),
+  `passed` (the supervisor's, the owner's, or agency's own where it passes the report), `verifier-passed`,
+  `ran-on` (a stage that went on with no examination), `escalated` and `ruled` (the work put to the owner and
+  the owner's word), and `close-handed`.
 - **An entry that could not be written is said in the job's log** and stops nothing.
-- **The rejections are counted twice:** the job keeps its own, which the ceiling reads and one verdict raises
-  once however many steps it names, and the item answers every rejection of its review, which the console shows as a
-  badge on the item's row.
+- **The rejections are counted twice:** the job keeps its own, which the `escalate` ceiling reads and one verdict
+  raises once however many steps it names, and the item answers every rejection of its review, which the console
+  shows as a badge on the item's row. Neither bounds a loop: a `fail` edge is bounded by its own count, kept on its
+  check node.
 
 ## The job's end
 
@@ -394,5 +671,11 @@ The orderer gives its verdict on each instruction by calling `review_job` (`POST
   back, its lease kept for the item's close. The notice names that report as the one the review passed and the
   item it stands on, and carries none of its words, which the review's checks already told; `job_reviews` or
   the item reads it again. The supervisor closes the item as the notice's next step says.
+- **A job's end takes back the permission it did not use.** As the end is delivered, before its lease is given
+  back, agency reads the item's record of closes and moves each entry still `open` or `testing` out of it, one
+  call per entry under the ordinary caller, which cannot touch an entry waiting for its batch deployment. A
+  permission the job never merged on would otherwise leave the item reading as closing with no job to close it,
+  and let a job raised again close on a commit its own review never examined. A move the service refuses is
+  said in the job's log and the end goes on.
 - **A job that ends any other way** — stopped, failed, blocked — ends with its review left as it stood on the
   item, and its notice carries its report whole, since no check examined it.

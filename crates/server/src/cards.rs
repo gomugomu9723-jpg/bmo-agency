@@ -26,6 +26,7 @@ use tokio::sync::watch;
 
 use crate::Refusal;
 use crate::control::registry::{self, Registration};
+use crate::job_listener::{self, Moment};
 use crate::lines::fault;
 use crate::now_ms;
 use crate::places::Ground;
@@ -57,6 +58,11 @@ static TAKEN_FROM: std::sync::LazyLock<Mutex<HashMap<String, String>>> =
 /// Who took the card of the turn of this run, where it was stopped for that; told once.
 pub fn taken_from(run: &str) -> Option<String> {
   TAKEN_FROM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(run)
+}
+
+/// Whether the card of the turn of this run was taken and the turn stopped for it, its end not yet told.
+pub fn was_taken(run: &str) -> bool {
+  TAKEN_FROM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(run)
 }
 
 /// The terms a rank and a pool make, as a caller names them.
@@ -99,10 +105,7 @@ pub async fn only_supervisor_of_room<C: ConnectionTrait>(
 // item, its orderer's room, and the one supervisor whose turns went into that room. Anything short of that is no
 // answer, said in the log and never guessed.
 async fn job_rank(ground: &Ground, job: i64) -> Option<u32> {
-  let row = one(&ground.db, r#"SELECT "item_id" FROM "jobs" WHERE "id" = $1"#, vec![job.into()])
-    .await
-    .ok()??;
-  let item: i64 = row.try_get("", "item_id").ok()?;
+  let item = crate::job_facts::item_of(&ground.db, job).await.ok()??;
   let service = crate::queue::orderer::JobService::of(ground.env())?;
   let orderer = match service.orderer_of_id(item).await {
     Ok((_, orderer)) => orderer,
@@ -716,17 +719,12 @@ impl WaitTold<'_> {
     }));
 
     if let Some(job) = self.job {
-      crate::control::work::hold_job(
-        self.ground,
-        job,
-        Some(crate::job_waits::Hold::naming(
-          crate::job_waits::CARD,
-          wait.service.clone(),
-          wait.sentence(),
-        )),
-        first,
-      )
-      .await;
+      let waits = Moment::Waits {
+        hold: crate::job_hold::Hold::naming(crate::job_hold::CARD, wait.service.clone(), wait.sentence()),
+        begins: first,
+      };
+
+      job_listener::tell(self.ground, Some(job), waits).await;
     }
   }
 
@@ -739,7 +737,7 @@ impl WaitTold<'_> {
     self.told(None);
 
     if let Some(job) = self.job {
-      crate::control::work::hold_job(self.ground, job, None, false).await;
+      job_listener::tell(self.ground, Some(job), Moment::WaitsNoMore).await;
     }
   }
 
@@ -1208,7 +1206,8 @@ pub async fn seat_card_on(
   seat: &crate::order_run::dispatch::Request,
   ask: Ask,
 ) -> Result<Option<SeatCard>, Refusal> {
-  if seat.provider != registry::PROVIDER {
+  // A job's turns each hold their own card, so its seat asks none.
+  if seat.provider != registry::PROVIDER || seat.source == crate::order_run::dispatch::JOB {
     return Ok(None);
   }
 

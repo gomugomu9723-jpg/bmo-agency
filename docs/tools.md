@@ -92,6 +92,8 @@ here.
   `BMO_DEPLOY_DIR` names; else agency's deploy link, `$HOME/.local/share/bmo-agency/deploy`. A `prompts/` of
   another shape is passed by: the tool host runs a tool from its copy under the data root, whose own `prompts/`
   holds the personas, so the copy finds agency's deploy link.
+  Where none of those names a tree, because `BMO_DEPLOY_DIR` and `HOME` are both unset, the call is refused
+  naming them.
 
 ## The apps a person reaches
 
@@ -178,19 +180,21 @@ here.
 - **A unit's caller is answered the unit's space,** `env/units/<unit>/`, where its agent row stands filed under an
   organisation unit, whatever account it otherwise acts for; no standing is read for it.
 - **A person's secrets are read from their own space,** `env/users/<account>/`, **and, where the account service's
-  relations answer them `admin` on the platform, from the platform's beside it,** the space the console's secret
+  relations answer them `viewer` on `agency/secret-space:platform`, which a platform administrator holds, from the
+  platform's beside it,** the space the console's secret
   store writes a platform administrator's secrets to unless it is asked for their own folder. A secret agency's
   server reads by name is taken from the first of the two holding it; a session record, whose tools read one
   folder, names the store's space for them, the platform's for a platform administrator and their own for anyone
   else. A standing the account service does not answer leaves a person their own space alone. Nothing is moved
   between the spaces: the store keeps each where it wrote it.
-- **What no account owns is the platform's,** in `env/` itself: a key file of the deployment's own, a caller of no
-  account, a row of supply or a registration no account owns.
+- **What no account owns is the platform's,** in `env/` itself: a key file of the deployment's own, a row of supply or
+  a registration no account owns. It is read only for a key that holds `viewer` on `agency/secret-space:platform`
+  (`docs/account-isolation.md`, 「Relations」); a caller of no account and no unit is answered no space by this rule.
 - **A secret's address** is its path under `env/`: the name alone in the platform space, `users/<account>/<name>`
   in a person's, `units/<unit>/<name>` in a unit's. A key file a row keeps is that address, named as the row is
   written; the model gateway names each owner's space as it reads its rows (`docs/own-llm.md`, 「Personal
   members」).
-- **A person is never shown the platform space unless the relations answer them `admin` on the platform:** no
+- **A person is never shown the platform space unless the relations answer them `viewer` on it:** no
   other answer made for them names a path under it or says whether a file stands there.
 
 ## Agency's server as a tool reaches it
@@ -200,6 +204,11 @@ here.
   variable is not set. A placed tool's environment holds neither, since the tool host hands it a
   clean one, so it reads them from `env/agency.env` under the record's data root, the file the server's
   unit takes its environment from; a variable its own environment holds stands first.
+- **A tool that cannot name the server or its data root refuses the call,** naming what is missing, and asks
+  nothing of agency: a record whose variables hold no `BMO_DATA_DIR`; an `env/agency.env` that stands and cannot be
+  read, whose path is named (a file that is not there names nothing); an `AGENCY_CONTROL_PORT` that is no number; a
+  token named by neither `AGENCY_CONTROL_TOKEN` nor `AGENCY_CONTROL_TOKEN_FILE`, or a token file that cannot be read
+  or holds none. The port is 3220 where no variable names one, the one default; there is no tokenless call.
 
 ## The secret request
 
@@ -243,9 +252,8 @@ here.
   their own BMO for an app of their own is held by the chain's `personal-apps.make` at the app's put
   (`docs/person-nodes.md`, 「Personal apps」).
 - **Its arguments** are the words and an optional folder or app. The folder is the asking supervisor's scratch
-  workspace under the data root where neither is named, made on first use; a repository's checkout may be named
-  only in the owner's turn, and the run is then handed that repository's own (`docs/repositories.md`, 「What a
-  run in a repository is handed」).
+  workspace under the data root where neither is named, made on first use; a run in a repository's checkout is
+  handed that repository's own (`docs/repositories.md`, 「What a run in a repository is handed」).
 - **A named folder is judged against the caller's own ground** (`docs/account-isolation.md`, 「A hosted entry's
   path」), before its name is carried to any unit: the folders `GET /acting-account` of the receiver answers for the
   supervisor whose turn the call is made in, read as 「The turn a request is made in」 says, so a resident
@@ -264,7 +272,8 @@ here.
   the record names in `BMO_GATE_URL` and `BMO_GATE_TOKEN_FILE`, into English, bounded at two minutes; what the
   gate answered goes into the run's turn, and the words as written where it answered nothing in time or the
   record names no gate, each told once on the tool's error stream (`docs/worker-language.md`, 「What agency
-  translates on the way in」). The slot's title keeps the words as written.
+  translates on the way in」). The slot's title keeps the words as written. The gate and the receiver are asked
+  under agency's key, and once more under their own token where they refuse it 401 or 403.
 - **An app names a personal app of the person the session acts for** (`docs/person-nodes.md`, 「Personal apps」):
   its name, a lower-case letter, then lower-case letters, digits and `_`, which is the tool's and its entry's. The
   run works in that app's folder of 'my apps', `my-apps/<name>` under the data root, which the person's PC reads as
@@ -282,9 +291,8 @@ here.
   say session:<id> --words …`.
 - **Its answer** is the run's answer text and the paths of the files the run created or changed in the
   folder, read from the run's recorded edit diffs. The run is logged like any other, so the console shows it.
-- **It refuses only what cannot be asked at all:** a folder on no machine the worker role can run on and a
-  checkout named outside the owner's turn. A task worth keeping and reviewing is a
-  queue item, filed with `file_item`, not asked this way.
+- **It refuses only what cannot be asked at all,** as a folder on no machine the worker role can run on. A task
+  worth keeping and reviewing is a queue item, filed with `file_item`, not asked this way.
 
 ## The app put
 
@@ -312,25 +320,6 @@ here.
 - **It reaches agency's server** and asks `PUT /personal-skills/{account}/{name}` or `DELETE
   /personal-skills/{account}/{name}` (`docs/api.md`, 「personal-skills」). Its answer says the version now saved and
   that the skill reaches only the agents it is attached to; a refusal is a failed call saying why.
-
-## The job tools on a node
-
-- **`tools/jobs`** declares `agency/file_item`, `agency/rewrite_item`, `agency/stop_job` and `agency/review_job` to a
-  session holding `jobs.file`, which agency writes into the record of a supervisor whose program stands on a node
-  alone (`docs/person-nodes.md`, 「A supervisor's tools on a node」). Each is the tool of the same name agency's own
-  server serves a supervisor at home, with the same description and arguments, under the namespace that server
-  stands under, so the program calls it by the same name.
-- **The agent is the record's holder,** the supervisor agency issued the record for, read afresh at every call: a
-  filing, a stop and a review move are asked for it as its own server asks them for the agent it was
-  started for, and no argument names another. A record held by nobody is refused before agency is asked.
-- **The program is the record's place,** the folder its `place` label names: each call names that place's key, so
-  it answers for the turn of the program that called, a room's own program's or the supervisor's main one's
-  (`docs/api.md`, 「assignments and jobs」).
-- **It reaches agency's server** as every tool of agency's does, at home, and asks `POST /item-filings`, `POST
-  /item-rewrites`, `POST /job-stops` or `POST /job-reviews` (`docs/api.md`, 「assignments and jobs」). So the turn's room
-  and whether the
-  owner asked are read off the supervisor's place here, as for a filing from home. Its answer is the route's answer;
-  a refusal is a failed call carrying the route's status, code and sentence.
 
 ## The role agent tools
 
@@ -411,7 +400,8 @@ here.
 - **`tools/deepseek_top_up`** declares `bmo/deepseek_top_up` to a session holding `room.tools`: the supervisor
   tops the DeepSeek balance up by the amount the owner names, paying with the platform's card on DeepSeek's own
   web platform, in the owner's own Firefox on this machine, on his own profile and its sign-in, out of his sight;
-  the platform's DeepSeek login signs in only where DeepSeek asks for a sign-in. Its words, the kinds and fields of its two
+  the platform's DeepSeek login signs in only where DeepSeek asks for a sign-in. The profiles are read under
+  `$HOME`; a call with no `HOME` is refused naming it. Its words, the kinds and fields of its two
   secrets, its caps, its waits and the words it finds the platform's controls by stand in the `top_up` table of
   `policy/providers/deepseek.toml`. Which secrets hold the card and the login are agency's settings
   `deepseekCardSecret` and `deepseekLoginSecret` (`docs/api.md`, 「settings」), the owner's to change with no
@@ -545,8 +535,8 @@ here.
   4. Where no such mail comes within the wait, or no mail account carries the login's address, or the mail
      service cannot be asked, the call ends before any card is entered, as a person's step below.
   - No code or link leaves the tool: none is answered, written to its error stream or kept.
-  - The tool needs no capability or grant of the tool host for it: it reaches the mail service directly, with
-    the mail unit's own token.
+  - The tool needs no capability or grant of the tool host for it: it reaches the mail service directly, under
+    agency's key with the mail unit's own token behind it.
 - **The tool does nothing a person must do, and stops where the platform asks for one:**
   - **a human check, or a sign-in check no mail approved.** Where DeepSeek shows a human check, or holds the
     sign-in for a check the mailbox did not approve, the call ends before any card is entered, saying so. The

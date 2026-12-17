@@ -83,11 +83,11 @@ impl ClaudeCode {
   }
 
   /// The machine's own configuration directory of the program: the one the environment names, or the
-  /// home's.
+  /// home's, as the program itself reads it.
   pub fn machine_config_dir(machine: &Machine) -> PathBuf {
     machine
       .var("CLAUDE_CONFIG_DIR")
-      .map_or_else(|| Path::new(machine.var("HOME").unwrap_or_default()).join(".claude"), PathBuf::from)
+      .map_or_else(|| machine.home().join(".claude"), PathBuf::from)
   }
 
   /// Every configuration directory a run of the program on this machine may have kept its records under: the
@@ -313,18 +313,6 @@ impl Provider for ClaudeCode {
     &["directory", "token", "endpoint", "api-key"]
   }
 
-  // What a person does beside the one line: write the token it printed over the file in use, and, where the
-  // login screen does not open by itself, type the CLI's own login word into it.
-  fn sign_in_after(&self, kind: &str) -> Option<&'static str> {
-    let wording = &CLAUDE_CODE.login;
-
-    match kind {
-      "directory" => Some(wording.directory_after.as_str()),
-      "token" => Some(wording.token_after.as_str()),
-      _ => None,
-    }
-  }
-
   // A directory account is signed in through the CLI's own login screen under that directory, and a token
   // account by the CLI issuing a token into its file; an endpoint or `api-key` account holds no login to
   // sign in, its key being written by the owner.
@@ -484,6 +472,12 @@ impl Provider for ClaudeCode {
 
   // Its program consults the advisor a road names, Anthropic's own service running it.
   fn takes_advisor(&self) -> bool {
+    true
+  }
+
+  // Its program reads the most a run's thinking may spend from `MAX_THINKING_TOKENS` (docs/launch-lines.md,
+  // 「The model, the effort and the thinking are the road's」).
+  fn takes_thinking_budget(&self) -> bool {
     true
   }
 

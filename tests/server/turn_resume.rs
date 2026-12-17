@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use agency_server::Service;
-use agency_server::apart_sessions::{self, Answered, SessionKey};
+use agency_server::apart_sessions;
+use agency_server::apart_sessions::{Answered, SessionKey};
 use agency_server::config::Config;
 use agency_server::door::apart;
 use agency_server::herdr_backend::{apart_id, apart_opens};
@@ -59,6 +60,8 @@ fn work(resume: Resume) -> WorkParts {
       effort: Some("high".into()),
       tier: None,
       answer_tokens: None,
+      thinking: None,
+      thinking_budget: None,
     },
     resume,
     cwd: String::new(),
@@ -393,6 +396,8 @@ async fn the_place_road_judges_the_turns_word_about_its_session() {
     effort: Some("high".into()),
     tier: None,
     answer_tokens: None,
+    thinking: None,
+    thinking_budget: None,
   };
   let composed = agency_server::lines::role::compose(&ground, &trees, &apart, RUN_ROLE, &mapping)
     .await

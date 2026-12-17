@@ -38,6 +38,12 @@
   program stands in beside the line's own variables, so no flag moves that is not already the line's. Where the entry names nothing, each line below is as written: a road naming no
   effort hands the program no `--effort` word at all, and it stands at its own level. A pieces-shaped turn reads
   its road the same way as a window-shaped one, its effort and its thinking taken from the road it goes out on.
+- **A road's thinking budget is the environment's on Claude Code's own road.** A road naming one hands the
+  program `MAX_THINKING_TOKENS=<budget>` where the run thinks; a road naming none leaves the process
+  environment's value standing, and one that turns thinking off sends `0` over any budget it names. On a road
+  the gateway serves the budget is the request's instead: the run sends it in the `x-bmo-thinking-budget`
+  header, and the gateway writes it into the model request (`docs/own-llm.md`, 「How requests go」). No other
+  word of the line moves, so the budget never changes the prefix the program is given.
 - **The advisor is the road's too, on Claude Code's own road alone.** A road naming one puts `--advisor` and
   its model right after the effort word, or after the model where the road names no effort, on the chat line,
   the worker line and the runner lines, as the server's lines
@@ -229,13 +235,14 @@
   where the supervisor's own tools stand — sending, its brain's memory tools, and the gate's translator
   among them; the artifact and explorer services as first-class servers of the line, `artifact` and
   `explorer`, which publish a document and read a page; the job service's harness plugin, `job`, which
-  leases an item from a queue, started on the chat's own caller token where the deployment names one
-  (`BMO_JOB_CHAT_TOKEN`, or the file `BMO_JOB_CHAT_TOKEN_FILE` names), so the job service records what the
-  chat does under the chat's name — an approval among it, which opens a draft where the deployment marks the
-  chat's caller an approver and stands as a recommendation where it does not — and on the deployment's
-  shared token otherwise — either handed as the file it stands in and read by a shell in front of the
-  plugin, which takes its token from its environment alone (`docs/agent-control.md`, 「A token is handed as
-  the file it stands in」) — subscribed to no queue and so named no holder, since the plugin's `mcp` verb takes a
+  leases an item from a queue, asking under agency's key, whose file `BMO_JOB_KEY_FILE` names where the data root
+  holds one, so the job service records what the chat does as agency's, and behind the key on the old token a
+  service that refuses it is asked again under: the chat's own caller token where the deployment names one
+  (`BMO_JOB_CHAT_TOKEN`, or the file `BMO_JOB_CHAT_TOKEN_FILE` names), the deployment's shared token otherwise —
+  either handed as the file it stands in and read by a shell in front of the plugin, which takes its token from its
+  environment alone (`docs/agent-control.md`, 「A token is handed as the file it stands in」). An approval the plugin
+  gives is made for the account the program acts as, `BMO_JOB_APPROVAL_ACCOUNT` (`docs/agent-ownership.md`, 「What the
+  supervisor's row carries」) — the plugin subscribed to no queue and so named no holder, since the plugin's `mcp` verb takes a
   holder only beside the queues it subscribes for it and refuses to start on one alone (`docs/agent-control.md`,
   「An item's change is told to its orderer」) — its own item creation left out of what it serves (`--without job_item_create`) and, on Claude Code, among the line's denied tools
   as well; and the agency's own, `agency`, started for the supervisor the configuration is
@@ -295,7 +302,12 @@
   is asked to use, the same the chat line denies beside its own, and every subagent type the line's carries
   do not keep (「What a line carries」 below). Beside those, every subagent type is denied a run seated on a
   model of two seats or fewer, whose seats its main lane and one delegated request already fill
-  (`docs/own-llm.md`, 「What a registration holds」). A job asks its supervisor with
+  (`docs/own-llm.md`, 「What a registration holds」). A job makes every change itself, so the line keeps the
+  `Explore` type alone, which holds no file-editing tool, and also denies `Agent(fork)`, which would inherit
+  the job's own tools, and `Workflow`, whose agents the program's concurrent limit does not count. A job's
+  program takes the `job_variables` of `policy/providers/claude-code.toml` in its settings' `env`: a spawn depth
+  of one, so a subagent opens no agent of its own, and four subagents at once, both enforced by the program
+  (code.claude.com/docs/en/sub-agents). A job asks its supervisor with
   `bmo job ask`, which waits on the answer the supervisor gives or the owner gives once the supervisor puts it
   to him. The claude.ai account's connectors — Gmail, Google Calendar,
   Google Drive, Claude Docs and whatever else the login has connected — are not loaded at all:
@@ -460,8 +472,9 @@
   opened by any run on it.
   - **Its system prompt is the platform's harness opening and then the instructions handed in**, as one
     file replacing the CLI's own, written under a name its text gives, so two sessions handed the same
-    instructions read one prefix. What differs per run is the prompt. So nothing of Claude Code's coding
-    conventions reaches a search.
+    instructions read one prefix. What differs per run is the prompt. The program's own prompt is not sent
+    as itself: the opening carries its general working habits, and the caller's instructions stand over
+    them.
   - **What a run establishes is written into the shared brain.** The search line holds
     `brain_learn` and `brain_similar` on the supervisor's brain: a fact or a piece of knowledge
     a run establishes is written there with the source it was read from, after the brain's similar rows
@@ -672,7 +685,7 @@
   |---|---|---|---|---|---|---|
   | chat | harness, persona, platform-rules, organisation, role, personal | none | own, attached | line, attached | yes | `Explore`, `general-purpose` |
   | gate | instructions | none | none | none | yes | none |
-  | worker | opening, organisation, role, personal, rules | project, local | role, attached | line, attached | yes | `Explore`, `general-purpose` |
+  | worker | opening, organisation, role, personal, rules | project, local | role, attached | line, attached | yes | `Explore` |
   | search, browse | harness, instructions | none | none | line | yes | none |
   | plain | instructions | none | none | line | no | none |
   | translate | role, purpose | none | none | none | no | none |

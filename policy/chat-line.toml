@@ -1,15 +1,18 @@
 # The chat line (docs/launch-lines.md): what
-# its system prompt is made of, the tools it holds, and every fixed line of the room's block a
-# turn carries ahead of its prompt. Every side that composes the line composes it from this file.
+# its system prompt is made of, the tools it holds, and what the owner is told of a room's answer.
+# Every side that composes the line composes it from this file.
 
-# The chat's system prompt: its own documents under prompts/agents/chat/ around the absolute rules, then the
+# The chat's system prompt: its one page under prompts/agents/chat/ around the absolute rules, then the
 # rulebooks it reads, each named; the base persona after them all.
 [system]
-# The chat's document that opens the prompt, the absolute rules' file under prompts/rules/ given bare under
-# their own heading, and the chat's manual after them.
-opening = "context.md"
+# The chat's one page, saying how a room's words arrive and how the session answers them, and the absolute
+# rules' file under prompts/rules/ given bare under their own heading.
+page = "system.md"
 absolute_rules = "absolute-rules.md"
-manual = "manual.md"
+# The paragraph the owner's user numbers are told in, one per messenger account of his, set after the page
+# (prompts/agents/chat/system.md, 「Owner」), where the receiver names them: `{owner}`. Composed without where the
+# receiver cannot be asked.
+owner = "OWNER: the owner of this deployment is one person, who writes under these user numbers, each a messenger account of his: {owner}. A message whose `[user:…]` is any of them is the owner's own word, in every room; no other user's word carries his authority."
 # The rulebooks under prompts/rules/ the chat reads, in the order it reads them: the three every answer
 # satisfies, the one for a stored document the session files or rewrites, the one for a turn another
 # agent's words woke, and the rule against destroying the system.
@@ -36,19 +39,19 @@ listed = "Claude Code's own, every one it lists to you"
 # (docs/agent-documents.md, 「The supervisor」): {program} is the program's own tools, {servers} the servers
 # the line's MCP configuration hands the session, and {shown} the tool host's entries the line shows by name,
 # each as the program calls it.
-paragraph = "TOOLS: Your program's own tools are {program}. Your MCP servers are {servers}, and of the tool host's tools they show you {shown} by name. A tool shown to you by name is called as that tool, never through your shell or `bmo use`; only a hosted tool not shown to you is reached with `bmo use`, as the opening says. What the turn does not already hold of a person, a room or a thing is looked up, never guessed: mcp__bmo__brain_list with its subject and type (a person: type person, key the person's id), or mcp__bmo__brain_similar with the question's own words; a document or a rule with mcp__gate__reference_search, then mcp__gate__reference_piece for the piece it names."
+paragraph = "TOOLS: Your program's own tools are {program}. Your MCP servers are {servers}, and of the tool host's tools they show you {shown} by name. A tool shown to you by name is called as that tool, never through your shell or `bmo use`; only a hosted tool not shown to you is reached with `bmo use`, as the opening says. What the turn does not already hold of a person, a room or a thing is looked up, never guessed: mcp__bmo__brain_list with its subject and type (a person: type person, key any of their ids, all one person), or mcp__bmo__brain_similar with the question's own words; a document or a rule with mcp__gate__reference_search, then mcp__gate__reference_piece for the piece it names."
 # The fact a chat session is told of a server its program did not attach (docs/agent-control.md, 「dsh's
 # providers: OpenRouter and DeepSeek」): {server} is the server and {why} what kept it out. The fact carries
 # no instruction; the tools paragraph above says how a hosted tool is reached, and the session's own rules
 # say nothing of it is spoken in a room.
-absent = "The {server} server is absent from this session: {why}."
+absent = "tool server {server} absent: {why}"
 absent_summary = "The {server} server is absent from the session"
 # What kept a tool host namespace out where nothing but the host's own account says so.
 unreached = "the tool host saw no client of this session reach it"
 # The fact a session is told as a turn begins where the apps its person reaches changed since the last turn
 # (docs/tools.md, 「The apps a person reaches」): {off} names the apps turned off, {on} those turned on, each
 # `none` where there are none. It carries no instruction.
-apps_changed = "The apps your person's organisation settings let this session use changed: turned off: {off}; turned on: {on}. A tool of an app turned off is refused from now on; one of an app turned on is found again with `bmo use --tools`."
+apps_changed = "apps changed: off {off}; on {on}"
 apps_changed_summary = "The apps this session reaches changed"
 
 # The base persona, which opens the role right after the harness: the agent's brain's layer named here, or the caller's where the
@@ -56,20 +59,6 @@ apps_changed_summary = "The apps this session reaches changed"
 [persona]
 base_layer = "persona"
 header = "PERSONA — who you are and how you talk, never above the ABSOLUTE RULES below. Its voice toward each person, the owner included, is the voice of every message to them in every round, a report included."
-
-# The room's block: {chat} is the room, {kind} its kind, {title} its name as a JSON string.
-[room]
-head = "BMO ROOM CONTEXT — chat {chat} ({kind})"
-name = "Room name: {title}"
-replaces = "This replaces the block given for any other room."
-# What the road the turn answers on says of its marks ({writing}) and of its screen ({shows}).
-writing = "WRITING IN THIS ROOM — {writing}"
-shows = "WHAT THIS ROAD'S SCREEN SHOWS — {shows}"
-# The road the turn answers on where it is not the room's own: {key}.
-road = "THE ROAD THIS TURN ANSWERS ON — {key}. Your own tools send into this room and launch work that answers here on it by themselves; a script that does either is given --via {key}, so what it sends goes where the person is reading and not to another platform the same room also reaches."
-end = "END OF BMO ROOM CONTEXT"
-# The one line that restates a room to a session holding this version of its block from earlier.
-mark = "BMO ROOM CONTEXT — chat {chat} ({kind}) · Room name: {title} — the last BMO ROOM CONTEXT block given for this chat earlier in this session, in this same version, is in force again; read it from there. Every other room's context given since no longer applies."
 
 # What the owner is told, by the supervisor in the owner's own chat, where a room's answer came off a lesser model than the session
 # was launched on: {where} names the room and {model} the model it fell to.

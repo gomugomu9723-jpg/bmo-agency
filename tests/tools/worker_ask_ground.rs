@@ -1,7 +1,8 @@
 //! The ground a worker ask judges its `folder` against (docs/account-isolation.md, 「A hosted entry's path」):
 //! a folder of the caller's own made and answered where it stands, a folder beyond that ground refused in one
 //! sentence that says nothing of whether it stands, and the machine whole for a hand naming no account, for a
-//! job's run and for an account the account service's relations answer `admin` on the platform.
+//! job's run, for an account the account service's relations answer `admin` on the platform, and for any account
+//! of a standalone deployment.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -251,6 +252,26 @@ async fn a_platform_administrators_account_keeps_the_machine_whole() {
   assert_eq!(stand.count(), 0, "the relations answer it, and the receiver is asked nothing");
 }
 
+// A standalone deployment judges no permission: every account is a platform administrator's, with no account
+// service named and none asked (docs/account-isolation.md, 「The platform mode」).
+#[tokio::test]
+async fn a_standalone_deployment_keeps_the_machine_whole_asking_no_account_service() {
+  let ground = Ground::new();
+  let (stand, variables) = receiver(ground.answer()).await;
+  let session = call(ground.root.path(), variables);
+
+  std::fs::create_dir_all(ground.root.path().join("env")).unwrap();
+  std::fs::write(ground.root.path().join(tool_call::account_service::MODE_FILE), "standalone\n").unwrap();
+
+  let reached = Reach::of(&session, &bare)
+    .await
+    .expect("a standalone deployment keeps the machine whole");
+  let named = ground.theirs.join("standalone");
+
+  assert!(reached.work_folder(&ground.text(&named)).expect("any folder, as it was").is_dir());
+  assert_eq!(stand.count(), 0, "the receiver is asked nothing");
+}
+
 #[tokio::test]
 async fn a_receiver_calling_the_account_an_administrator_widens_nothing() {
   let ground = Ground::new();
@@ -291,6 +312,7 @@ async fn a_turn_that_names_no_supervisor_is_refused_without_asking() {
   let (stand, variables) = receiver(ground.answer()).await;
   let mut held = variables;
   held.remove("BMO_TURN_AGENT");
+  held.insert("BMO_DATA_DIR".to_owned(), ground.text(ground.root.path()));
   let session = Session {
     owner_account: Some("60".to_owned()),
     variables: held,

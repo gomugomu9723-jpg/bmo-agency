@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use sea_orm::ConnectionTrait;
 use store::{Fault, all};
 
+use crate::job_facts::AT_WORK;
 use crate::order_run::dispatch::JOB_OWNER;
-use crate::watches::machine_turn::AT_WORK;
 
 /// How many runs at work an agent carries at once: a job is one from its start until it ends, whether its turn is on
 /// the model, it rests, it waits for the machine or it stands under review.
@@ -54,16 +54,7 @@ pub fn rule() -> String {
 /// slot request let in on it that is at work and that no such job owns, so a job and its own request count once.
 pub async fn carried<C: ConnectionTrait>(db: &C, agent: Option<&str>) -> Result<Carried, Fault> {
   let named = agent.map(str::to_owned);
-  let jobs = all(
-    db,
-    r#"SELECT "id", "item_id", "item_agent" FROM "jobs"
-       WHERE "item_agent" IS NOT NULL AND "item_agent" <> '' AND NOT "close_merged"
-         AND ("state" IN ('starting', 'running') OR ("state" = 'reviewing' AND NOT "review_parked"))
-         AND ($1::text IS NULL OR "item_agent" = $1)
-       ORDER BY "id""#,
-    vec![named.clone().into()],
-  )
-  .await?;
+  let jobs = crate::job_facts::carried_by(db, named.clone()).await?;
   let mut carried: BTreeMap<String, Vec<String>> = BTreeMap::new();
   let mut owners = BTreeSet::new();
 
@@ -73,7 +64,7 @@ pub async fn carried<C: ConnectionTrait>(db: &C, agent: Option<&str>) -> Result<
     let agent: String = job.try_get("", "item_agent")?;
 
     owners.insert(format!("{JOB_OWNER}{id}"));
-    carried.entry(agent).or_default().push(format!("job {id} of item #{item}"));
+    carried.entry(agent).or_default().push(format!("job {id} of Job#{item}"));
   }
 
   let runs = all(

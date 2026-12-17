@@ -8,7 +8,9 @@ use std::collections::HashSet;
 use store::all;
 
 use crate::places::Ground;
-use crate::run_ledger::{self, Closing, NotClosed};
+use crate::program::Above;
+use crate::run_ledger;
+use crate::run_ledger::{Closing, NotClosed};
 use crate::run_log::lines::Line;
 use crate::run_log::{AgentKind, RunLog, Target};
 use crate::{Refusal, now_ms};
@@ -33,7 +35,7 @@ pub const TURN_LOST: &str =
   "Closed as cut: no turn was going under this run any more, so nothing else would close it.";
 
 /// One pass over the open runs: each left behind closed as cut, its log told why. Answers how many it closed.
-pub async fn pass(ground: &Ground) -> Result<usize, Refusal> {
+pub async fn pass(ground: &Ground, above: &dyn Above) -> Result<usize, Refusal> {
   let now = now_ms();
   let open = all(
     &ground.db,
@@ -64,7 +66,7 @@ pub async fn pass(ground: &Ground) -> Result<usize, Refusal> {
     let carried = row.try_get::<bool>("", "carried").unwrap_or_default();
     let job = unit.strip_prefix("job-").and_then(|id| id.parse::<i64>().ok());
     let why = match job {
-      Some(job) if job_left(ground, job, &unit).await? => JOB_ENDED,
+      Some(job) if job_left(ground, above, job, &unit).await? => JOB_ENDED,
       None
         if carried
           && now - started_at > TURN_GRACE_MS
@@ -84,7 +86,7 @@ pub async fn pass(ground: &Ground) -> Result<usize, Refusal> {
       spent: None,
     };
 
-    match run_ledger::close(&ground.db, id, &closing).await {
+    match run_ledger::end(ground, id, &closing).await {
       Ok(()) => {}
       Err(NotClosed::Store(why)) => return Err(why),
       Err(_) => continue,
@@ -107,11 +109,10 @@ pub async fn pass(ground: &Ground) -> Result<usize, Refusal> {
 
 // Whether a job's run is left behind: the job has ended, this process carries no turn of it, and no turn of it is
 // kept in flight for a server's pickup.
-async fn job_left(ground: &Ground, job: i64, unit: &str) -> Result<bool, Refusal> {
-  let ended = store::one(&ground.db, r#"SELECT "state" FROM "jobs" WHERE "id" = $1"#, vec![job.into()])
+async fn job_left(ground: &Ground, above: &dyn Above, job: i64, unit: &str) -> Result<bool, Refusal> {
+  let ended = crate::job_facts::state_of(&ground.db, job)
     .await?
-    .and_then(|row| row.try_get::<String>("", "state").ok())
     .is_some_and(|state| !matches!(state.as_str(), "starting" | "running" | "reviewing"));
 
-  Ok(ended && !crate::control::work::is_carrying(job) && !crate::turn_pickup::kept(&ground.db, unit).await)
+  Ok(ended && !above.carries(job).await && !crate::turn_pickup::kept(&ground.db, unit).await)
 }

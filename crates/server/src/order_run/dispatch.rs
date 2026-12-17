@@ -8,13 +8,13 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, TransactionTrait};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use store::{all, one, run};
 
 use crate::agent_roles::{self, AgentRole};
 use crate::control::claude_accounts::Carrying;
 use crate::events::{Bus, Event};
-use crate::order::Entry;
+use crate::order::{Entry, Order};
 use crate::places::Ground;
 use crate::road::{self, Ask, Row};
 
@@ -51,7 +51,7 @@ pub fn text(value: &str, what: &str, most: usize) -> Result<String, Fault> {
 }
 
 /// One slot request with its lease (docs/api.md, 「slots, reservations and places」).
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
   pub sequence: i64,
@@ -90,8 +90,8 @@ pub struct Request {
   pub agent_name: Option<String>,
   /// The one agent of its role it asks to be let in on, where its asker named one.
   pub agent_wanted: Option<String>,
-  /// The queue whose seats it takes where it names no agent, none for the global place
-  /// (docs/role-agents.md, 「The place a seat belongs to」).
+  /// The queue whose run it is, none for the global place: where it names no agent, the seats that serve that
+  /// queue take it (docs/role-agents.md, 「The place a seat belongs to」).
   pub seat_place: Option<String>,
   /// The agent of its role it was let in on, its seat (docs/role-agents.md); none until it is let in.
   pub seat: Option<String>,
@@ -103,10 +103,10 @@ pub struct Request {
 }
 
 impl Request {
-  /// The queue whose seats this request takes where it names no agent: its own place, or the global one
+  /// The queue this request's run is for: its own place, or the global one
   /// (docs/role-agents.md, 「The place a seat belongs to」).
   pub fn run_place(&self) -> &str {
-    self.seat_place.as_deref().unwrap_or(crate::queue::take::GLOBAL_PLACE)
+    self.seat_place.as_deref().unwrap_or(crate::queue::GLOBAL_PLACE)
   }
 }
 
@@ -324,6 +324,7 @@ pub async fn named_road<C: ConnectionTrait>(
     model: model.to_owned(),
     effort: own.and_then(|entry| entry.effort.clone()),
     thinking: own.and_then(|entry| entry.thinking.clone()),
+    thinking_budget: own.and_then(|entry| entry.thinking_budget),
     answer_tokens: own.and_then(|entry| entry.answer_tokens),
     advisor: own.and_then(|entry| entry.advisor.clone()),
   })
@@ -467,7 +468,7 @@ pub async fn enqueue(
     return Err(format!("The {} role holds no agent {wanted} that is switched on", role.name));
   }
 
-  // A road its caller names is one an agent of the role is on, or one an agent that names no road takes
+  // A road its caller names is one an agent of the role holds, or one an agent that names no road takes
   // (docs/role-agents.md, 「Which agent a run takes」).
   if let Some(named) = fixed {
     let roads: Vec<String> = role
@@ -481,7 +482,7 @@ pub async fn enqueue(
 
     if !roads.is_empty()
       && !follows
-      && !role.agents.iter().any(|agent| agent.on(&named.provider, &named.model))
+      && !role.agents.iter().any(|agent| agent.holds(&named.provider, &named.model))
     {
       return Err(format!(
         "No agent of the {} role is on {} {}; its agents are on: {}",
@@ -601,24 +602,47 @@ pub async fn judged_road(
       .order
       .entry_of(&held.provider, &held.model)
       .and_then(|entry| entry.thinking.clone()),
+    thinking_budget: role
+      .order
+      .entry_of(&held.provider, &held.model)
+      .and_then(|entry| entry.thinking_budget),
     answer_tokens: role.order.entry_of(&held.provider, &held.model).and_then(|entry| entry.answer_tokens),
     advisor: role.order.entry_of(&held.provider, &held.model).and_then(|entry| entry.advisor.clone()),
   });
 
-  judged_entry(ground, fixed.as_ref(), role, Carrying::of_account(held.account.as_deref())).await
+  // A person's request walks the logins their supply reaches, their organisation's where their own carry none.
+  let carrying = match Carrying::of_account(held.account.as_deref()) {
+    Carrying::Own(account) => {
+      crate::supply::judged_logins(ground, account, &held.role, crate::supply::Kind::Turn, held.sequence)
+        .await
+        .unwrap_or(Carrying::Own(account))
+    }
+    other => other,
+  };
+
+  // A request naming no road walks the roads of the seats that may take it alone: its account's, of its queue's place,
+  // so no other owner's login is walked (docs/role-agents.md, 「Which agent a run takes」).
+  let taker = crate::role_agents::Taker {
+    place: held.seat_place.clone().unwrap_or_else(|| crate::queue::GLOBAL_PLACE.to_owned()),
+    ..crate::role_agents::Taker::of_account(held.account.clone())
+  };
+
+  judged_entry(ground, fixed.as_ref(), role, &role.order_for(&taker), carrying).await
 }
 
 /// The road judgement of one road as it stands, the login it names with it, so a road is let in on the login its
-/// run goes out on (docs/role-agents.md, 「An agent's roads」); none where the role's order is walked.
+/// run goes out on (docs/role-agents.md, 「An agent's roads」); none where `order`, the role's roads the run may
+/// take, is walked.
 async fn judged_entry(
   ground: &Ground,
   fixed: Option<&Entry>,
   role: &AgentRole,
+  order: &Order,
   user: Carrying,
 ) -> Result<Result<Entry, Refused>, Fault> {
   let ask = Ask {
     fixed,
-    ..Ask::of(Row::Role(&role.name), &role.line, &role.order).carrying(user)
+    ..Ask::of(Row::Role(&role.name), &role.line, order).carrying(user)
   };
   let resolution = road::resolve(ground, &ask).await?;
 
@@ -668,18 +692,42 @@ pub async fn seats_for(ground: &Ground, held: &Request, role: &AgentRole) -> Res
   seats_on(ground, held, role, true).await
 }
 
+// The node the checkout a job's ask names stands on, where that ask is a stage's naming no agent: the run works in
+// that checkout, so the seat it is let in on must stand there too. None for another ask, or a checkout on this
+// machine, which holds no node (docs/role-agents.md, 「What an agent is」).
+async fn asked_node(ground: &Ground, held: &Request) -> Result<Option<String>, Fault> {
+  if held.source != JOB || held.agent_wanted.is_some() {
+    return Ok(None);
+  }
+  let Some(place) = held.place_key.as_deref().filter(|place| !place.is_empty()) else {
+    return Ok(None);
+  };
+
+  Ok(
+    crate::queue::workers::worker_row(&ground.db, place)
+      .await
+      .map_err(|why| why.detail)?
+      .and_then(|worker| worker.node)
+      .filter(|node| !node.trim().is_empty()),
+  )
+}
+
 async fn seats_on(
   ground: &Ground,
   held: &Request,
   role: &AgentRole,
   fallbacks: bool,
 ) -> Result<Vec<Seat>, Fault> {
+  // A job's stage that names no agent is let in only on a seat of its role that stands where the job's checkout
+  // does, since its run works in that checkout (docs/repositories.md, 「An agent an item names」).
+  let node = asked_node(ground, held).await?;
   // A request that names an agent is let in on that agent alone (docs/role-agents.md, 「Which agent a run
   // takes」).
   // A request is let in only on the agents its account may take: its own (docs/role-slots.md, 「Accounts」).
   let on = role.agents.iter().filter(|agent| {
     agent.enabled
       && agent.may_take(held.account.as_deref())
+      && agent.stands_on(node.as_deref())
       && held
         .agent_wanted
         .as_deref()
@@ -715,13 +763,15 @@ async fn seats_on(
         continue;
       }
 
+      let carrying = crate::supply::seat_logins(ground, agent).await;
+
       let mut refusals: Vec<String> = vec![];
       let mut taken: Option<Entry> = None;
       let mut asker_refused: Option<String> = None;
       let mut fell_back: Option<String> = None;
 
       if let Some(asker) = &asker {
-        match answers_now(ground, role, asker, agent.carrying(), &mut judged).await? {
+        match answers_now(ground, role, asker, carrying, &mut judged).await? {
           Ok(()) => taken = Some(asker.clone()),
           Err(refused) => {
             asker_refused = Some(refused.why.clone());
@@ -740,19 +790,7 @@ async fn seats_on(
             break;
           }
 
-          let answered = match answers_now(ground, role, road, agent.carrying(), &mut judged).await? {
-            // An agent's road that answers but stands blocked for a refused access or a limit gives way to its
-            // fallback where it holds one; an outage block gives way to nothing.
-            Ok(()) if !agent.fallbacks.is_empty() && at + 1 < roads.len() => {
-              match clear_block(ground, road).await {
-                Some(why) => Err(Refused { why, clear: true }),
-                None => Ok(()),
-              }
-            }
-            answered => answered,
-          };
-
-          match answered {
+          match answers_in_list(ground, role, &roads, at, carrying, &mut judged).await? {
             Ok(()) => {
               if let (true, Some((road_words, why))) = (fallback, &before) {
                 fell_back = Some(format!(
@@ -805,7 +843,10 @@ async fn seats_on(
     on.clone().filter(|agent| agent.on(&held.provider, &held.model)).collect();
   let taken: Vec<&crate::role_agents::RoleAgent> = match named.is_empty() {
     false => named,
-    true => on.filter(|agent| agent.entry().is_none()).collect(),
+    // None on it first: the seats that hold it as a fallback, and those that name no road.
+    true => on
+      .filter(|agent| agent.entry().is_none() || agent.holds(&held.provider, &held.model))
+      .collect(),
   };
 
   if taken.is_empty() {
@@ -850,13 +891,14 @@ async fn seats_on(
       continue;
     }
 
+    let carrying = crate::supply::seat_logins(ground, agent).await;
     let mut refusals: Vec<String> = vec![];
     let mut chosen: Option<Entry> = None;
     let mut fell_back: Option<String> = None;
     let mut before: Option<(String, String)> = None;
 
     for (at, road) in own.iter().enumerate() {
-      match answers_now(ground, role, road, agent.carrying(), &mut judged).await? {
+      match answers_now(ground, role, road, carrying, &mut judged).await? {
         Ok(()) => {
           if let (true, Some((road_words, why))) = (at > 0, &before) {
             fell_back = Some(format!(
@@ -892,6 +934,69 @@ async fn seats_on(
   }
 
   Ok(seats)
+}
+
+/// The road a run of the role could go out on now over its switched-on seats, each seat's roads walked with its own
+/// owner's logins and a fallback taken only where no seat's first road answers; else why every seat's roads cannot,
+/// each seat named (docs/api.md, 「roles」).
+pub async fn seat_answers(ground: &Ground, role: &AgentRole) -> Result<Result<Entry, String>, Fault> {
+  let mut judged: Vec<RoadJudged> = vec![];
+  let mut fallback: Option<Entry> = None;
+  let mut refused: Vec<String> = vec![];
+
+  for agent in role.agents.iter().filter(|agent| agent.enabled) {
+    let roads = agent.roads();
+
+    if roads.is_empty() {
+      continue;
+    }
+
+    let carrying = crate::supply::seat_logins(ground, agent).await;
+    let mut refusals: Vec<String> = vec![];
+
+    for (at, road) in roads.iter().enumerate() {
+      match answers_in_list(ground, role, &roads, at, carrying, &mut judged).await? {
+        Ok(()) if at == 0 => return Ok(Ok(road.clone())),
+        Ok(()) => {
+          fallback.get_or_insert_with(|| road.clone());
+          break;
+        }
+        Err(Refused { why, clear }) => {
+          refusals.push(why);
+
+          if !clear {
+            break;
+          }
+        }
+      }
+    }
+
+    refused.push(format!("{}: {}", agent.name, refusals.join("; on its own road, ")));
+  }
+
+  Ok(fallback.ok_or_else(|| refused.join("\n")))
+}
+
+// What the road at `at` of a seat's list answers: one that answers but stands blocked for a refused access or a
+// limit gives way to the road after it, where the list holds one; an outage block gives way to nothing.
+async fn answers_in_list(
+  ground: &Ground,
+  role: &AgentRole,
+  roads: &[Entry],
+  at: usize,
+  user: Carrying,
+  judged: &mut Vec<RoadJudged>,
+) -> Result<Result<(), Refused>, Fault> {
+  let answered = answers_now(ground, role, &roads[at], user, judged).await?;
+
+  if answered.is_ok()
+    && at + 1 < roads.len()
+    && let Some(why) = clear_block(ground, &roads[at]).await
+  {
+    return Ok(Err(Refused { why, clear: true }));
+  }
+
+  Ok(answered)
 }
 
 // A road's sentence, which runs over several lines, on one line as a log keeps it.
@@ -936,7 +1041,7 @@ async fn answers_now(
     return Ok(answers.clone());
   }
 
-  let answers = match judged_entry(ground, Some(road), role, user).await? {
+  let answers = match judged_entry(ground, Some(road), role, &role.order, user).await? {
     Ok(_) => most_runs_met(&ground.db, road)
       .await?
       .map_or(Ok(()), |why| Err(Refused { why, clear: true })),
@@ -986,7 +1091,7 @@ pub async fn runs_let_in_on<C: ConnectionTrait>(db: &C, registration: &str) -> R
 /// machine's turn or under review counts for none, and one whose item's close merged its commit counts while its
 /// turn is on the model (docs/own-llm.md, 「What a registration holds」).
 pub async fn runs_at_work_on<C: ConnectionTrait>(db: &C, registration: &str) -> Result<i64, Fault> {
-  count_on(db, registration, crate::watches::machine_turn::ON_MODEL).await
+  count_on(db, registration, crate::job_facts::ON_MODEL).await
 }
 
 async fn count_on<C: ConnectionTrait>(db: &C, registration: &str, condition: &str) -> Result<i64, Fault> {
@@ -1125,23 +1230,20 @@ async fn admission<C: ConnectionTrait>(
 
   let since = ask(db, token).await?;
   let judged = judge(db, &held, role, &seats, since).await?;
-  // Where every agent it may take is busy it says nothing; where the free ones' roads cannot answer it says why;
-  // once a free agent's road answers it says nothing more.
+  // Where the free agents' roads cannot answer it says why; where every agent it may take is busy, or a free
+  // agent's road answers, it says nothing.
   let held_for = match &judged {
-    Judged::NoSeat(None) => None,
-    Judged::NoSeat(Some(why)) => Some(Some(why.clone())),
-    Judged::HeldBack | Judged::LetIn { .. } => Some(None),
+    Judged::NoSeat(Some(why)) => Some(why.clone()),
+    Judged::NoSeat(None) | Judged::HeldBack | Judged::LetIn { .. } => None,
   };
 
-  if let Some(held_for) = held_for {
-    run(
-      db,
-      r#"UPDATE "role_slot_requests" SET "held_for" = $2 WHERE "token" = $1"#,
-      vec![token.into(), held_for.into()],
-    )
-    .await
-    .map_err(faulted)?;
-  }
+  run(
+    db,
+    r#"UPDATE "role_slot_requests" SET "held_for" = $2 WHERE "token" = $1"#,
+    vec![token.into(), held_for.into()],
+  )
+  .await
+  .map_err(faulted)?;
 
   let Judged::LetIn {
     agent,
@@ -1198,14 +1300,31 @@ async fn judge<C: ConnectionTrait>(
   seats: &[Seat],
   since: Option<i64>,
 ) -> Result<Judged, Fault> {
-  // The first agent it may take that is free and whose road answers now is its seat.
+  // The agent a job's request goes back to is its seat where it is free and its road answers now; else the first
+  // agent it may take that is free and whose road answers now, one kept for a job's request that is going back to
+  // it passed over (docs/role-slots.md, 「The line」).
   let busy = crate::role_agents::busy(db, &held.role).await.map_err(faulted)?;
   let free: Vec<&Seat> = seats.iter().filter(|seat| !busy.contains(&seat.agent)).collect();
+  let home = returning_seat(db, held).await?;
+  let kept = kept_for_returning(db, held, role, since).await?;
+  let answers = |seat: &&Seat| seat.road.as_ref().ok().map(|entry| (seat.agent.clone(), entry.clone()));
   let picked = free
     .iter()
-    .find_map(|seat| seat.road.as_ref().ok().map(|entry| (seat.agent.clone(), entry.clone())));
+    .filter(|seat| home.as_deref() == Some(seat.agent.as_str()))
+    .find_map(answers)
+    .or_else(|| free.iter().filter(|seat| !kept.contains(&seat.agent)).find_map(answers));
   let Some((agent, entry)) = picked else {
-    return Ok(Judged::NoSeat(free.first().and_then(|seat| seat.road.as_ref().err()).cloned()));
+    if free.iter().any(|seat| kept.contains(&seat.agent) && seat.road.is_ok()) {
+      return Ok(Judged::HeldBack);
+    }
+
+    return Ok(Judged::NoSeat(
+      free
+        .iter()
+        .find(|seat| !kept.contains(&seat.agent))
+        .and_then(|seat| seat.road.as_ref().err())
+        .cloned(),
+    ));
   };
 
   if place_taken(db, held.place_key.as_deref()).await? {
@@ -1238,30 +1357,26 @@ async fn judge<C: ConnectionTrait>(
   }
 
   // A request ahead stands in this one's way only where it could take the agent this one is let in on.
-  let seat_of = role.agent(&agent);
   let takes = |provider: &str, model: &str, asked_by: Option<&str>, wanted: Option<&str>| {
-    let Some(seat) = seat_of else { return true };
-
-    // One that names an agent could take this agent only where it is the one it names.
-    if let Some(wanted) = wanted {
-      return wanted == seat.name;
-    }
-
-    match provider.is_empty() {
-      true => seat.entry().is_some() || asked_by.is_some(),
-      false => {
-        seat.on(provider, model)
-          || (seat.entry().is_none()
-            && !role.agents.iter().any(|other| other.enabled && other.on(provider, model)))
-      }
-    }
+    could_take(role, &agent, provider, model, asked_by, wanted)
   };
-  let inherits =
-    match in_the_way(db, &held.role, held.account.as_deref(), held.sequence, since, Some(&takes)).await? {
-      None => None,
-      Some((first, Some(_), owner)) if owner == held.owner => Some(first),
-      Some(_) => return Ok(Judged::HeldBack),
-    };
+  // One going back to its seat is held up there by a reservation and by another going back to the same seat alone.
+  let returning = home.as_deref().filter(|home| *home == agent);
+  let inherits = match in_the_way(
+    db,
+    &held.role,
+    held.account.as_deref(),
+    held.sequence,
+    since,
+    Some(&takes),
+    returning,
+  )
+  .await?
+  {
+    None => None,
+    Some((first, Some(_), owner)) if owner == held.owner => Some(first),
+    Some(_) => return Ok(Judged::HeldBack),
+  };
 
   if used(db, &held.role, held.account.as_deref()).await? >= role.cap_for(held.account.as_deref()) {
     return Ok(Judged::HeldBack);
@@ -1273,6 +1388,128 @@ async fn judge<C: ConnectionTrait>(
     reserved: None,
     inherits,
   })
+}
+
+// Whether a request naming this provider and model (each empty where it names none), the supervisor that asked it
+// and the agent it names could take `agent` of the role.
+fn could_take(
+  role: &AgentRole,
+  agent: &str,
+  provider: &str,
+  model: &str,
+  asked_by: Option<&str>,
+  wanted: Option<&str>,
+) -> bool {
+  let Some(seat) = role.agent(agent) else { return true };
+
+  // One that names an agent could take this agent only where it is the one it names.
+  if let Some(wanted) = wanted {
+    return wanted == seat.name;
+  }
+
+  match provider.is_empty() {
+    true => seat.entry().is_some() || asked_by.is_some(),
+    false => {
+      seat.on(provider, model)
+        || ((seat.entry().is_none() || seat.holds(provider, model))
+          && !role.agents.iter().any(|other| other.enabled && other.on(provider, model)))
+    }
+  }
+}
+
+// The agent a waiting request of a job is going back to: the one its owner last held in this role and gave back,
+// ahead of this request. The same query, over the alias `waiting`, is `HOME` below.
+async fn returning_seat<C: ConnectionTrait>(db: &C, held: &Request) -> Result<Option<String>, Fault> {
+  if !held.owner.starts_with(JOB_OWNER) {
+    return Ok(None);
+  }
+
+  Ok(
+    one(
+      db,
+      r#"SELECT CASE WHEN "prior"."state" IN ('released', 'cancelled') THEN "prior"."seat" END AS "home"
+         FROM "role_slot_requests" AS "prior"
+         WHERE "prior"."owner" = $1 AND "prior"."role" = $2 AND "prior"."seat" IS NOT NULL
+           AND "prior"."sequence" < $3
+         ORDER BY "prior"."sequence" DESC LIMIT 1"#,
+      vec![held.owner.clone().into(), held.role.clone().into(), held.sequence.into()],
+    )
+    .await
+    .map_err(faulted)?
+    .map(|row| row.try_get::<Option<String>>("", "home"))
+    .transpose()
+    .map_err(faulted)?
+    .flatten(),
+  )
+}
+
+// The agent each waiting request of a job in the line is going back to, read for a row aliased `waiting`.
+const HOME: &str = r#"(SELECT CASE WHEN "prior"."state" IN ('released', 'cancelled') THEN "prior"."seat" END
+  FROM "role_slot_requests" AS "prior"
+  WHERE "prior"."owner" = "waiting"."owner" AND "prior"."role" = "waiting"."role"
+    AND "prior"."seat" IS NOT NULL AND "prior"."sequence" < "waiting"."sequence"
+  ORDER BY "prior"."sequence" DESC LIMIT 1)"#;
+
+// The agents kept for a job's request going back to them: each one of which another owner's waiting request of a job
+// in this role, standing in the line as an ask judged now finds it (the same account, its owner asking since `since`,
+// its place key not taken, no word of why it waits), could take it again. Such a request keeps its agent from every
+// other request while it waits, behind it or ahead (docs/role-slots.md, 「The line」).
+async fn kept_for_returning<C: ConnectionTrait>(
+  db: &C,
+  held: &Request,
+  role: &AgentRole,
+  since: Option<i64>,
+) -> Result<Vec<String>, Fault> {
+  let rows = all(
+    db,
+    &format!(
+      r#"SELECT {HOME} AS "home", "provider", "model", "asked_by", "agent_wanted"
+         FROM "role_slot_requests" AS "waiting"
+         WHERE "role" = $1 AND "state" = 'waiting' AND "class" = 'foreground' AND "held_for" IS NULL
+           AND "reservation" IS NULL AND "owner" <> $2 AND "token" <> $3
+           AND starts_with("owner", '{JOB_OWNER}')
+           AND ("place_key" IS NULL OR NOT EXISTS (SELECT 1 FROM "role_slot_requests" AS "taken"
+             WHERE "taken"."place_key" = "waiting"."place_key" AND "taken"."state" = 'active'))
+           AND ($4::bigint IS NULL OR "asked" > $4::bigint)
+           AND "account" IS NOT DISTINCT FROM $5"#
+    ),
+    vec![
+      held.role.clone().into(),
+      held.owner.clone().into(),
+      held.token.clone().into(),
+      since.into(),
+      held.account.clone().into(),
+    ],
+  )
+  .await
+  .map_err(faulted)?;
+  let mut kept = vec![];
+
+  for row in rows {
+    let Some(home) = row.try_get::<Option<String>>("", "home").map_err(faulted)? else {
+      continue;
+    };
+    let provider: Option<String> = row.try_get("", "provider").map_err(faulted)?;
+    let model: Option<String> = row.try_get("", "model").map_err(faulted)?;
+    let asked_by: Option<String> = row.try_get("", "asked_by").map_err(faulted)?;
+    let wanted: Option<String> = row
+      .try_get::<Option<String>>("", "agent_wanted")
+      .map_err(faulted)?
+      .filter(|name| !name.is_empty());
+
+    if could_take(
+      role,
+      &home,
+      provider.as_deref().unwrap_or_default(),
+      model.as_deref().unwrap_or_default(),
+      asked_by.as_deref(),
+      wanted.as_deref(),
+    ) {
+      kept.push(home);
+    }
+  }
+
+  Ok(kept)
 }
 
 /// Whether a request asked so would wait at its first ask, as the line judges it now (docs/role-slots.md, 「The
@@ -1395,7 +1632,9 @@ type Takes<'a> = &'a (dyn Fn(&str, &str, Option<&str>, Option<&str>) -> bool + S
 // ahead where it has not asked before. A request whose owner has not asked since, whose place key is taken
 // or whose road has no quota is passed over and keeps its place; so is one that could not take the agent the
 // asking request is let in on, as `takes` judges it by the road it names and the supervisor that asked it —
-// a reservation's slot holds a seat by count, so it stands in the way whatever the agent.
+// a reservation's slot holds a seat by count, so it stands in the way whatever the agent. Where the asking request
+// is a job's going back to its agent `returning`, only a reservation's slot and another job's request going back to
+// that agent stand in its way.
 pub(crate) async fn in_the_way<C: ConnectionTrait>(
   db: &C,
   role: &str,
@@ -1403,18 +1642,22 @@ pub(crate) async fn in_the_way<C: ConnectionTrait>(
   sequence: i64,
   since: Option<i64>,
   takes: Option<Takes<'_>>,
+  returning: Option<&str>,
 ) -> Result<Option<(String, Option<String>, String)>, Fault> {
   let rows = all(
     db,
-    r#"SELECT "token", "reservation", "owner", "provider", "model", "asked_by", "agent_wanted"
-       FROM "role_slot_requests" AS "waiting"
-       WHERE "role" = $1 AND "state" = 'waiting' AND "class" = 'foreground' AND "held_for" IS NULL
-         AND "sequence" < $2
-         AND ("place_key" IS NULL OR NOT EXISTS (SELECT 1 FROM "role_slot_requests" AS "held"
-           WHERE "held"."place_key" = "waiting"."place_key" AND "held"."state" = 'active'))
-         AND ("reservation" IS NOT NULL OR $3::bigint IS NULL OR "asked" > $3::bigint)
-         AND "account" IS NOT DISTINCT FROM $4
-       ORDER BY "sequence""#,
+    &format!(
+      r#"SELECT "token", "reservation", "owner", "provider", "model", "asked_by", "agent_wanted",
+           CASE WHEN starts_with("owner", '{JOB_OWNER}') THEN {HOME} END AS "home"
+         FROM "role_slot_requests" AS "waiting"
+         WHERE "role" = $1 AND "state" = 'waiting' AND "class" = 'foreground' AND "held_for" IS NULL
+           AND "sequence" < $2
+           AND ("place_key" IS NULL OR NOT EXISTS (SELECT 1 FROM "role_slot_requests" AS "held"
+             WHERE "held"."place_key" = "waiting"."place_key" AND "held"."state" = 'active'))
+           AND ("reservation" IS NOT NULL OR $3::bigint IS NULL OR "asked" > $3::bigint)
+           AND "account" IS NOT DISTINCT FROM $4
+         ORDER BY "sequence""#
+    ),
     vec![role.into(), sequence.into(), since.into(), account.map(str::to_owned).into()],
   )
   .await
@@ -1429,14 +1672,16 @@ pub(crate) async fn in_the_way<C: ConnectionTrait>(
       .try_get::<Option<String>>("", "agent_wanted")
       .map_err(faulted)?
       .filter(|name| !name.is_empty());
-    let could = takes.is_none_or(|takes| {
-      takes(
-        provider.as_deref().unwrap_or_default(),
-        model.as_deref().unwrap_or_default(),
-        asked_by.as_deref(),
-        wanted.as_deref(),
-      )
-    });
+    let home: Option<String> = row.try_get("", "home").map_err(faulted)?;
+    let could = returning.is_none_or(|agent| home.as_deref() == Some(agent))
+      && takes.is_none_or(|takes| {
+        takes(
+          provider.as_deref().unwrap_or_default(),
+          model.as_deref().unwrap_or_default(),
+          asked_by.as_deref(),
+          wanted.as_deref(),
+        )
+      });
 
     if reservation.is_some() || could {
       return Ok(Some((
@@ -1459,7 +1704,7 @@ pub async fn used<C: ConnectionTrait>(db: &C, role: &str, account: Option<&str>)
       r#"SELECT COUNT(*) AS "count" FROM "role_slot_requests"
          WHERE "role" = $1 AND "state" IN ('active', 'reserved') AND "account" IS NOT DISTINCT FROM $2
            AND {}"#,
-      crate::watches::machine_turn::AT_WORK
+      crate::job_facts::AT_WORK
     ),
     vec![role.into(), account.map(str::to_owned).into()],
   )
@@ -1743,7 +1988,7 @@ pub async fn promote_role<C: ConnectionTrait>(db: &C, role: &str, now: i64) -> R
     let cap = held_role.cap_for(account.as_deref());
 
     // Each account's line and cap stand apart: one account's full cap holds back none of another's.
-    if in_the_way(db, role, account.as_deref(), sequence, since, None).await?.is_some()
+    if in_the_way(db, role, account.as_deref(), sequence, since, None, None).await?.is_some()
       || used(db, role, account.as_deref()).await? >= cap
     {
       continue;
@@ -2345,4 +2590,51 @@ pub async fn release_owner_for(
   }
 
   Ok(done)
+}
+
+/// The token of an owner's newest slot request standing in `state`, where one does.
+pub async fn newest_token(
+  db: &DatabaseConnection,
+  owner: &str,
+  state: &str,
+) -> Result<Option<String>, store::Fault> {
+  let row = one(
+    db,
+    r#"SELECT "token" FROM "role_slot_requests" WHERE "owner" = $1 AND "state" = $2
+       ORDER BY "sequence" DESC LIMIT 1"#,
+    vec![owner.into(), state.into()],
+  )
+  .await?;
+
+  Ok(row.and_then(|row| row.try_get::<String>("", "token").ok()))
+}
+
+// The most characters of an end's reason a given-back request keeps, within what the line keeps of one.
+const REASON_CHARS: usize = 400;
+
+/// The words a job's slot is given back with as the job ends with `why`, within what the line keeps.
+pub fn job_end_reason(why: &str) -> String {
+  format!("its job ended: {}", why.trim()).chars().take(REASON_CHARS).collect()
+}
+
+/// The slot a job's run holds given back as the job's end is written (docs/role-slots.md, 「The line」): every
+/// request asked under the job's owner given back as that owner's release gives it back, kept with the reason
+/// the end carries, whatever its lease is bound to. Every write of a job's end calls it, so no ended job keeps
+/// a slot of its role; a request its holder already gave back is left as it stands, and a store that would
+/// not take it is said and never fails the end. The job's own session is started for each turn and ended with
+/// it, so no role session is left for this release to end.
+pub async fn slot_given_back(db: &DatabaseConnection, events: &Bus, id: i64, why: &str) {
+  let owner = format!("{}{id}", JOB_OWNER);
+  let why = job_end_reason(why);
+
+  match release_owner_for(db, events, &owner, &why).await {
+    Ok(done) if done.released + done.cancelled + done.reservations > 0 => {
+      println!(
+        "job {id}: its slot given back with its end: {} let in, {} waiting, {} reservations",
+        done.released, done.cancelled, done.reservations
+      );
+    }
+    Ok(_) => {}
+    Err(fault) => eprintln!("job {id}: its slot was not given back with its end: {fault}"),
+  }
 }

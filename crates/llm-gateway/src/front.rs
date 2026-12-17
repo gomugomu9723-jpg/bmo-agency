@@ -9,14 +9,16 @@
 //! the granted card's entry is served. A streamed answer whose request names its program's session has its
 //! open block counted as it passes (`streams`).
 //!
-//! The front takes the gateway's own key, the platform's, or a call key the store holds unrevoked, and
+//! The front takes the gateway's own key, the platform's, a call key the store holds unrevoked, or the key of a
+//! unit the account service says holds `editor` on `agency/gateway:*`, which the platform pays for and which
+//! reaches what a call key's routes are and the names no one owns; it
 //! names the request's payer to the child; a call key reaches the request routes and the model lists alone,
 //! a request of its whose model cannot be read is refused, and its request goes on under the gateway's own
 //! key. A personal member answers its own person alone, a member or registration a person owns answers its
 //! owner's call key alone, what stands filed under a unit answers the call keys of accounts holding an
 //! open reservation naming that unit, and every listing or description of models leaves out what a
-//! call key does not reach while the gateway's own key lists the whole table; a person reaches the
-//! platform's supply only on an open reservation of the platform's own (`supply`). What each request cost comes back from the
+//! call key does not reach while the gateway's own key lists the whole table; what no one owns, the platform's
+//! own, answers the gateway's own key alone (`supply`). What each request cost comes back from the
 //! child's costs hook and is written down (`costs`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -119,13 +121,15 @@ pub struct Front {
   on_status: Box<dyn Fn(&Status) + Send + Sync>,
 }
 
-// The paths a model request comes on, whose body names its model: chat completions, the embeddings route and
-// the Messages route.
-const MODEL_PATHS: [&str; 5] = [
+// The paths a model request comes on, whose body names its model: chat completions, the embeddings route, the
+// rerank route and the Messages route.
+const MODEL_PATHS: [&str; 7] = [
   "/v1/chat/completions",
   "/chat/completions",
   "/v1/embeddings",
   "/embeddings",
+  "/v1/rerank",
+  "/rerank",
   "/v1/messages",
 ];
 
@@ -247,9 +251,10 @@ fn same_secret(given: &[u8], key: &[u8]) -> bool {
   std::hint::black_box(differ) == 0
 }
 
-/// Whether a request carries the key as its Bearer: the scheme in any case, the key as it stands.
+/// Whether a request carries the key as its Bearer: the scheme in any case, the key as it stands. An empty key is
+/// no key, and nothing carries it.
 pub fn carries_key(headers: &header::HeaderMap, key: &str) -> bool {
-  bearer(headers).is_some_and(|given| same_secret(given, key.as_bytes()))
+  !key.is_empty() && bearer(headers).is_some_and(|given| same_secret(given, key.as_bytes()))
 }
 
 // The key a request carries as its Bearer, the scheme in any case, trimmed.
@@ -298,11 +303,11 @@ fn model_unread() -> Response {
   )
 }
 
-// A request of a person's on the platform's supply with no reservation open.
+// A request of a person's on a name no one owns, the platform's own, which the deployment's own runs alone reach.
 fn no_supply() -> Response {
   openai_error(
     StatusCode::PAYMENT_REQUIRED,
-    "This account holds no open reservation of the platform's supply, so the request was not sent.",
+    "This model is the platform's own, which no account's supply reaches, so the request was not sent.",
     "insufficient_quota",
     "no-supply",
   )
@@ -454,19 +459,22 @@ impl Front {
     Ok(())
   }
 
-  // Who pays for a request: the platform on the gateway's own key, the account a call key is, or none, which
-  // is refused.
-  async fn payer_of(&self, headers: &HeaderMap) -> Option<Payer> {
+  // Who pays for a request and whether it carries the gateway's own key: the platform on that key or on a unit's
+  // key that holds the gateway, the account a call key is, or none, which is refused.
+  async fn payer_of(&self, headers: &HeaderMap) -> Option<(Payer, bool)> {
     if carries_key(headers, &self.key) {
-      return Some(Payer::Platform);
+      return Some((Payer::Platform, true));
     }
     let given = std::str::from_utf8(bearer(headers)?).ok().filter(|given| !given.is_empty())?;
-    self.supply.account_of(given).await.map(Payer::Account)
+    if let Some(account) = self.supply.account_of(given).await {
+      return Some((Payer::Account(account), false));
+    }
+    self.supply.unit_holds(given).await.then_some((Payer::Platform, false))
   }
 
   // Why a request naming `model` is not sent, where it is not: a person's own member or registration under
-  // a key it does not answer, or a person on the platform's supply with no reservation open while a supply
-  // hook stands.
+  // a key it does not answer, or a name no one owns, the platform's own, under any call key (docs/own-llm.md,
+  // 「The gateway」).
   async fn withheld(&self, payer: Payer, model: &str) -> Option<Response> {
     let owner = self.owner_of(model);
     if let Some(Owner::Organisation(unit)) = owner {
@@ -479,9 +487,7 @@ impl Front {
       return Some(not_yours());
     }
     match payer {
-      Payer::Account(account) if owner.is_none() && !self.supply.supplied(account).await => {
-        Some(no_supply())
-      }
+      Payer::Account(_) if owner.is_none() => Some(no_supply()),
       _ => None,
     }
   }
@@ -588,7 +594,7 @@ impl Front {
   /// One request, refused without the key, else carried to the child serving now and its answer
   /// carried back as it comes.
   pub async fn handle(self: &Arc<Self>, request: Request) -> Response {
-    let Some(payer) = self.payer_of(request.headers()).await else {
+    let Some((payer, own_key)) = self.payer_of(request.headers()).await else {
       return refused();
     };
     // A request that comes before the first table stands waits for it, so a restart of the gateway refuses
@@ -602,7 +608,7 @@ impl Front {
       .get(SESSION_HEADER)
       .and_then(|named| named.to_str().ok())
       .map(str::to_owned);
-    if payer != Payer::Platform && !call_key_route(&parts.method, parts.uri.path()) {
+    if !own_key && !call_key_route(&parts.method, parts.uri.path()) {
       return gateway_key_only();
     }
     let carding = parts.method == Method::POST && MODEL_PATHS.contains(&parts.uri.path());
@@ -713,12 +719,12 @@ impl Front {
     for name in UNPASSED {
       parts.headers.remove(name);
     }
-    // The payer is the front's to name, in place of any the caller sent, and a request on a call key goes on
+    // The payer is the front's to name, in place of any the caller sent, and a request on any other key goes on
     // under the gateway's own key, which LiteLLM's own check holds.
     parts
       .headers
       .insert(PAYER_HEADER, HeaderValue::from_str(&payer.named()).expect("a payer is a plain word"));
-    if payer != Payer::Platform {
+    if !own_key {
       parts.headers.insert(
         header::AUTHORIZATION,
         HeaderValue::from_str(&format!("Bearer {}", self.key))
@@ -856,12 +862,12 @@ impl Front {
     owners.get(model).or_else(|| owners.get(model.rsplit_once('@')?.0)).copied()
   }
 
-  // Whether a request its payer sends reaches the model name: one no one owns always does, and one filed
-  // under a unit under the key of an account holding an open reservation naming that unit alone
+  // Whether a request its payer sends reaches the model name: one no one owns under the gateway's own key alone,
+  // and one filed under a unit under the key of an account holding an open reservation naming that unit alone
   // (docs/own-llm.md, 「The gateway's members」).
   async fn reaches(&self, payer: Payer, model: &str) -> bool {
     match self.owner_of(model) {
-      None => true,
+      None => payer == Payer::Platform,
       Some(Owner::Organisation(unit)) => {
         matches!(payer, Payer::Account(account) if self.supply.supplied_by_unit(account, unit).await)
       }

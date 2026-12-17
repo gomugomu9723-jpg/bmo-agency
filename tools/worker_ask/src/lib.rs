@@ -6,8 +6,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use credential::Credential;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tool_call::account_service::identity_key;
 use tool_call::{Answer, Asked, Control, Handed, Session, Turn};
 
 pub mod ground;
@@ -78,10 +80,12 @@ fn app_of(session: &Session, input: &AskInput) -> Result<Option<(String, String)
     ));
   }
 
-  let tree = tool_call::prompts_tree(&std::env::current_dir().unwrap_or_default());
+  let here =
+    std::env::current_dir().map_err(|why| format!("the tool's working folder cannot be read: {why}"))?;
+  let tree = tool_call::prompts_tree(&here)?;
   let guide = std::fs::read_to_string(tree.join(GUIDE))
     .map_err(|why| format!("the guide {GUIDE} could not be read: {why}"))?;
-  let folder = session.data_root().join(MY_APPS).join(app);
+  let folder = session.data_root()?.join(MY_APPS).join(app);
 
   Ok(Some((folder.to_string_lossy().into_owned(), guide)))
 }
@@ -96,28 +100,26 @@ pub struct Api {
 
 impl Api {
   /// The server the call's data root describes, each variable this process holds standing first.
-  pub fn from_record(session: &Session) -> Self {
-    Self::read(&session.data_root(), |name| std::env::var(name).ok())
+  pub fn from_record(session: &Session) -> Result<Self, String> {
+    Self::read(&session.data_root()?, |name| std::env::var(name).ok())
   }
 
   /// The server the data root's `env/agency.env` describes, each variable `variable` answers standing first.
-  pub fn read(data_root: &Path, variable: impl Fn(&str) -> Option<String>) -> Self {
-    Self {
-      control: Control::read(data_root, variable),
+  pub fn read(data_root: &Path, variable: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+    Ok(Self {
+      control: Control::read(data_root, variable)?,
       pace: LOOK_EVERY,
-    }
+    })
   }
 
   // A read answered whenever agency answers: no timeout cuts the wait.
   async fn get(&self, path: &str) -> Result<(reqwest::StatusCode, Value), String> {
-    let mut request = reqwest::Client::new().get(format!("{}{path}", self.control.base()));
-
-    if let Some(token) = &self.control.token {
-      request = request.bearer_auth(token);
-    }
-
-    let answered =
-      request.send().await.map_err(|why| format!("agency could not be asked {path}: {why}"))?;
+    let request = reqwest::Client::new().get(format!("{}{path}", self.control.base()));
+    let answered = self
+      .control
+      .send(request)
+      .await
+      .map_err(|why| format!("agency could not be asked {path}: {why}"))?;
     let status = answered.status();
 
     Ok((status, answered.json().await.unwrap_or(Value::Null)))
@@ -138,16 +140,14 @@ impl Api {
     path: &str,
     body: Value,
   ) -> Result<(reqwest::StatusCode, Value), String> {
-    let mut request = reqwest::Client::new()
+    let request = reqwest::Client::new()
       .request(method, format!("{}{path}", self.control.base()))
       .json(&body);
-
-    if let Some(token) = &self.control.token {
-      request = request.bearer_auth(token);
-    }
-
-    let answered =
-      request.send().await.map_err(|why| format!("agency could not be asked {path}: {why}"))?;
+    let answered = self
+      .control
+      .send(request)
+      .await
+      .map_err(|why| format!("agency could not be asked {path}: {why}"))?;
     let status = answered.status();
 
     Ok((status, answered.json().await.unwrap_or(Value::Null)))
@@ -166,7 +166,7 @@ fn workspace(session: &Session, folder: Option<&str>, reach: Option<&Reach>) -> 
     };
   }
 
-  let path = tool_call::agent_workspace(&session.data_root(), &asker(session));
+  let path = tool_call::agent_workspace(&session.data_root()?, &asker(session));
 
   made_plainly(&path.to_string_lossy())
 }
@@ -204,7 +204,12 @@ fn changed(lines: &[Value], folder: &Path) -> Vec<String> {
 
 /// One worker ask, answered with the run's words and the files it changed.
 pub async fn ask(session: &Session, input: AskInput) -> Answer {
-  ask_with(&Api::from_record(session), &process_environment, session, input).await
+  let api = match Api::from_record(session) {
+    Ok(api) => api,
+    Err(why) => return Answer::failure(why),
+  };
+
+  ask_with(&api, &process_environment, session, input).await
 }
 
 /// The same ask against the server the caller names, reading what the record does not name from `environment`
@@ -233,7 +238,6 @@ pub async fn ask_with(api: &Api, environment: &Environment, session: &Session, i
     Ok(None) => (input, None),
     Err(why) => return Answer::failure(why),
   };
-  let owner = session.variables.get("BMO_TURN_PRIVILEGED").is_some_and(|flag| flag == "1");
   // The folder the caller named is judged against its own ground before its name is carried to any unit:
   // beyond that ground it is refused in the one sentence, and a ground no unit can answer closes the ask rather
   // than letting the run work anywhere (docs/account-isolation.md, 「A hosted entry's path」).
@@ -258,13 +262,6 @@ pub async fn ask_with(api: &Api, environment: &Environment, session: &Session, i
         worked.unwrap_or_default(),
         checkout.repository,
         checkout.node.unwrap_or_default()
-      ));
-    }
-    Ok(Some(checkout)) if !owner => {
-      return Answer::failure(format!(
-        "{} is {}'s checkout, which may be named only in the owner's turn; name another folder",
-        worked.unwrap_or_default(),
-        checkout.repository
       ));
     }
     Ok(_) => {}
@@ -567,8 +564,20 @@ pub async fn english(session: &Session, words: &str) -> String {
   }
 }
 
+// What a unit is called with: agency's key first with the unit's own token behind it, else that token alone.
+pub(crate) fn unit_credential(
+  session: &Session,
+  callee: &'static str,
+  token: Option<String>,
+) -> Option<Credential> {
+  match session.data_root().ok().and_then(|root| identity_key(&root)) {
+    Some(key) => Some(Credential::new(callee, key).or_old(token)),
+    None => token.map(|token| Credential::new(callee, token)),
+  }
+}
+
 // The gate's reading of `words` into English and whether it is whole, at the address and with the token file the
-// record names, else this process's environment.
+// record names, else this process's environment, asked under agency's key first.
 async fn gate_reading(session: &Session, words: &str) -> Result<(String, bool), String> {
   let named = |name: &str| {
     session
@@ -580,16 +589,26 @@ async fn gate_reading(session: &Session, words: &str) -> Result<(String, bool), 
       .filter(|value| !value.is_empty())
   };
   let address = named("BMO_GATE_URL").ok_or("the record names no gate in BMO_GATE_URL")?;
-  let token_file =
-    named("BMO_GATE_TOKEN_FILE").ok_or("the record names no gate token in BMO_GATE_TOKEN_FILE")?;
-  let token = std::fs::read_to_string(&token_file)
-    .map_err(|why| format!("the gate's token file could not be read: {why}"))?;
-  let answer = reqwest::Client::new()
+  let token = named("BMO_GATE_TOKEN_FILE")
+    .ok_or_else(|| "the record names no gate token in BMO_GATE_TOKEN_FILE".to_owned())
+    .and_then(|file| {
+      std::fs::read_to_string(&file)
+        .map(|token| token.trim().to_owned())
+        .map_err(|why| format!("the gate's token file could not be read: {why}"))
+    });
+  let credential = unit_credential(session, "gate", token.as_ref().ok().cloned())
+    .ok_or_else(|| token.err().unwrap_or_default())?;
+  let mut request = reqwest::Client::new()
     .post(format!("{}/translations", address.trim_end_matches('/')))
-    .bearer_auth(token.trim())
     .json(&json!({ "language": "en", "originals": [words] }))
-    .timeout(GATE_CEILING)
-    .send()
+    .timeout(GATE_CEILING);
+
+  if let Some(account) = session.owner_account.as_deref().map(str::trim).filter(|named| !named.is_empty()) {
+    request = request.header("Acting-Account", account);
+  }
+
+  let answer = credential
+    .send(request)
     .await
     .map_err(|why| format!("the gate did not answer: {why}"))?;
 

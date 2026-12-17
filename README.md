@@ -15,7 +15,8 @@ its turns, reads what it says and ends it. herdr is one backend behind the sessi
 - `docs/supervisors.md`: what a supervisor row holds and how one runner carries every supervisor's turns.
 - `docs/agent-roles.md`: what a role row holds, the roles the policy seeds, their bundles and sessions.
 - `docs/repositories.md`: what a repository row holds, what a run there is handed, a job and a pinned model.
-- `docs/job-review.md`: how a job's reports are examined by its orderer, stage by stage, before the job ends.
+- `docs/job-review.md`: how a job goes through its review, stage by stage: what runs on, what the verifier
+  rules on, and what reaches its orderer.
 - `docs/provider-order.md`: how a run gets its provider and model: the order, quota, falling over and waiting.
 - `docs/change-branches.md`: what each kind of change does to the work running under it: run to the end, graceful resume or stop.
 - `docs/role-slots.md`: how a role's runs are let in under its cap: the line, reservations, a role that
@@ -59,7 +60,8 @@ its turns, reads what it says and ends it. herdr is one backend behind the sessi
 | `crates/client` | the crate `bmo-agency-client`: every body and member of agency's API as a Rust type, and one method for each route |
 | `crates/store` | agency's tables, their migrations and the statements over them |
 | `crates/tool-call` | agency's side of the tool host's call protocol, which its tools share |
-| `crates/server` | the service: sessions, places, lines, the role slots, control routes, verbs; its binaries `agency-server` and `bmo-agency` |
+| `crates/server` | the service: sessions, places, lines, the role slots, control routes, verbs; its binary `bmo-agency` |
+| `crates/programs` | the binary `agency-server`: the service alone, the job pipeline standing in bmo-pipeline |
 | `tools/` | the tools agency provides to the tool host: the procedures and the rulebook reader |
 | `packages/` | the TypeScript packages, one Bun workspace |
 | `screen-kit/` | what a personal app's screen is built with on a person's PC: bmo-ui's bundle build on the release the console runs |

@@ -4,7 +4,8 @@
 use std::sync::Mutex;
 
 use agency_server::conversational::{Scope as TurnScope, Settings, Shape};
-use agency_server::relays::{self, REFUSAL_MARKER, Verdict};
+use agency_server::relays;
+use agency_server::relays::Verdict;
 use agent_session::{
   Fault, FaultKind, Outcome, Scope, Session as SessionRow, SessionId, Sessions, Start, State, Turn, TurnEnd,
 };
@@ -81,7 +82,7 @@ fn settings(scope: TurnScope) -> Settings {
 }
 
 #[tokio::test]
-async fn a_line_goes_into_the_receiving_bmos_own_room_session_as_an_unprivileged_turn() {
+async fn a_line_goes_into_the_receiving_bmos_own_room_session_marked_as_another_bmos_word() {
   let sessions = FakeSessions::default();
   let served = relays::deliver(&sessions, "beta", &settings(TurnScope::Room), -5, "the line".into())
     .await
@@ -101,7 +102,6 @@ async fn a_line_goes_into_the_receiving_bmos_own_room_session_as_an_unprivileged
   assert_eq!(sent[0].session, SessionId("beta@-5".into()));
   assert_eq!(sent[0].prompt, "the line");
   assert_eq!(sent[0].context.room.as_ref().map(|room| room.chat_id), Some(-5));
-  assert!(!sent[0].context.privileged, "a relay is never the person's");
 }
 
 #[tokio::test]
@@ -119,22 +119,18 @@ async fn a_line_to_a_supervisor_across_rooms_goes_into_its_one_session() {
 }
 
 #[test]
-fn the_prompt_names_the_sender_and_says_the_words_are_the_bmos_not_the_persons() {
+fn the_prompt_is_one_line_naming_the_sending_bmo() {
   let prompt = relays::prompt("alpha", "  the line  ");
 
-  assert!(prompt.contains("Relayed from another BMO, alpha."), "{prompt}");
-  assert!(prompt.contains("never your person's"), "{prompt}");
-  assert!(prompt.contains(REFUSAL_MARKER), "{prompt}");
-  assert!(prompt.ends_with("the line"), "{prompt}");
+  assert!(prompt.starts_with("[bmo:alpha][time:"), "{prompt}");
+  assert!(prompt.ends_with("]: the line"), "{prompt}");
+  assert_eq!(prompt.lines().count(), 1, "{prompt}");
 }
 
 #[test]
-fn an_answered_turn_is_delivered_and_the_refusal_marker_is_a_refusal() {
+fn an_answered_turn_is_delivered_whatever_its_answer_says() {
   assert_eq!(relays::verdict(&TurnEnd::answered("run", "an answer")), Verdict::Delivered);
-  assert_eq!(
-    relays::verdict(&TurnEnd::answered("run", format!("  {REFUSAL_MARKER}\n"))),
-    Verdict::Refused
-  );
+  assert_eq!(relays::verdict(&TurnEnd::answered("run", "I will not take this")), Verdict::Delivered);
 }
 
 #[test]
@@ -170,23 +166,23 @@ async fn a_line_is_recorded_and_read_by_both_sides() {
   assert_eq!(sent.state, "delivered");
   assert_eq!(sent.answer.as_deref(), Some("hi"));
 
-  let refused = relays::record(
+  let failed = relays::record(
     db,
     "alpha",
     "beta",
     -5,
     relays::OPENED,
     "again",
-    "refused",
-    Some(REFUSAL_MARKER),
+    "failed",
+    None,
     Some("would not take it"),
     2_000,
   )
   .await
   .unwrap();
 
-  assert_eq!(refused.state, "refused");
-  assert_eq!(refused.kind, relays::OPENED);
+  assert_eq!(failed.state, "failed");
+  assert_eq!(failed.kind, relays::OPENED);
 
   let for_alpha = relays::list(db, "alpha", 50).await.unwrap();
   let for_beta = relays::list(db, "beta", 50).await.unwrap();
@@ -194,6 +190,6 @@ async fn a_line_is_recorded_and_read_by_both_sides() {
   assert_eq!(for_alpha.len(), 2);
   assert_eq!(for_beta.len(), 2);
   assert_eq!(for_alpha[0].created_at, 2_000, "the latest first");
-  assert_eq!(for_alpha[0].id, refused.id);
+  assert_eq!(for_alpha[0].id, failed.id);
   assert!(relays::list(db, "gamma", 50).await.unwrap().is_empty());
 }

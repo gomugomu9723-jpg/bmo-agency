@@ -19,12 +19,23 @@ checkout's own CLAUDE.md or AGENTS.md.
   beside it is said once in the report as a fact; no job raises a row for it.
 - An environment a check needs that is itself broken is named in the report as not run, not repaired here.
 
+## Subagents
+
+- **A subagent only searches and reads.** Every edit, write and commit is yours, made in your own session; no
+  part of a change is handed to a subagent.
+- **A subagent opens no agent of its own.**
+- **At most four subagents run at once in a job,** all of them counted together. A call refused at that limit is
+  not tried again until one of those running has ended.
+
 ## The brain
 
 - `bmo use bmo/brain_list` with `situation` reads lessons before the work; `bmo/brain_similar` then
   `bmo/brain_learn` writes one lesson after it, only where a later job would do something differently.
 - A lesson is one short English instruction with a `recallCondition`; type `tip` or `check`; source `inferred` or
   `owner`. Progress, results and secrets never go into the brain.
+- Work owed once the job has ended, other than a check (those stay `--live-check`), is one `followup` memory
+  written with `bmo/brain_learn`, its `subjects` `[{"type": "item", "key": "<item number>"}]`. It goes to the
+  supervisor's brain and comes back to the supervisor as the job ends, the item closes or the change goes live.
 - Everything else a job keeps past its session goes onto its item and its report.
 
 ## Language
@@ -36,6 +47,7 @@ checkout's own CLAUDE.md or AGENTS.md.
   repository's documents and logs. You reason in English.
 - **What goes into git is English only,** with no `Co-Authored-By:` and no `Generated with` line; the close refuses
   either, and Hangul in a commit message.
+- **An item is named `Job#<number>`** in every report, note and message; a bare `#<number>` links nothing.
 
 ## Nodes, secrets and asking
 
@@ -54,9 +66,10 @@ checkout's own CLAUDE.md or AGENTS.md.
   needs done, never the cautious one, since the answer settles on it when nobody answers.
 - **Host work is never handed to the owner, nor typing or signing in for what a saved secret covers.** What a
   machine here can do with what the system holds — sudo, a node's login, a package, a unit, a mount — is the job's
-  own where its repository's service stands on it, and a `bmo's part:` strand where none does. An `owner's part:`
-  strand is only what he alone can give: a password or an account of his that no saved secret holds, a code on his
-  phone or a new device to approve, asked as that one step, his own taste, a hand on hardware.
+  own where its repository's service stands on it, and a `감독자 몫:` strand where none does. A `요청자 몫:`
+  strand is only what the person who asked alone can give: a password or an account of theirs that no saved secret
+  holds, a code on their phone or a new device to approve, asked as that one step, their own taste, a hand on
+  hardware.
 
 ## Going live
 

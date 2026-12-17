@@ -36,9 +36,9 @@ use policy::run_stop::RUN_STOP;
 use policy::tool_clock::TOOL_CLOCK;
 use serde_json::{Value, json};
 
-use crate::integration::common;
-use crate::integration::common::Scratch;
-use crate::integration::common::herdr::HerdrModel;
+use crate::support::common;
+use crate::support::common::Scratch;
+use crate::support::common::herdr::HerdrModel;
 
 /// The word said to the job while it rests on its run.
 const WORDS: &str = "stop the long run and finish with what you have";
@@ -346,7 +346,7 @@ async fn a_resting_job_takes_a_word_is_told_of_its_silent_run_and_is_stopped_in_
   let turn = Turn {
     name: "job-41".into(),
     title: "the work".into(),
-    seat: Seat::Own(herdr::Herdr::there(herdr_model.socket.clone())),
+    seat: Seat::Own(herdr::Herdr::there(herdr_model.socket.clone()), None),
     cwd: at(&cwd),
     command: vec!["bash".to_owned(), "-c".to_owned(), script.clone()],
     env: BTreeMap::from([

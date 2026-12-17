@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use crate::support::grounds::{OrderEntry, set_provider_order};
 use crate::support::rows::supervisor;
 use agency_server::Service;
-use agency_server::chat_stand_in::{carries_own_turns, road_turn};
+use agency_server::chat_stand_in::road_turn;
 use agency_server::config::Config;
 use agency_server::control::claude_accounts::{Account, Credential};
 use agency_server::door::guard::prompt_refusal;
@@ -74,6 +74,7 @@ fn chat_run(home: &std::path::Path) -> ChatRun {
     tier: None,
     reasoning: Reasoning::default(),
     thinking: true,
+    thinking_budget: None,
     system_path: home.join("system.md"),
     system_hash,
     system_parts: None,
@@ -115,6 +116,7 @@ fn step(provider: &str, model: &str) -> Step {
     model: model.into(),
     effort: "medium".into(),
     thinking: true,
+    thinking_budget: None,
     answer_tokens: None,
   }
 }
@@ -184,6 +186,7 @@ async fn a_codex_step_with_no_kept_thread_opens_one() {
 #[tokio::test]
 async fn an_openrouter_member_step_stands_claude_code_on_the_gateway() {
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   // A launch on the gateway asks the store whose run it is, for the key its requests carry.
   let scratch = Scratch::new().await;
   let ground = ground_on(scratch.db().clone(), home.path(), &[]);
@@ -242,6 +245,7 @@ async fn an_openrouter_member_step_stands_claude_code_on_the_gateway() {
 #[tokio::test]
 async fn a_gateway_step_opens_its_session_under_the_id_its_run_chose() {
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let scratch = Scratch::new().await;
   let ground = ground_on(scratch.db().clone(), home.path(), &[]);
   let key = ground.roots.data.join("env/llm-gateway.key");
@@ -291,6 +295,7 @@ async fn a_gateway_step_opens_its_session_under_the_id_its_run_chose() {
 #[tokio::test]
 async fn an_anthropic_member_step_keeps_claude_code_s_attribution_block() {
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let scratch = Scratch::new().await;
   let ground = ground_on(scratch.db().clone(), home.path(), &[]);
   let key = ground.roots.data.join("env/llm-gateway.key");
@@ -345,6 +350,7 @@ async fn an_anthropic_member_step_keeps_claude_code_s_attribution_block() {
 #[tokio::test]
 async fn a_job_s_turn_on_the_gateway_carries_its_mark_into_the_place_s_run_and_not_into_the_program() {
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let scratch = Scratch::new().await;
   let ground = ground_on(scratch.db().clone(), home.path(), &[]);
   let key = ground.roots.data.join("env/llm-gateway.key");
@@ -446,7 +452,6 @@ async fn a_claude_code_step_stands_claude_code_on_its_login_and_not_on_the_gatew
     owner_account: None,
     owner_unit: None,
     node: None,
-    lendable: false,
     base_prompt: None,
     node_token_gone: None,
   };
@@ -723,6 +728,119 @@ fn the_chat_s_own_launch_stands_on_claude_code_in_its_agent_s_home_and_a_named_f
   assert!(std::path::Path::new(&folder).is_dir());
 }
 
+// A room that keeps a program of its own (docs/supervisors.md, 「A room with a program of its own」): every road
+// composes the run standing in the room's own place, never in its supervisor's main one. The place's settings,
+// the status line and the hooks each name that place, so what the program writes lands where the door reads it;
+// the main place is left untouched, and no other room's turn shows in this room's record.
+#[tokio::test]
+async fn a_rooms_own_program_is_composed_in_its_own_place_on_every_road() {
+  let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
+  let scratch = Scratch::new().await;
+  let ground = ground_on(scratch.db().clone(), home.path(), &[]);
+  let key = ground.roots.data.join("env/llm-gateway.key");
+
+  std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+  std::fs::write(&key, "sk-gateway\n").unwrap();
+  std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+  let run = ChatRun {
+    place: "own--5_chat-agent".into(),
+    ..chat_run(home.path())
+  };
+  let own = agency_server::lines::place::Place::of(&ground.roots.data, "own--5_chat-agent");
+  let main = agency_server::lines::place::Place::of(&ground.roots.data, "chat-agent");
+  let login_home = home.path().join("login");
+  let login = Account {
+    provider: "claude-code".into(),
+    workspace: None,
+    id: "main".into(),
+    name: "main".into(),
+    place: 0,
+    enabled: true,
+    credential: Credential::Directory { home: login_home },
+    needs_login_at: None,
+    owner_account: None,
+    owner_unit: None,
+    node: None,
+    base_prompt: None,
+    node_token_gone: None,
+  };
+  let held = GatewayModel {
+    name: "vendor/model".into(),
+    label: "Vendor Model".into(),
+    home: ground.roots.data.join("claude-roads/openrouter/vendor-model"),
+    context_tokens: 131_072,
+    answer_tokens: 16_384,
+    thinking: true,
+    registration: None,
+    road: Some("openrouter"),
+  };
+  let roads = [
+    (
+      "gateway",
+      Door::Gateway {
+        held: Box::new(held),
+        placement: None,
+      },
+    ),
+    (
+      "claude",
+      Door::Claude {
+        login: Some(Box::new(login)),
+      },
+    ),
+  ];
+
+  for (road, door) in roads {
+    let composed = compose_stand_in(
+      &ground,
+      &ground.machine(),
+      &run,
+      &step("openrouter", "vendor/model"),
+      &door,
+      &[],
+      1,
+    )
+    .await
+    .unwrap_or_else(|why| panic!("{road} road: {}", why.detail));
+    let args = &composed.command.args;
+    let at = args
+      .iter()
+      .position(|arg| arg == "--settings")
+      .unwrap_or_else(|| panic!("{road}: {args:?}"));
+    let settings = std::fs::read_to_string(&args[at + 1]).unwrap_or_else(|why| panic!("{road}: {why}"));
+    let read: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    let own_key = own.path.to_string_lossy().into_owned();
+    let main_key = main.path.to_string_lossy().into_owned();
+    let calls = std::iter::once(read["statusLine"]["command"].as_str().unwrap_or_default().to_owned())
+      .chain(
+        read["hooks"]
+          .as_object()
+          .into_iter()
+          .flat_map(|events| events.values())
+          .flat_map(|events| events.as_array().into_iter().flatten())
+          .flat_map(|event| event["hooks"].as_array().into_iter().flatten())
+          .map(|hook| hook["command"].as_str().unwrap_or_default().to_owned()),
+      )
+      .filter(|command| !command.is_empty())
+      .collect::<Vec<_>>();
+
+    assert!(!calls.is_empty(), "{road}: the settings name no status line or hook: {settings}");
+
+    for command in &calls {
+      // Each word of the call stands quoted, `--place` and its path among them.
+      assert!(command.contains(&format!("'--place' '{own_key}'")), "{road}: {command}");
+      assert!(!command.contains(&format!("'--place' '{main_key}'")), "{road}: {command}");
+    }
+
+    assert!(
+      !main.path.join("settings.json").exists(),
+      "{road}: the run wrote its supervisor's main place, not the room's own"
+    );
+  }
+}
+
 // A supervisor's step hands its road's own thinking switch to its provider's effort word: a DeepSeek road that turns
 // thinking off goes out at DeepSeek's `none` and does not think, and one that names no switch goes out at its effort
 // and thinks (docs/provider-order.md, 「Effort and thinking」).
@@ -764,6 +882,43 @@ async fn a_step_hands_its_road_s_thinking_switch_to_its_provider_s_effort_word()
       .unwrap();
 
   assert_eq!((named.effort.as_str(), named.thinking), ("high", true));
+}
+
+// A seat on a registered model hands its road's thinking budget to the step the gateway's run is composed
+// from (docs/provider-order.md, 「Effort and thinking」).
+#[tokio::test]
+async fn a_registered_seat_s_step_carries_its_road_s_thinking_budget() {
+  let home = tempfile::tempdir().unwrap();
+  let scratch = Scratch::new().await;
+
+  let ground = crate::support::grounds::seeded(scratch.db(), home.path()).await;
+  scratch
+    .run(
+      r#"INSERT INTO "registered_models" ("name", "label", "model", "context_tokens", "answer_tokens",
+           "thinking", "walked", "added_at", "keeps_research")
+         VALUES ('example-q4', 'Q4', 'example-q4', 32768, 4096, 1, 0, 1, 0)"#,
+      vec![],
+    )
+    .await;
+  crate::support::rows::seats(scratch.db(), "voyager", &[("registered", "example-q4")]).await;
+  scratch
+    .run(r#"UPDATE "role_agents" SET "thinking_budget" = 32000 WHERE "role" = 'voyager'"#, vec![])
+    .await;
+
+  let machine = ground.machine();
+  let step = agency_server::stand_in::step_of(
+    &ground,
+    &machine,
+    "voyager",
+    "registered",
+    None,
+    &Reasoning::default(),
+    None,
+  )
+  .await
+  .unwrap();
+
+  assert_eq!(step.thinking_budget, Some(32_000));
 }
 
 // A role's run a supervisor asks on the road that supervisor's research setting chose goes out mapped by the
@@ -838,7 +993,6 @@ fn codex_carries_its_own_turns_through_its_rollout_rather_than_a_member_of_the_g
   assert_eq!(turns("openrouter"), Some(Turns::Endpoint));
   assert_eq!(turns("claude-code"), Some(Turns::Transcript));
 
-  assert!(carries_own_turns("codex"));
   assert!(!harness_providers::provider("codex").unwrap().models_on_gateway());
   assert!(
     !agency_server::credentials::keyed_road("codex"),

@@ -8,7 +8,9 @@ use policy::fill_marks;
 use policy::supply::SUPPLY;
 use serde_json::json;
 
-use super::{Asked, Consumer, PERSON, asked};
+use agency_server::supply::Asked;
+
+use super::{Consumer, PERSON, asked};
 use crate::support::grounds::ground_on;
 use crate::support::scratch::Scratch;
 
@@ -38,6 +40,7 @@ fn naming(reference: &'static str) -> Asked<'static> {
 async fn a_road_naming_a_persons_own_key_goes_out_on_their_own_supply_under_that_key_alone() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let ground = ground_on(scratch.db().clone(), home.path());
   let consumer = Consumer::stand().await;
 
@@ -56,14 +59,14 @@ async fn a_road_naming_a_persons_own_key_goes_out_on_their_own_supply_under_that
   assert_eq!(
     (&chosen.source, chosen.order.as_slice(), chosen.key),
     (&Source::Personal, ["personal".to_owned()].as_slice(), Some(second)),
-    "the plan the order names first is passed over: the road names the person's own key"
+    "the word the order names first is passed over: the road names the person's own key"
   );
   assert_eq!(
     personal_member(Some(&chosen), &machine, "flash"),
     Some(format!("flash@k{second}")),
     "the run is sent under the named key's own member, never under the person's first key"
   );
-  assert_eq!(consumer.ops(), ["order"], "no platform source is reserved");
+  assert_eq!(consumer.ops(), ["order"], "nothing is reserved");
   consumer.down().await;
 }
 
@@ -71,13 +74,14 @@ async fn a_road_naming_a_persons_own_key_goes_out_on_their_own_supply_under_that
 async fn a_road_naming_a_key_whose_source_the_order_does_not_hold_takes_no_run() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
   let ground = ground_on(scratch.db().clone(), home.path());
   let consumer = Consumer::stand().await;
   let id = own_key(&scratch, "deepseek", "mine").await;
   let reference: &'static str = Box::leak(format!("key:{id}").into_boxed_str());
 
   consumer.register(&ground);
-  // The person's organisation keeps them off their own accounts: the order names a platform source alone.
+  // The person's organisation keeps them off their own accounts: the order names no source of theirs.
   consumer.answers("order", json!({ "sources": ["plan"] }));
 
   let Choice::Closed(closed) = choose(&ground, &naming(reference)).await.unwrap() else {
@@ -89,6 +93,6 @@ async fn a_road_naming_a_key_whose_source_the_order_does_not_hold_takes_no_run()
     closed.reason,
     fill_marks(&SUPPLY.words.credential_closed, &[("credential", reference), ("source", "personal")])
   );
-  assert_eq!(consumer.ops(), ["order"], "no platform source stands in for the named key");
+  assert_eq!(consumer.ops(), ["order"], "nothing else stands in for the named key");
   consumer.down().await;
 }

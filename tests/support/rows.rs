@@ -47,9 +47,31 @@ pub async fn supervisor(db: &DatabaseConnection, name: &str, with: &[(&str, Valu
   insert(db, "supervisors", columns).await;
 }
 
-/// A repository whose base checkout stands at a path.
+/// A key of an account's own on a gateway road, its first: the personal supply a run of that account's on the road
+/// goes out on (`docs/supply.md`, 「The sources」).
+pub async fn own_key(db: &DatabaseConnection, account: i64, road: &str) {
+  insert(
+    db,
+    "personal_supply",
+    vec![
+      ("owner_account", account.into()),
+      ("road", road.into()),
+      ("secret", "key".into()),
+      ("place", 1i64.into()),
+      ("added_at", 0i64.into()),
+    ],
+  )
+  .await;
+}
+
+/// A repository whose base checkout stands at a path. A repository is always someone's, so one the test names no
+/// owner for is `OWNER`'s.
 pub async fn repository(db: &DatabaseConnection, name: &str, path: &str, with: &[(&str, Value)]) {
   let mut columns: Vec<(&str, Value)> = vec![("name", name.into()), ("path", path.into())];
+
+  if !with.iter().any(|(named, _)| *named == "owner_account" || *named == "owner_unit") {
+    columns.push(("owner_account", OWNER.into()));
+  }
 
   columns.extend(with.iter().cloned());
   columns.extend([("created_at", 0i64.into()), ("updated_at", 0i64.into())]);
@@ -64,8 +86,18 @@ pub async fn taking_work(db: &DatabaseConnection) {
 }
 
 /// A role's agents laid down afresh, one a road named, named in the order named: its seats, each on one provider and
-/// model (docs/role-agents.md). A role given none carries no run.
+/// model (docs/role-agents.md), `OWNER`'s as a person's seats are. A role given none carries no run.
 pub async fn seats(db: &DatabaseConnection, role: &str, roads: &[(&str, &str)]) {
+  seats_of(db, role, roads, Some(OWNER)).await;
+}
+
+/// A role's agents laid down afresh as `seats` lays them, of no owner: the seats a run of no account, the
+/// deployment's own, is let in on alone (docs/role-agents.md, 「What an agent is」).
+pub async fn seats_of_no_owner(db: &DatabaseConnection, role: &str, roads: &[(&str, &str)]) {
+  seats_of(db, role, roads, None).await;
+}
+
+async fn seats_of(db: &DatabaseConnection, role: &str, roads: &[(&str, &str)], owner: Option<i64>) {
   store::run(db, r#"DELETE FROM "role_agents" WHERE "role" = $1"#, vec![role.into()])
     .await
     .unwrap();
@@ -73,12 +105,13 @@ pub async fn seats(db: &DatabaseConnection, role: &str, roads: &[(&str, &str)]) 
   for (place, (provider, model)) in roads.iter().enumerate() {
     store::run(
       db,
-      r#"INSERT INTO "role_agents" ("name", "role", "provider", "model") VALUES ($1, $2, $3, $4)"#,
+      r#"INSERT INTO "role_agents" ("name", "role", "provider", "model", "owner_account") VALUES ($1, $2, $3, $4, $5)"#,
       vec![
         format!("{role}-{:02}", place + 1).into(),
         role.into(),
         (*provider).into(),
         (*model).into(),
+        owner.into(),
       ],
     )
     .await
@@ -105,6 +138,23 @@ pub async fn settled(db: &DatabaseConnection) {
   store::run(db, store::seed::AGENT_SETTINGS, vec![]).await.unwrap();
 }
 
+/// The plan's stage roles laid down where a test's store holds none: the scout, the coder and the verifier, each a
+/// row of its own (docs/job-review.md, 「Stages」).
+pub async fn stage_roles(db: &DatabaseConnection) {
+  for (name, label, position) in
+    [("scout", "Scout", 0i64), ("coder", "Coder", 1), ("verifier", "Verifier", 2)]
+  {
+    store::run(
+      db,
+      r#"INSERT INTO "roles" ("name", "label", "max_concurrent", "prompt", "position", "created_at", "updated_at")
+         VALUES ($1, $2, 1, '', $3, 0, 0) ON CONFLICT ("name") DO NOTHING"#,
+      vec![name.into(), label.into(), position.into()],
+    )
+    .await
+    .unwrap();
+  }
+}
+
 /// A role's agents laid down afresh, one on each road its row's order names, in that order: a role whose runs
 /// may go out on several roads, each a seat of its own.
 pub async fn seated_on_order(db: &DatabaseConnection, role: &str) {
@@ -114,14 +164,14 @@ pub async fn seated_on_order(db: &DatabaseConnection, role: &str) {
   store::run(
     db,
     r#"INSERT INTO "role_agents"
-         ("name", "role", "provider", "model", "effort", "thinking", "answer_tokens")
+         ("name", "role", "provider", "model", "effort", "thinking", "answer_tokens", "owner_account")
        SELECT r."name" || '-' || lpad(listed.place::text, 2, '0'), r."name", listed.entry ->> 'provider',
               listed.entry ->> 'model', listed.entry ->> 'effort', listed.entry ->> 'thinking',
-              (listed.entry ->> 'answerTokens')::bigint
+              (listed.entry ->> 'answerTokens')::bigint, $2
        FROM "roles" r
        CROSS JOIN LATERAL jsonb_array_elements(r."provider_order"::jsonb) WITH ORDINALITY AS listed(entry, place)
        WHERE r."name" = $1"#,
-    vec![role.into()],
+    vec![role.into(), OWNER.into()],
   )
   .await
   .unwrap();
@@ -139,15 +189,5 @@ pub async fn supports(db: &DatabaseConnection, repository: &str, count: i64) {
       vec![("repository", repository.into()), ("slot", slot.into()), ("made_at", 0i64.into())],
     )
     .await;
-  }
-}
-
-/// Where a checkout stands by its name, as its record reads now: a support checkout made under the data root's
-/// workbench, or beside its base where its record names no folder (docs/worker-slots.md, 「Names and places」).
-pub async fn checkout_at(db: &DatabaseConnection, name: &str) -> String {
-  match agency_server::worker_session::records::checkout_path(db, name).await {
-    Ok(Some(path)) => path,
-    Ok(None) => panic!("{name} has no record"),
-    Err(_) => panic!("{name}'s record cannot be read"),
   }
 }

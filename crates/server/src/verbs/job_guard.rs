@@ -17,7 +17,8 @@ use crate::command_reading::testbed::Classified;
 use crate::command_reading::writes::{
   Checkouts, DeployTree, ForeignCheckout, STRUCTURE_DOCUMENT, SealedTree,
 };
-use crate::control::claude_accounts::{accounts, machine_config_dir};
+use crate::control::claude_accounts::{accounts, named_machine_config_dir};
+use crate::places::job_trees::MAINS;
 use crate::queue::holds::JOB_HOLDER;
 use crate::queue::paths::resolve;
 use crate::queue::workers::{Worker, job_tree_of, workers};
@@ -59,18 +60,14 @@ impl StoreGround {
     self
       .job
       .get_or_init(|| async {
-        let row = one(
-          self.db().await?,
-          r#"SELECT "id", "worker_name" FROM "jobs" WHERE "run_name" = $1 ORDER BY "id" DESC LIMIT 1"#,
-          vec![self.run.as_deref()?.into()],
-        )
-        .await
-        .inspect_err(|why| eprintln!("job-guard: {why}"))
-        .ok()??;
+        let run = crate::job_facts::latest_in_run(self.db().await?, self.run.as_deref()?)
+          .await
+          .inspect_err(|why| eprintln!("job-guard: {why}"))
+          .ok()??;
 
         Some(Job {
-          id: row.try_get("", "id").ok()?,
-          worker: row.try_get("", "worker_name").ok()?,
+          id: run.id,
+          worker: run.checkout,
         })
       })
       .await
@@ -111,7 +108,13 @@ impl JobGround for StoreGround {
   }
 
   async fn config_dirs(&self) -> Vec<String> {
-    let mut dirs = vec![machine_config_dir(&self.machine)];
+    let mut dirs = Vec::new();
+
+    // A session started with no home and no configuration home of its own has no machine directory to guard.
+    match named_machine_config_dir(&self.machine) {
+      Ok(dir) => dirs.push(dir),
+      Err(why) => eprintln!("job-guard: {why}"),
+    }
 
     if let Some(db) = self.db().await {
       match accounts(db).await {
@@ -155,11 +158,11 @@ impl JobGround for StoreGround {
       return Vec::new();
     };
 
-    crate::watches::machine_turn::local_checkouts(db)
+    crate::deployed::local_checkouts(db)
       .await
       .into_iter()
       .filter_map(|(repository, checkout)| {
-        let root = crate::watches::machine_turn::deploy_root(&checkout, home)?;
+        let root = crate::deployed::deploy_root(&checkout, home)?;
 
         Some(DeployTree {
           repository,
@@ -167,33 +170,6 @@ impl JobGround for StoreGround {
         })
       })
       .collect()
-  }
-
-  async fn code_checkouts(&self) -> Checkouts {
-    let Some(db) = self.db().await else { return Checkouts::default() };
-    let known = match workers(db).await {
-      Ok(known) => known,
-      Err(why) => {
-        eprintln!("supervisor-guard: {}", why.detail);
-        return Checkouts::default();
-      }
-    };
-    let path = |checkout: &Worker| resolve(&checkout.cwd).to_string_lossy().into_owned();
-
-    // Every code checkout standing on this machine: a node's stand on other machines, and the built-in worker
-    // is no repository's.
-    Checkouts {
-      foreign: known
-        .iter()
-        .filter(|checkout| !checkout.cwd.is_empty() && checkout.node.is_none())
-        .map(|checkout| ForeignCheckout {
-          worker: checkout.name.clone(),
-          repository: checkout.repository().to_owned(),
-          cwd: path(checkout),
-        })
-        .collect(),
-      ..Checkouts::default()
-    }
   }
 
   async fn checkouts(&self) -> Checkouts {
@@ -266,9 +242,54 @@ impl JobGround for StoreGround {
         job_tree_of(&checkout.cwd, &base.cwd)
       })
       .collect();
+    let bases: Vec<(String, String)> = known
+      .iter()
+      .filter(|base| {
+        base.name == base.repository() && base.node.is_none() && !base.cwd.is_empty() && !base.umbrella
+      })
+      .map(|base| (base.repository().to_owned(), path(base)))
+      .collect();
+    let checkouts = with_main_copies(checkouts, &trees, &bases);
 
     through_trees(checkouts, &trees)
   }
+}
+
+/// The checkouts with the main copies a job's trees link their sibling repositories to, each guarded as another
+/// worker's checkout by its own spelling (docs/worker-slots.md, 「The main copies」): the copy of every base below a
+/// tree's mirrored folder stands at that path under its workbench's main copies, and a job borrows the repository to
+/// change it, as it borrows any checkout. Each `(top, mirrored)` is a job tree's top and the folder it mirrors, and
+/// each base is its repository with its path.
+pub fn with_main_copies(
+  mut checkouts: Checkouts,
+  trees: &[(PathBuf, PathBuf)],
+  bases: &[(String, String)],
+) -> Checkouts {
+  for (top, mirrored) in trees {
+    let Some(mains) = top.parent().and_then(Path::parent).map(|workbench| workbench.join(MAINS)) else {
+      continue;
+    };
+
+    for (repository, base) in bases {
+      let Ok(below) = Path::new(base).strip_prefix(mirrored) else { continue };
+
+      if below.as_os_str().is_empty() {
+        continue;
+      }
+
+      let cwd = mains.join(below).to_string_lossy().into_owned();
+
+      if !checkouts.foreign.iter().any(|checkout| checkout.cwd == cwd) {
+        checkouts.foreign.push(ForeignCheckout {
+          worker: format!("{repository} (main copy)"),
+          repository: repository.clone(),
+          cwd,
+        });
+      }
+    }
+  }
+
+  checkouts
 }
 
 // The checkouts again as a job tree's links spell them (docs/worker-slots.md, 「Names and places」): the sibling

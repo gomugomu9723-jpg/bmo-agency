@@ -91,6 +91,11 @@ about a message is not agency's: the judgement records belong to the units that 
   own words. Each line's number is read and the
   line filed under a lock of the job's own, so two writers of one job never take the same number and no line is
   lost to a word said into the job while its turn writes.
+- **A job's line carries the stage of the item's work order it was written under,** in `stage`: the number the
+  ledger keeps on that turn's run (「The run ledger」), read once by the line's writer before its first line, so a
+  stage sent back and run again keeps its own lines apart from those of the stages between. A line that is no
+  job's, or whose job stood at no stage, has none. The log-lines route reads one stage of a job by it
+  (`docs/api.md`, 「log-lines」).
 - **A job's lines are read by the job,** across every run its turns were logged under: its last line,
   and its top-level tool calls and their results with how many model requests it made and how often
   its context was compacted, which is what the job unit's figures and its watch on a running job are
@@ -139,7 +144,7 @@ about a message is not agency's: the judgement records belong to the units that 
 - **A run's cost and its source are kept beside its tokens:** what it cost in millionths of a US dollar, summed
   over the models that answered — a Claude Code turn's the status line's `total_cost_usd` the turn added, a
   gateway road's the sum of the gateway's request records of the run's program while the run went — or none where its road reported none;
-  and the supply source it went out on, `personal`, a platform source the supply hook named, or `platform`
+  and the supply source it went out on, `personal`, `organisation`, or `platform`
   (`docs/supply.md`, 「The ledger」). A job keeps the sum over its turns and the source its last turn took.
 - **The job unit's runs** are opened and closed by the job unit across the boundary.
 - **A translation through the gateway is a run of the translator role,** opened by agency as the request goes
@@ -239,12 +244,3 @@ about a message is not agency's: the judgement records belong to the units that 
 - The account of a dead run is two lines in the words of `policy/chat-health.toml`: what broke and
   why, then what it was last doing and where the rest is — the run's log by its name, or, for a failure
   no run was had for, the journal of the unit the caller names.
-- **The failure standing now is kept in agency's settings** under `doctor_standing_failure`, so a
-  server that went down over its own failure still knows of it after a restart. It holds the cause,
-  what tells this cause from another, the room, how many times in a row the same cause came, and
-  whether the owner has heard of it; once heard of, it stays heard of until a run answers again,
-  whatever cause the latest failure had.
-- **A run that answers again while a failure stands is a recovery,** published as `run-recovered`: the
-  facts of the failure and of the answer, what saying it is for, the kind of notice it is and how long
-  it stays worth saying (`docs/api.md`, 「Events」). Agency voices nothing; the consumer that owns the
-  room says it in its own manner, and the standing failure is cleared.

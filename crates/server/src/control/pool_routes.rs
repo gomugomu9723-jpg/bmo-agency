@@ -4,6 +4,7 @@
 //! standing checkouts a branch's place is taken, laid, recorded and taken down in. The labels and keys
 //! of a consumer's work arrive with each request, and agency reads none of its orders.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use axum::http::{Method, StatusCode};
@@ -11,19 +12,15 @@ use axum::response::{IntoResponse, Response};
 use bmo_chat::{ErrorCode, WireError};
 use serde_json::{Value, json};
 
-use super::{Call, Refused, Route, answer, whole};
+use super::{Bearer, Call, Refused, Route, answer, bad, demand, text, whole};
 use crate::agent_roles;
 use crate::now_ms;
 use crate::order_run::dispatch::{
   self, Asked, COWORK, Seats, Wanted, acquire, bind, finish, held_reservations, release_reservation,
 };
 use crate::order_run::places::{self, Held};
-use crate::places::dev;
+use crate::places::{Ground, dev};
 use crate::watches::links::checkout_shadow;
-
-fn bad(error: impl Into<String>) -> Refused {
-  Refused::new(StatusCode::BAD_REQUEST, error)
-}
 
 // A place named in a path: a checkout path is one segment of it, percent-encoded, which the front decodes.
 fn place_named(call: &Call) -> String {
@@ -33,14 +30,6 @@ fn place_named(call: &Call) -> String {
 // A slot step that did not go through, in the line's own words.
 fn refused(fault: dispatch::Fault) -> Refused {
   Refused::new(StatusCode::UNPROCESSABLE_ENTITY, fault)
-}
-
-fn text<'a>(body: &'a Value, field: &str) -> Result<&'a str, Refused> {
-  body
-    .get(field)
-    .and_then(Value::as_str)
-    .filter(|value| !value.is_empty())
-    .ok_or_else(|| bad(format!("{field} (string) is required")))
 }
 
 fn optional<'a>(body: &'a Value, field: &str) -> Option<&'a str> {
@@ -95,6 +84,79 @@ fn end_bound(
   ending
 }
 
+// The slot a body asks and the source it is asked under. An account is named by the control token's holder
+// alone, so no other caller stands in another account's line.
+async fn asked_in<'a>(
+  ground: &Ground,
+  control: bool,
+  body: &'a Value,
+) -> Result<(Asked<'a>, &'a str), Refused> {
+  let source = optional(body, "source").unwrap_or(COWORK);
+  let asked_by = optional(body, "askedBy");
+  let account = optional(body, "account");
+
+  if account.is_some() && !control {
+    return Err(Refused::new(
+      StatusCode::FORBIDDEN,
+      "a slot's account is named by the control token's holder alone",
+    ));
+  }
+
+  let role = match optional(body, "role") {
+    Some(role) => role,
+    None => return Err(bad("role (string) is required")),
+  };
+
+  if !agent_roles::holds(&ground.db, role).await? {
+    return Err(
+      Refused::new(StatusCode::UNPROCESSABLE_ENTITY, agent_roles::unknown(role)).with_code("unknown-role"),
+    );
+  }
+
+  let mut fixed = match (optional(body, "provider"), optional(body, "model")) {
+    (Some(provider), Some(model)) => {
+      Some(dispatch::named_road(&ground.db, role, provider, model).await.map_err(refused)?)
+    }
+    (None, Some(model)) => {
+      let provider = dispatch::provider_for_model(ground, role, model).await.map_err(refused)?;
+
+      Some(dispatch::named_road(&ground.db, role, &provider, model).await.map_err(refused)?)
+    }
+    (None, None) => dispatch::fixed_road(&ground.db, role, asked_by).await.map_err(refused)?,
+    (Some(_), None) => return Err(bad("A slot's road names its provider together with its model")),
+  };
+
+  // An effort stands in place of the fixed road's own; an empty one leaves that road naming none.
+  if let Some(effort) = body.get("effort").and_then(Value::as_str) {
+    let Some(road) = &mut fixed else {
+      return Err(bad("A slot's effort is named together with the road it goes out on"));
+    };
+
+    road.effort = (!effort.is_empty()).then(|| effort.to_owned());
+  }
+
+  let asked = Asked {
+    request_key: text(body, "requestKey")?.to_owned(),
+    owner: text(body, "owner")?.to_owned(),
+    wanted: Wanted {
+      role,
+      path: optional(body, "path"),
+      fixed,
+      agent: optional(body, "agent"),
+    },
+    yielding: body.get("yielding").and_then(Value::as_bool).unwrap_or(false),
+    token: optional(body, "token"),
+    place_key: optional(body, "placeKey"),
+    seat_place: optional(body, "seatPlace"),
+    session: optional(body, "session"),
+    title: optional(body, "title"),
+    asked_by,
+    account,
+  };
+
+  Ok((asked, source))
+}
+
 /// `POST /slot-requests`: a slot of a role asked under the source, owner and request key its caller names, at
 /// the path its run will work at; its provider and model are the role's order's unless the caller fixes them.
 pub struct SlotAsk;
@@ -105,50 +167,8 @@ impl Route for SlotAsk {
 
   async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
     let body = call.body().await?;
-    let source = optional(&body, "source").unwrap_or(COWORK);
-    let asked_by = optional(&body, "askedBy");
-    let role = match optional(&body, "role") {
-      Some(role) => role,
-      None => return Err(bad("role (string) is required")),
-    };
-
-    if !agent_roles::holds(call.store(), role).await? {
-      return Err(
-        Refused::new(StatusCode::UNPROCESSABLE_ENTITY, agent_roles::unknown(role))
-          .with_code("unknown-role"),
-      );
-    }
-
-    let fixed = match (optional(&body, "provider"), optional(&body, "model")) {
-      (Some(provider), Some(model)) => {
-        Some(dispatch::named_road(call.store(), role, provider, model).await.map_err(refused)?)
-      }
-      (None, Some(model)) => {
-        let provider = dispatch::provider_for_model(call.ground(), role, model).await.map_err(refused)?;
-
-        Some(dispatch::named_road(call.store(), role, &provider, model).await.map_err(refused)?)
-      }
-      (None, None) => dispatch::fixed_road(call.store(), role, asked_by).await.map_err(refused)?,
-      (Some(_), None) => return Err(bad("A slot's road names its provider together with its model")),
-    };
-    let asked = Asked {
-      request_key: text(&body, "requestKey")?.to_owned(),
-      owner: text(&body, "owner")?.to_owned(),
-      wanted: Wanted {
-        role,
-        path: optional(&body, "path"),
-        fixed,
-        agent: None,
-      },
-      yielding: body.get("yielding").and_then(Value::as_bool).unwrap_or(false),
-      token: optional(&body, "token"),
-      place_key: optional(&body, "placeKey"),
-      seat_place: optional(&body, "seatPlace"),
-      session: optional(&body, "session"),
-      title: optional(&body, "title"),
-      asked_by,
-      account: None,
-    };
+    let control = matches!(call.bearer(), Bearer::Control);
+    let (asked, source) = asked_in(call.ground(), control, &body).await?;
     let request = dispatch::enqueue(call.ground(), &asked, source, async |_, _| Ok(()))
       .await
       .map_err(refused)?;
@@ -158,6 +178,26 @@ impl Route for SlotAsk {
 }
 
 crate::moved!(SlotAsk);
+
+/// `POST /slot-judgements`: whether a slot asked as this body states it would wait at its first ask, with
+/// nothing written.
+pub struct SlotJudge;
+
+impl Route for SlotJudge {
+  const METHOD: Method = Method::POST;
+  const PATH: &'static str = "/slot-judgements";
+
+  async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
+    let body = call.body().await?;
+    let control = matches!(call.bearer(), Bearer::Control);
+    let (asked, source) = asked_in(call.ground(), control, &body).await?;
+    let waits = dispatch::first_ask_waits(call.ground(), &asked, source).await.map_err(refused)?;
+
+    Ok(answer(StatusCode::OK, json!({ "waits": waits })))
+  }
+}
+
+crate::moved!(SlotJudge);
 
 /// `PATCH /slot-requests/{token}`: a slot request asked for its admission, bound to the run it launched, or
 /// given back.
@@ -219,17 +259,9 @@ impl Route for SlotMove {
       None => {
         // The demands of the caller's own an admission names: one granted the slot stands on, or the run's
         // demand the slot's own is asked within.
-        let demand = |field: &str| match body.get(field) {
-          None | Some(Value::Null) => Ok(None),
-          Some(value) => value
-            .as_i64()
-            .filter(|id| *id > 0)
-            .map(Some)
-            .ok_or_else(|| bad(format!("{field} is the id of a demand the arbiter's master granted"))),
-        };
         let ask = crate::cards::Ask {
-          own: demand("demandId")?,
-          within: demand("within")?,
+          own: demand(&body, "demandId")?,
+          within: demand(&body, "within")?,
           terms: crate::cards::terms(
             super::session_ops::card_rank(&body)?,
             super::session_ops::card_pool(&body)?,
@@ -359,7 +391,7 @@ impl Route for SlotRequestRead {
 crate::moved!(SlotRequestRead);
 
 /// `DELETE /slot-requests`: an owner's release — every request, reservation and bound role session the owner
-/// holds given back as its owner's (docs/role-slots.md, 「An owner's release」).
+/// holds given back as its owner's, kept with the `outcome` the owner gives where it gives one (docs/role-slots.md, 「An owner's release」).
 pub struct SlotOwnerRelease;
 
 impl Route for SlotOwnerRelease {
@@ -372,7 +404,11 @@ impl Route for SlotOwnerRelease {
       .map(|owner| owner.trim().to_owned())
       .filter(|owner| !owner.is_empty())
       .ok_or_else(|| bad("owner is required"))?;
-    let done = dispatch::release_owner(call.store(), call.events(), &owner).await.map_err(refused)?;
+    let done = match call.query("outcome") {
+      Some(outcome) => dispatch::release_owner_for(call.store(), call.events(), &owner, &outcome).await,
+      None => dispatch::release_owner(call.store(), call.events(), &owner).await,
+    }
+    .map_err(refused)?;
     let ending = end_bound(call.sessions(), done.sessions.clone(), &owner);
 
     Ok(answer(
@@ -416,8 +452,8 @@ impl Route for SlotOpenRequests {
 
 crate::moved!(SlotOpenRequests);
 
-/// `GET /slots`: every role's slots — its cap, the runs let in, reserved and waiting, and what holds each
-/// active one.
+/// `GET /slots`: every role's slots — its cap, the runs let in, reserved and waiting, what holds each active
+/// one, and the seated runs that hold none.
 pub struct Slots;
 
 impl Route for Slots {
@@ -427,12 +463,18 @@ impl Route for Slots {
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let open = dispatch::requests(call.store(), &OPEN).await.map_err(refused)?;
     let backend = call.sessions();
+    let seated = call.ground().sessions.seated_runs();
+    let seat_places: HashMap<String, Option<String>> = crate::role_agents::every(call.store())
+      .await?
+      .into_iter()
+      .map(|agent| (agent.name, agent.place))
+      .collect();
     let mut items = vec![];
 
     for role in agent_roles::every(call.store()).await? {
       let of_role: Vec<_> = open.iter().filter(|request| request.role == role.name).collect();
       let count = |state: &str| of_role.iter().filter(|request| request.state == state).count();
-      let runs: Vec<Value> = of_role
+      let mut runs: Vec<Value> = of_role
         .iter()
         .filter(|request| request.state == "active")
         .map(|request| {
@@ -454,6 +496,7 @@ impl Route for Slots {
             "source": request.source,
             "since": request.leased_at,
             "agent": request.seat,
+            "place": request.seat.as_ref().and_then(|seat| seat_places.get(seat)),
             "runName": request.agent_name.clone().or(going),
             "session": session,
             "jobId": dispatch::job_of(request),
@@ -461,6 +504,24 @@ impl Route for Slots {
           })
         })
         .collect();
+
+      runs.extend(seated.iter().filter(|run| run.role == role.name).map(|run| {
+        json!({
+          "token": Value::Null,
+          "role": run.role,
+          "path": run.path,
+          "provider": run.provider,
+          "model": run.model,
+          "source": run.line.as_deref().unwrap_or(crate::lines::worker::LINE),
+          "since": Value::Null,
+          "agent": run.seat,
+          "place": seat_places.get(&run.seat),
+          "runName": run.run,
+          "session": run.session.0,
+          "jobId": Value::Null,
+          "title": Value::Null,
+        })
+      }));
 
       items.push(json!({
         "role": role.name,

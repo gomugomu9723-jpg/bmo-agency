@@ -56,23 +56,6 @@ pub fn held_values(text: Option<String>) -> Map<String, Value> {
     .collect()
 }
 
-// The supervisor or repository a name stands for, which keeps a sampling of its own: its name as the store
-// keeps it.
-pub async fn sampling_owner(db: &DatabaseConnection, name: &str) -> Result<String, Fault> {
-  let words = &CONTROL_WORDS.workers.sampling;
-  let held = one(
-    db,
-    r#"SELECT "name" FROM "supervisors" WHERE "name" = $1 UNION SELECT "name" FROM "repositories" WHERE "name" = $1"#,
-    vec![name.into()],
-  )
-  .await?;
-
-  match held {
-    Some(row) => Ok(row.try_get("", "name")?),
-    None => refused(WHOLE, fill_marks(&words.no_agent, &[("agent", name)])),
-  }
-}
-
 pub async fn view(db: &DatabaseConnection, agent: &str) -> Result<Value, Fault> {
   let values = held_values(settings::get(db, &key(agent)).await?);
 
@@ -105,4 +88,20 @@ pub fn changed(asked: &Value, mut held: Map<String, Value>) -> Result<Map<String
   }
 
   Ok(held)
+}
+
+// What a route's save of `name`'s sampling comes to: the key it is kept under and what it then holds.
+pub async fn asked(
+  store: &DatabaseConnection,
+  name: &str,
+  sampling: &Value,
+) -> Result<(String, Map<String, Value>), Refused> {
+  let key = key(name);
+  let kept = held_values(settings::get(store, &key).await?);
+  let next = changed(sampling, kept).map_err(|fault| match fault {
+    Fault::Field(_, error) => Refused::failed(error),
+    Fault::Failed(failed) => failed,
+  })?;
+
+  Ok((key, next))
 }

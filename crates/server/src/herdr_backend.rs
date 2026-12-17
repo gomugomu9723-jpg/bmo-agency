@@ -66,6 +66,7 @@ use crate::supervisor_turn::overtaken;
 use crate::supervisor_turn::own_rooms::Lane;
 use crate::supervisor_turn::run::{NoAnswer, Reply, Tally, let_go, run_turn};
 use crate::supervisor_turn::sessions::{self, Harness, Kept, RoomSession, harness_road};
+use crate::turn_keys::KeptEnd;
 use crate::watches::machine::keep_worker_job;
 use crate::worker_session;
 use crate::worker_session::fold::{Folded, fold};
@@ -118,6 +119,21 @@ pub struct TurnStarted {
 
 impl Event for TurnStarted {
   const NAME: &'static str = "turn.created";
+}
+
+/// An open role session that stands on a seat of its role and holds no slot (docs/role-agents.md, 「When an agent
+/// is busy」).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatedRun {
+  pub session: SessionId,
+  pub role: String,
+  pub seat: String,
+  pub provider: String,
+  pub model: String,
+  pub line: Option<String>,
+  pub path: String,
+  /// The run of the turn going in it, none between turns.
+  pub run: Option<String>,
 }
 
 /// What a running turn waits for, as it begins, changes and clears (docs/api.md, 「sessions」): the session,
@@ -657,10 +673,10 @@ async fn supplied_turn<F>(
 where
   F: std::future::Future<Output = Result<Came, Fault>> + Unpin,
 {
-  use crate::supply::meter::{self, Reading};
+  use crate::supply::meter::Reading;
 
   let supervisor = crate::supervisors::named(&ground.db, agent).await.ok().flatten();
-  let Some(supervisor) = supervisor.filter(|supervisor| supervisor.road.is_some()) else {
+  let Some(supervisor) = supervisor.filter(|supervisor| supervisor.road().is_some()) else {
     return turn.await;
   };
   let id = ledger.unwrap_or_else(now_ms);
@@ -668,121 +684,271 @@ where
     Ok(resolution) => resolution,
     Err(why) => return Ok(Came::Failed(why, None)),
   };
+  let supplying = Supplying {
+    kept_as: agent,
+    owner: supervisor.owner_account,
+    told: crate::supply::told::Told {
+      supervisor: Some(agent.to_owned()),
+      room,
+    },
+    run,
+    ledger,
+  };
 
+  // The roads of its walk that can answer, in its order, each asked for its supply: the first that holds a
+  // source carries the turn, and only where none does is the turn refused, by the last refusal met.
   let mut selected = None;
   let mut refused_supply = None;
+
   for step in &resolution.walk.steps {
     let crate::road::Answer::Can(candidate) = &step.answer else {
       continue;
     };
     let asked = crate::supply::Asked::supervisor(&supervisor, &step.entry, id, room);
+
     match crate::supply::choose(ground, &asked).await {
       Ok(crate::supply::Choice::Go(chosen)) => {
-        selected = Some((candidate.clone(), chosen));
+        selected = Some((candidate.clone(), step.entry.clone(), chosen));
         break;
       }
-      Ok(crate::supply::Choice::Closed(closed)) => refused_supply = Some((candidate, closed)),
+      Ok(crate::supply::Choice::Closed(closed)) => {
+        refused_supply = Some((candidate.provider.clone(), candidate.model.clone(), closed))
+      }
       Err(refused) => return Ok(Came::Failed(refused.detail, None)),
     }
   }
 
-  let Some((road, chosen)) = selected else {
-    let refused =
-      refused_supply.map(|(road, closed)| (&road.provider, &road.model, closed)).or_else(|| {
-        let entry = supervisor.road.as_ref()?;
-        Some((&entry.provider, &entry.model, resolution.supply_refusal.clone()?))
-      });
+  let Some((road, entry, chosen)) = selected else {
+    let refused = refused_supply.or_else(|| {
+      let entry = supervisor.road()?;
+
+      Some((entry.provider, entry.model, resolution.supply_refusal.clone()?))
+    });
+
     if let Some((provider, model, closed)) = refused {
-      let told = crate::supply::told::Told {
-        supervisor: Some(agent.to_owned()),
-        room,
-      };
       crate::supply::told::closed(
         ground,
         run,
         supervisor.owner_account,
         None,
-        provider,
-        model,
-        &told,
+        &provider,
+        &model,
+        &supplying.told,
         &closed,
       )
       .await;
       return Ok(Came::Failed(closed.sentence, None));
     }
+
     return Ok(Came::Failed(resolution.sentence(), None));
   };
-  let turn = crate::road::SUPPLIED_SUPERVISOR_ROAD.scope((agent.to_owned(), road.clone()), turn);
+  let asked = crate::supply::Asked::supervisor(&supervisor, &entry, id, room);
+  let turn = Box::pin(crate::road::SUPPLIED_SUPERVISOR_ROAD.scope((agent.to_owned(), road.clone()), turn));
+  let claude = road.provider == "claude-code";
 
-  let told = crate::supply::told::Told {
-    supervisor: Some(agent.to_owned()),
-    room,
-  };
+  supplying
+    .carry(
+      ground,
+      chosen,
+      &asked,
+      |since| match claude {
+        true => Reading::StatusLine {
+          place: ground.roots.place(agent),
+          since,
+        },
+        false => Reading::Gateway {
+          run: agent.to_owned(),
+          since,
+        },
+      },
+      turn,
+    )
+    .await
+}
 
-  crate::supply::settle_choice(ground, agent, &chosen, None, &told).await;
+// A role session's turn that stands on a person's seat, carried on the supply its road takes as a supervisor's
+// turn is (docs/supply.md, 「Choosing a source as a run starts」): the choice is kept under the seat's name, so two
+// people's runs of one role never read each other's. A turn no person's seat stands behind, and a job's turn,
+// which chose its own as it began, go as they went.
+#[allow(clippy::too_many_arguments)]
+async fn seat_turn<F>(
+  ground: &Ground,
+  seat: &crate::role_agents::RoleAgent,
+  apart: &Apart,
+  agent: &str,
+  session: &SessionId,
+  run: &str,
+  ledger: Option<i64>,
+  turn: F,
+) -> Result<Came, Fault>
+where
+  F: std::future::Future<Output = Result<Came, Fault>> + Unpin,
+{
+  use crate::supply::meter::Reading;
 
-  if let Some(ledger) = ledger
-    && let Err(why) = run_ledger::mark_supply(&ground.db, ledger, chosen.source.word()).await
-  {
-    eprintln!("{run}: its supply source was not kept: {why}");
-  }
-
-  let since = now_ms();
-  let reading = if road.provider == "claude-code" {
-    Reading::StatusLine {
-      place: ground.roots.place(agent),
-      since,
-    }
-  } else {
-    Reading::Gateway {
-      run: agent.to_owned(),
-      since,
-    }
-  };
-  let Some(shared) = meter::metered(&chosen, reading, agent, None, room) else {
+  let Some(owner) = seat.owner_account.filter(|_| seat.owner_unit.is_none()) else {
     return turn.await;
   };
-  let watch = meter::watch(ground, shared.clone());
-
-  tokio::pin!(turn);
-  tokio::pin!(watch);
-
-  let came = tokio::select! {
-    came = &mut turn => came,
-    closed = &mut watch => {
-      let _ = crate::queue::stops::Stops::of(ground, None).cancel(run).await;
-      let came = turn.await;
-
-      match Some(closed) {
-        Some(closed) => {
-          let told = crate::supply::told::Told {
-            supervisor: Some(agent.to_owned()),
-            room,
-          };
-
-          crate::supply::told::closed(
-            ground,
-            run,
-            supervisor.owner_account,
-            None,
-            &road.provider,
-            &road.model,
-            &told,
-            &closed,
-          )
-          .await;
-          came.map(|_| Came::Failed(closed.sentence, None))
-        }
-        None => came,
-      }
-    }
+  let asked = crate::supply::Asked {
+    kind: crate::supply::Kind::Turn,
+    id: ledger.unwrap_or_else(now_ms),
+    agent: &seat.name,
+    account: Some(owner),
+    provider: &apart.provider,
+    model: &apart.model,
+    credential: None,
+    job: None,
+    supervisor: None,
+    room: None,
   };
+  let supplying = Supplying {
+    kept_as: &seat.name,
+    owner: Some(owner),
+    told: crate::supply::told::Told {
+      supervisor: None,
+      room: None,
+    },
+    run,
+    ledger,
+  };
+  let chosen = match supplying.choose(ground, &asked).await {
+    Ok(chosen) => chosen,
+    Err(sentence) => return Ok(Came::Failed(sentence, None)),
+  };
+  let claude = apart.provider == "claude-code";
 
-  if let Err(why) = meter::finish(ground, &shared).await {
-    eprintln!("{run}: its supply reservation was not settled: {why}");
+  supplying
+    .carry(
+      ground,
+      chosen,
+      &asked,
+      |since| match claude {
+        true => Reading::StatusLine {
+          place: ground.roots.place(&crate::apart_places::place_name(session)),
+          since,
+        },
+        false => Reading::Gateway {
+          run: agent.to_owned(),
+          since,
+        },
+      },
+      turn,
+    )
+    .await
+}
+
+// Whom a turn's supply is chosen for and what it is kept and told under.
+struct Supplying<'a> {
+  // The name the choice is kept under, which the turn's own program reads it by.
+  kept_as: &'a str,
+  owner: Option<i64>,
+  told: crate::supply::told::Told,
+  run: &'a str,
+  ledger: Option<i64>,
+}
+
+impl Supplying<'_> {
+  // The source the turn goes out on, or the one sentence that says why none is left, told once.
+  async fn choose(
+    &self,
+    ground: &Ground,
+    asked: &crate::supply::Asked<'_>,
+  ) -> Result<crate::supply::Chosen, String> {
+    match crate::supply::choose(ground, asked).await {
+      Ok(crate::supply::Choice::Go(chosen)) => Ok(chosen),
+      Ok(crate::supply::Choice::Closed(closed)) => {
+        crate::supply::told::closed(
+          ground,
+          self.run,
+          self.owner,
+          None,
+          asked.provider,
+          asked.model,
+          &self.told,
+          &closed,
+        )
+        .await;
+        Err(closed.sentence)
+      }
+      Err(refused) => Err(refused.detail),
+    }
   }
 
-  came
+  // The turn carried on the source chosen for it: the choice kept, a reserved source metered while the turn goes
+  // and the turn cancelled once it ran out, settled as it ends.
+  async fn carry<F>(
+    &self,
+    ground: &Ground,
+    chosen: crate::supply::Chosen,
+    asked: &crate::supply::Asked<'_>,
+    reading: impl FnOnce(i64) -> crate::supply::meter::Reading,
+    turn: F,
+  ) -> Result<Came, Fault>
+  where
+    F: std::future::Future<Output = Result<Came, Fault>> + Unpin,
+  {
+    use crate::supply::meter;
+
+    let (run, room) = (self.run, self.told.room);
+
+    crate::supply::settle_choice(ground, self.kept_as, &chosen, None, &self.told).await;
+
+    if let Some(ledger) = self.ledger
+      && let Err(why) = run_ledger::mark_supply(&ground.db, ledger, chosen.source.word()).await
+    {
+      eprintln!("{run}: its supply source was not kept: {why}");
+    }
+
+    let Some(shared) = meter::metered(&chosen, reading(now_ms()), self.kept_as, None, room) else {
+      return turn.await;
+    };
+    let watch = meter::watch(ground, shared.clone());
+
+    let mut turn = turn;
+    let watch = Box::pin(watch);
+
+    tokio::pin!(watch);
+
+    let came = tokio::select! {
+      came = &mut turn => came,
+      closed = &mut watch => {
+        let _ = crate::queue::stops::Stops::of(ground, None).cancel(run).await;
+        let came = turn.await;
+
+        crate::supply::told::closed(
+          ground,
+          run,
+          self.owner,
+          None,
+          asked.provider,
+          asked.model,
+          &self.told,
+          &closed,
+        )
+        .await;
+        came.map(|_| Came::Failed(closed.sentence, None))
+      }
+    };
+
+    if let Err(why) = meter::finish(ground, &shared).await {
+      eprintln!("{run}: its supply reservation was not settled: {why}");
+    }
+
+    came
+  }
+}
+
+// The seat a role's turn goes out as: that of the slot its session was started on, or the one its start named
+// outright.
+async fn turn_seat<C: sea_orm::ConnectionTrait>(
+  db: &C,
+  session: &SessionId,
+  apart: &Apart,
+) -> Result<Option<String>, store::Fault> {
+  match crate::role_agents::session_seat(db, &session.0).await {
+    Ok(None) => Ok(apart.seat.clone()),
+    read => read,
+  }
 }
 
 /// A role session's turn that its provider would not answer leaves its road blocked for the span the
@@ -794,6 +960,7 @@ where
 pub async fn left_blocked(
   ground: &Ground,
   agent: &str,
+  session: &SessionId,
   apart: &Apart,
   login: Option<String>,
   run: &str,
@@ -811,8 +978,10 @@ pub async fn left_blocked(
     model: apart.model.clone(),
     account: login,
   };
-  let holder =
-    crate::apart_places::session_agent(&ground.roots.data, agent).unwrap_or_else(|| agent.to_owned());
+  let seat = turn_seat(&ground.db, session, apart).await.ok().flatten();
+  let holder = seat.unwrap_or_else(|| {
+    crate::apart_places::session_agent(&ground.roots.data, agent).unwrap_or_else(|| agent.to_owned())
+  });
   let on_own_source = crate::supply::chosen_for(&ground.roots.data, &holder)
     .is_some_and(|chosen| chosen.source.is_persons_own());
 
@@ -835,7 +1004,7 @@ async fn choice_of(
 ) -> Result<(&'static dyn harness_providers::Provider, String), String> {
   let supervisor = &pinned.supervisor;
 
-  if supervisor.road.is_none() {
+  if supervisor.road().is_none() {
     return Err(format!("{} names no road to go out on", supervisor.name));
   }
 
@@ -912,10 +1081,12 @@ async fn system_of(
   )
   .await?;
 
+  let owner = crate::outbox::Receiver::owner_for_prompt(ground.env()).await;
+
   harness_machine::supervisor_prompt::system(
     &roots,
     supervisor,
-    &settings.composition(),
+    &settings.composition(owner),
     base.as_ref(),
     crate::lines::pieces::takes_harness(provider.name()),
     &layers,
@@ -1137,12 +1308,16 @@ impl HerdrSessions {
   /// made. One already being made is not made twice, and an agent in a turn keeps its session until the
   /// turn ends, when its end makes the replacement.
   pub async fn settle_owed(&self, agent: &str) -> bool {
-    self.settle_owed_on(Lane::Main(agent)).await
+    self.settle_owed_on(Lane::Main(agent), None).await
   }
 
   /// The replacement a lane's session owes made as `settle_owed` makes it: the one session across rooms, or the
   /// session of a room with a program of its own (docs/supervisors.md, 「A room with a program of its own」).
-  pub async fn settle_owed_on(&self, lane: Lane<'_>) -> bool {
+  /// `except_run` names the run of the turn asking for the replacement: that turn stands in the session it asks
+  /// the replacement of, so its own standing holds nothing back, and the replacement is made before the turn
+  /// goes out — which is how a turn that finds its lane on a road its owner moved on goes out on the road the
+  /// row names now rather than the one it is still held on.
+  pub async fn settle_owed_on(&self, lane: Lane<'_>, except_run: Option<&str>) -> bool {
     let ground = self.ground();
     let db = &ground.db;
     let agent = lane.agent();
@@ -1152,7 +1327,7 @@ impl HerdrSessions {
     };
     let session = SessionId(key.clone());
 
-    if self.turn_run(&session).is_some() || self.handing().contains(&session) {
+    if self.turn_run_apart_from(&session, except_run).is_some() || self.handing().contains(&session) {
       return false;
     }
 
@@ -1206,6 +1381,18 @@ impl HerdrSessions {
           session: key.clone(),
           run: log.run().to_owned(),
         });
+      } else {
+        // The lane holds no session to end, but a program may still stand on the old one: a first turn that
+        // failed before its answer saved no session id, and its program is left standing there, resuming a
+        // session the lane no longer names. It goes with the replacement all the same, under the place's lock,
+        // so the next turn stands the road the row names now on a session of its own.
+        crate::supervisor_turn::run::take_down_in(
+          ground,
+          &lane.place(),
+          &crate::supervisor_turn::run::Release::Asked,
+          |_| true,
+        )
+        .await;
       }
 
       crate::supervisor_turn::replacement::settle(db, &key).await.map_err(store_fault)?;
@@ -1252,7 +1439,7 @@ impl HerdrSessions {
         eprintln!("{}: the replacement its moved road owes was not written down: {why}", lane.session());
       }
 
-      self.settle_owed_on(lane).await;
+      self.settle_owed_on(lane, None).await;
     }
   }
 
@@ -1872,6 +2059,36 @@ impl HerdrSessions {
     carried_scope_of(self.ground(), session)
   }
 
+  /// Every seated run standing: of the sessions started here and of those the pickup carries, each once.
+  pub fn seated_runs(&self) -> Vec<SeatedRun> {
+    let mut scopes: BTreeMap<SessionId, Apart> = self
+      .ground()
+      .carried
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .iter()
+      .map(|(session, (_, apart))| (session.clone(), apart.clone()))
+      .collect();
+
+    scopes.extend(self.apart().iter().map(|(session, (_, apart))| (session.clone(), apart.clone())));
+
+    scopes
+      .into_iter()
+      .filter_map(|(session, apart)| {
+        Some(SeatedRun {
+          run: self.turn_run(&session),
+          session,
+          role: apart.role?,
+          seat: apart.seat?,
+          provider: apart.provider,
+          model: apart.model,
+          line: apart.line,
+          path: apart.cwd,
+        })
+      })
+      .collect()
+  }
+
   fn ground(&self) -> &Ground {
     &self.places.ground
   }
@@ -1930,6 +2147,19 @@ impl HerdrSessions {
       .map(|running| running.run.clone())
   }
 
+  // The run of a turn the session carries besides the one `except_run` names, none while it carries no other
+  // turn: what a replacement asked by the turn going in the session itself is judged against.
+  fn turn_run_apart_from(&self, session: &SessionId, except_run: Option<&str>) -> Option<String> {
+    self
+      .going()
+      .get(session)
+      .into_iter()
+      .flatten()
+      .map(|running| running.run.as_str())
+      .find(|run| except_run != Some(run))
+      .map(str::to_owned)
+  }
+
   /// The turn a session carries now: its id and the run it goes out as, none while it carries no turn.
   pub fn turn_going(&self, session: &SessionId) -> Option<(i64, String)> {
     self
@@ -1950,6 +2180,18 @@ impl HerdrSessions {
       .into_iter()
       .find(|running| running.turn == turn)
       .ok_or_else(|| fault(FaultKind::UnknownTurn, format!("no turn {turn} is going in {session}")))
+  }
+
+  // Whether a stop stands over the run's own name that no other cause explains: not one this backend put to it, nor
+  // one a card taken put there. A turn that ended with no answer on such a stop was stopped, and is not a failure its
+  // caller would send again (docs/agent-control.md, 「Stopping one from a shell」).
+  async fn stopped_by_name(&self, run: &str) -> bool {
+    let interrupted =
+      self.interrupted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(run);
+
+    !interrupted
+      && !crate::cards::was_taken(run)
+      && crate::door::execution::cancelled(&self.ground().db, &[run]).await.unwrap_or(false)
   }
 
   // A stop stood over a turn's run, which the turn reads wherever it stands.
@@ -2004,12 +2246,6 @@ impl HerdrSessions {
     }
 
     self.end(session).await
-  }
-
-  /// Whether a worker's own session carries a turn of this process's now, whatever job does or does not
-  /// name it.
-  pub fn worker_in_turn(&self, worker: &str) -> bool {
-    worker_session_id(worker).is_ok_and(|session| self.in_turn(&session))
   }
 
   // A run let go of its session's turns as it ends, and the words pushed into it with it.
@@ -2511,6 +2747,7 @@ impl HerdrSessions {
     let (reply, placement) = match asked {
       Ok(asked) if !overtaken::overtaken(&db, agent, began).await => asked,
       Ok(_) | Err(NoAnswer::Overtaken | NoAnswer::Stopped(_)) => return Ok(Came::Stopped),
+      Err(NoAnswer::Failed(_)) if self.stopped_by_name(run).await => return Ok(Came::Stopped),
       Err(no) => {
         let (reason, engine) = failure_of(no);
         let _ = sessions::mark_spent(&db, agent, chat_id, Spent::default()).await;
@@ -2670,7 +2907,6 @@ impl HerdrSessions {
           model,
           system,
           prompt,
-          privileged: context.privileged,
           resume,
           opens: Some(&opens),
           card: card.as_ref(),
@@ -2754,6 +2990,20 @@ impl HerdrSessions {
     // leaves (docs/sessions.md, 「Session replacement」).
     if !handoff {
       self.wait_replaced(&lane.session()).await;
+
+      // A replacement the lane owes that no other turn holds — its road moved while this turn was still to
+      // come — is made before the turn goes out, so the turn stands its program on the road the row names now
+      // and what the receiver queued behind it is consumed rather than sent back pending. The turn's own
+      // standing in the session holds nothing back: the handoff the replacement asks is lined up ahead of it
+      // by the same `handing` and `parked` device that orders a receiver's handoff turn against a waiting one.
+      if crate::supervisor_turn::replacement::owed(&db, &lane.session())
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+      {
+        self.settle_owed_on(lane, Some(run)).await;
+      }
     }
 
     let mut held = lane.held(&db).await.map_err(store_fault)?;
@@ -2934,9 +3184,10 @@ impl HerdrSessions {
     let reply = match asked {
       Ok(reply) => reply,
       Err(NoAnswer::Overtaken | NoAnswer::Stopped(_)) => return Ok(Came::Stopped),
+      Err(NoAnswer::Failed(_)) if self.stopped_by_name(run).await => return Ok(Came::Stopped),
       Err(no) => {
         let (reason, engine) = failure_of(no);
-        let road = crate::supervisors::named(&db, agent).await.ok().flatten().and_then(|held| held.road);
+        let road = crate::supervisors::named(&db, agent).await.ok().flatten().and_then(|held| held.road());
         let (provider, model) = road
           .map_or_else(|| (CHAT_PROVIDER.to_owned(), String::new()), |road| (road.provider, road.model));
 
@@ -3556,7 +3807,7 @@ impl HerdrSessions {
       _ => None,
     };
     let ledger = match carried {
-      Some(carried) => carried.open(&self.ground().db, &agent, &turn.context, at).await,
+      Some(carried) => carried.open(self.ground(), &agent, &turn.context, at).await,
       None => None,
     };
 
@@ -3577,6 +3828,10 @@ impl HerdrSessions {
         chat_id: room_id,
         ledger,
         job: turn.context.job.as_ref().map(|job| job.job),
+        seat: match &scope {
+          Scope::Apart(apart) => apart.seat.clone(),
+          _ => None,
+        },
         started_at: at,
       },
     )
@@ -3584,22 +3839,6 @@ impl HerdrSessions {
 
     // Carried by this process until its end, which closes it; the queue's pass leaves it to that end.
     let _carrying = crate::turn_pickup::Carrying::of(&run);
-
-    // A room turn of a conversational agent is what an item it files is filed under, kept by the place its
-    // program stands in, so a room's own program and the main one never take each other's turn.
-    let program_place = program_place(&agent, &scope);
-
-    if let (Some(room), None, None) = (&room, work, &turn.context.gate) {
-      crate::turn_marks::carrying(
-        &program_place,
-        &run,
-        crate::turn_marks::Mark {
-          chat_id: room.parse().unwrap_or_default(),
-          privileged: turn.context.privileged,
-          answers: turn.context.answers.clone(),
-        },
-      );
-    }
 
     self.ground().events.publish(TurnStarted {
       session: turn.session.0.clone(),
@@ -3634,10 +3873,7 @@ impl HerdrSessions {
           // cannot be read ends the turn refused, as any other turn refused once it began.
           // The seat the run goes out as: that of the slot its session was started on, or the one its start
           // named outright, a run that holds no slot (docs/role-agents.md, 「What a run reads off its agent」).
-          let seat = match crate::role_agents::session_seat(db, &turn.session.0).await {
-            Ok(None) => Ok(apart.seat.clone()),
-            read => read,
-          };
+          let seat = turn_seat(db, &turn.session, apart).await;
           let seated = match seat.as_ref().ok().cloned().flatten() {
             Some(name) => crate::role_agents::named(db, &name).await.ok().flatten(),
             None => None,
@@ -3718,10 +3954,16 @@ impl HerdrSessions {
           // The turn runs as the seat of the slot its session was started on, whatever folder it works in
           // (docs/role-agents.md, 「What a run reads off its agent」), so a slot asked with no path still goes out
           // on its seat's account and node.
-          let came = match seat {
-            Ok(Some(seat)) => crate::role_agents::composed_as(seat, going).await,
-            Ok(None) => going.await,
-            Err(why) => Err(fault(FaultKind::Refused, why.to_string())),
+          let came = match (seat, &seated) {
+            (Ok(Some(seat)), Some(seated)) if turn.context.job.is_none() => {
+              let supplied =
+                seat_turn(self.ground(), seated, apart, &agent, &turn.session, &run, ledger, going);
+
+              crate::role_agents::composed_as(seat, supplied).await
+            }
+            (Ok(Some(seat)), _) => crate::role_agents::composed_as(seat, going).await,
+            (Ok(None), _) => going.await,
+            (Err(why), _) => Err(fault(FaultKind::Refused, why.to_string())),
           };
 
           if turn.context.job.is_some() {
@@ -3777,7 +4019,6 @@ impl HerdrSessions {
     };
 
     self.ended(&turn.session, &run);
-    crate::turn_marks::ended(&program_place, &run);
 
     if let Scope::OwnRoom(room) = &scope {
       self
@@ -3817,19 +4058,25 @@ impl HerdrSessions {
 
               tokio::spawn(async move {
                 backend
-                  .settle_owed_on(Lane::Own {
-                    agent: &agent,
-                    chat_id,
-                  })
+                  .settle_owed_on(
+                    Lane::Own {
+                      agent: &agent,
+                      chat_id,
+                    },
+                    None,
+                  )
                   .await;
               });
             }
             None => {
               self
-                .settle_owed_on(Lane::Own {
-                  agent: &agent,
-                  chat_id,
-                })
+                .settle_owed_on(
+                  Lane::Own {
+                    agent: &agent,
+                    chat_id,
+                  },
+                  None,
+                )
                 .await;
             }
           }
@@ -3903,25 +4150,25 @@ impl HerdrSessions {
           .remove(&turn.session);
 
         if let (Scope::Apart(apart), None) = (&scope, turn.context.job) {
-          left_blocked(self.ground(), &agent, apart, login, &run, &end).await;
+          left_blocked(self.ground(), &agent, &turn.session, apart, login, &run, &end).await;
         }
 
-        close_turn_run(&self.ground().db, ledger, &end, spent, context).await;
+        close_turn_run(self.ground(), ledger, &end, spent, context).await;
 
         let end = self.published(&turn.session, turn.context.key.as_deref(), end);
 
-        self.handed_back(&turn, &run, &end).await;
+        self.handed_back(&turn, &run, &end, None).await;
         Ok(end)
       }
       Err(refused) => {
         let mut end = TurnEnd::failed(&run, refused.message.clone(), None);
 
         end.turn = turn_id;
-        close_turn_run(&self.ground().db, ledger, &end, None, None).await;
+        close_turn_run(self.ground(), ledger, &end, None, None).await;
 
         let end = self.published(&turn.session, turn.context.key.as_deref(), end);
 
-        self.handed_back(&turn, &run, &end).await;
+        self.handed_back(&turn, &run, &end, Some(refused.kind)).await;
         Err(refused)
       }
     }
@@ -3930,11 +4177,17 @@ impl HerdrSessions {
   // A turn's end handed back: kept under its caller's key, where it named one, for a repeat of its send, and
   // only then no longer kept in flight, so a process that ends between the two leaves the turn for the next
   // one's pickup rather than losing its end (docs/sessions.md, 「A restart hands the session over」).
-  async fn handed_back(&self, turn: &Turn, run: &str, end: &TurnEnd) {
+  async fn handed_back(&self, turn: &Turn, run: &str, end: &TurnEnd, refused: Option<FaultKind>) {
     let ground = self.ground();
 
     if let Some(key) = &turn.context.key {
-      ground.turn_keys.ended(&ground.db, &turn.session.0, key, end).await;
+      let mut kept = KeptEnd::of(&turn.session.0, key, end);
+
+      if let Some(kind) = refused {
+        kept = kept.refused(kind);
+      }
+
+      ground.turn_keys.keep(&ground.db, kept).await;
     }
 
     crate::turn_pickup::forget(&ground.db, run, "its end reached its caller").await;
@@ -4684,12 +4937,9 @@ impl Sessions for HerdrSessions {
         let (provider, model) = match road.and_then(|road| road.split_once("::")) {
           Some((provider, model)) => (provider.to_owned(), model.to_owned()),
           None => match pinned(ground, &agent).await? {
-            Some(pinned) => pinned
-              .supervisor
-              .road
-              .as_ref()
-              .map(|road| (road.provider.clone(), road.model.clone()))
-              .unwrap_or_default(),
+            Some(pinned) => {
+              pinned.supervisor.road().map(|road| (road.provider, road.model)).unwrap_or_default()
+            }
             None => Default::default(),
           },
         };
@@ -4947,7 +5197,7 @@ impl Sessions for HerdrSessions {
     }
 
     for holder in holders {
-      if let Err(why) = crate::control::work::release_held(&ground.db, holder).await {
+      if let Err(why) = crate::queue::holds::release_held(&ground.db, holder).await {
         eprintln!("{session}: the holds it took were not released: {}", why.error);
       }
     }
@@ -5037,9 +5287,9 @@ pub fn folds_itself(session: &SessionId, inbox: bool) -> Option<Fault> {
   })
 }
 
-// The road a supervisor's session across rooms stands on: its one road, with the model it names.
+// The road a supervisor's session across rooms stands on: the one it runs on now, with the model it names.
 fn road_of(supervisor: &crate::supervisors::Supervisor) -> Option<(String, Option<String>)> {
-  supervisor.road.as_ref().map(|road| (road.provider.clone(), Some(road.model.clone())))
+  supervisor.road().map(|road| (road.provider, Some(road.model)))
 }
 
 // A turn across rooms as the chat line launches it: the room's block, the road and the base persona its
@@ -5049,7 +5299,8 @@ fn road_of(supervisor: &crate::supervisors::Supervisor) -> Option<(String, Optio
 async fn answered_road(db: &sea_orm::DatabaseConnection, lane: Lane<'_>) -> Option<crate::road::Road> {
   let held = crate::supervisors::named(db, lane.agent()).await.ok().flatten()?;
   let (provider, model) = lane.last_answered(db).await?;
-  let names = held.road.as_ref().map(|road| (road.provider.as_str(), road.model.as_str()));
+  let road = held.road();
+  let names = road.as_ref().map(|road| (road.provider.as_str(), road.model.as_str()));
 
   (names != Some((provider.as_str(), model.as_str()))).then_some(crate::road::Road {
     provider,
@@ -5093,7 +5344,6 @@ fn launch_on<'a>(
     },
     via: context.via.as_deref(),
     resume,
-    privileged: context.privileged,
     ping: false,
     base_persona: context.base_persona.as_deref(),
     model,
@@ -5120,6 +5370,11 @@ impl SessionsStand {
   pub fn shared(&self) -> Option<Shared> {
     self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner).upgrade()
   }
+
+  /// The seated runs of the backend standing, none where none does.
+  pub fn seated_runs(&self) -> Vec<SeatedRun> {
+    self.shared().map(|sessions| sessions.seated_runs()).unwrap_or_default()
+  }
 }
 
 // What a turn sent to a `<repository>@worker` address is answered: no session stands there.
@@ -5128,12 +5383,6 @@ fn no_worker_scope(session: &SessionId) -> Fault {
     FaultKind::Unknown,
     format!("{session} is no session: {}", crate::control::session_ops::WORKER_RETIRED),
   )
-}
-
-// The worker's own session, as the contract names it.
-fn worker_session_id(worker: &str) -> Result<SessionId, Fault> {
-  id_of(worker, &Scope::Worker)
-    .ok_or_else(|| fault(FaultKind::Unknown, format!("{worker} names no worker's session")))
 }
 
 // The run of a turn agency carries, as the ledger opens it: the name its log lines are written under, and the
@@ -5148,13 +5397,7 @@ struct CarriedRun {
 impl CarriedRun {
   // Opened in the ledger (docs/run-records.md, 「The run ledger」) with the round its context names and the
   // latest message it answers. A run the ledger would not take is said and never fails the turn.
-  async fn open(
-    self,
-    db: &sea_orm::DatabaseConnection,
-    agent: &str,
-    context: &TurnContext,
-    at: i64,
-  ) -> Option<i64> {
+  async fn open(self, ground: &Ground, agent: &str, context: &TurnContext, at: i64) -> Option<i64> {
     let opening = run_ledger::Opening {
       agent: agent.to_owned(),
       kind: self.kind,
@@ -5172,7 +5415,7 @@ impl CarriedRun {
       carried: true,
     };
 
-    match run_ledger::open(db, &opening).await {
+    match run_ledger::start(ground, &opening).await {
       Ok(id) => Some(id),
       Err(why) => {
         eprintln!("{}: the turn's run could not be written to the ledger: {}", self.unit, why.detail);
@@ -5224,7 +5467,7 @@ pub fn turn_spent(end: &TurnEnd) -> Option<run_ledger::Spent> {
 /// The run of a turn agency carries closed as its turn ended: how it ended, the tokens its context carried —
 /// its answer's, else the context the turn left — and what it spent.
 pub async fn close_turn_run(
-  db: &sea_orm::DatabaseConnection,
+  ground: &Ground,
   ledger: Option<i64>,
   end: &TurnEnd,
   spent: Option<run_ledger::Spent>,
@@ -5247,7 +5490,7 @@ pub async fn close_turn_run(
     spent,
   };
 
-  if let Err(run_ledger::NotClosed::Store(why)) = run_ledger::close(db, id, &closing).await {
+  if let Err(run_ledger::NotClosed::Store(why)) = run_ledger::end(ground, id, &closing).await {
     eprintln!("{}: the turn's run could not be closed in the ledger: {}", end.run, why.detail);
   }
 }

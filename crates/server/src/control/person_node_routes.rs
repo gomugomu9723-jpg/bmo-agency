@@ -7,9 +7,8 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use super::{Call, Refused, Route, answer};
+use super::{Call, Refused, Route, answer, forbidden, query_text, unanswered};
 use crate::access::Acting;
-use crate::peers::PeerFault;
 use crate::person_nodes::{self, Marks, PersonNode, Setter};
 use crate::places::Ground;
 use crate::watches::links::link_heard;
@@ -21,10 +20,6 @@ fn account_of(call: &Call) -> Result<String, Refused> {
     .filter(|account| !account.is_empty())
     .map(str::to_owned)
     .ok_or_else(|| Refused::new(StatusCode::BAD_REQUEST, "an account is required"))
-}
-
-fn unanswered(fault: PeerFault) -> Refused {
-  Refused::new(StatusCode::BAD_GATEWAY, fault.to_string()).with_code("upstream-failed")
 }
 
 /// A record as the boundary reads it: with whether its node's link is up now, as a run of the account judges it.
@@ -57,13 +52,27 @@ crate::moved!(ListPersonNodes);
 /// Who a call sets a record or gives a unit a node as, read as every caller is (docs/api.md, 「Who a caller acts
 /// for」): the person `Owner-Key` names, an administrator where the account service's relations answer them `admin`
 /// on the platform and never by `Owner-Role`; else the deployment's own call.
-fn setter_of(call: &Call) -> impl std::future::Future<Output = Result<Setter, Refused>> + Send + 'static {
+///
+/// A service sets or clears a node record only where it holds `editor` on the node, as the relations name it, or on
+/// every node where none is named (`agency/node:*`).
+fn setter_of(
+  call: &Call,
+  node: Option<&str>,
+) -> impl std::future::Future<Output = Result<Setter, Refused>> + Send + 'static {
   let acting = Acting::of(call);
   let ground = call.shared_ground();
+  let object = format!("agency/node:{}", node.unwrap_or("*"));
+  let holds = call.service_holds("editor", object.clone());
 
   async move {
     Ok(match acting.await? {
-      Acting::Platform => Setter::Deployment,
+      Acting::Service => {
+        if !holds.await? {
+          return Err(forbidden(format!("The calling service holds no editor on {object}")));
+        }
+
+        Setter::Deployment
+      }
       Acting::Person(person) => Setter::Person {
         person,
         administrator: crate::relations::is_admin(&ground, person).await?,
@@ -105,10 +114,6 @@ async fn may_clear(
   };
 
   person_nodes::may_clear(setter, account, Some(&held), heads).map_err(refused)
-}
-
-fn forbidden(why: String) -> Refused {
-  Refused::new(StatusCode::FORBIDDEN, why).with_code("forbidden")
 }
 
 /// Whether the person heads any of `units`, as the chain answers each unit's link.
@@ -220,9 +225,9 @@ impl Route for SetPersonNode {
 
   async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
     let account = account_of(&call)?;
-    let setter = setter_of(&call).await?;
     let body = call.body().await?;
     let node = node_in(&body)?;
+    let setter = setter_of(&call, Some(&node)).await?;
     let marks = marks_in(&body)?;
     let administrators = account_is_admin(call.ground(), &account).await?;
 
@@ -254,8 +259,8 @@ impl Route for ClearPersonNode {
 
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let account = account_of(&call)?;
-    let setter = setter_of(&call).await?;
-    let node = given(&call, "node");
+    let node = query_text(&call, "node");
+    let setter = setter_of(&call, node.as_deref()).await?;
 
     may_clear(call.ground(), setter, &account, node.as_deref()).await?;
 
@@ -277,10 +282,6 @@ impl Route for ClearPersonNode {
 
 crate::moved!(ClearPersonNode);
 
-fn given(call: &Call, name: &str) -> Option<String> {
-  call.query(name).map(|value| value.trim().to_owned()).filter(|value| !value.is_empty())
-}
-
 /// `GET /nodes/{nodeName}/access`: whose node it is, and whether a caller named as `agent` reaches it. The
 /// `agent` may stand out: the node service's owners' read wants the owners alone and names no tool session.
 pub struct NodeAccess;
@@ -296,9 +297,9 @@ impl Route for NodeAccess {
       .filter(|node| !node.is_empty())
       .ok_or_else(|| Refused::new(StatusCode::BAD_REQUEST, "a node is required"))?
       .to_owned();
-    let agent = given(&call, "agent");
-    let role = given(&call, "role");
-    let checkout = given(&call, "checkout");
+    let agent = query_text(&call, "agent");
+    let role = query_text(&call, "role");
+    let checkout = query_text(&call, "checkout");
     let caller = person_nodes::Caller {
       agent: agent.as_deref().unwrap_or_default(),
       role: role.as_deref(),
@@ -334,7 +335,7 @@ impl Route for NodeReach {
       Refused::new(StatusCode::BAD_REQUEST, "account must be a positive decimal account id")
         .with_code("bad-request")
     };
-    let account = given(&call, "account").ok_or_else(no_account)?;
+    let account = query_text(&call, "account").ok_or_else(no_account)?;
 
     if account.parse::<i64>().ok().filter(|id| *id > 0).is_none() {
       return Err(no_account());
@@ -411,9 +412,9 @@ impl Route for SetUnitNode {
 
   async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
     let unit = unit_of(&call)?;
-    let setter = setter_of(&call).await?;
     let body = call.body().await?;
     let node = node_in(&body)?;
+    let setter = setter_of(&call, Some(&node)).await?;
 
     if let Some(why) =
       person_nodes::refusal(call.ground().peers.node.as_ref(), &node, person_nodes::Marks::default(), true)
@@ -449,9 +450,9 @@ impl Route for ClearUnitNode {
 
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let unit = unit_of(&call)?;
-    let setter = setter_of(&call).await?;
-    let node = given(&call, "node")
+    let node = query_text(&call, "node")
       .ok_or_else(|| Refused::new(StatusCode::BAD_REQUEST, "node is required").with_field("node"))?;
+    let setter = setter_of(&call, Some(&node)).await?;
 
     may_give(call.ground(), setter, unit, &node).await?;
 

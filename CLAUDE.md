@@ -28,6 +28,11 @@ them.
 - **The role slots are a module of the server, not a crate.** Their dispatch shares the request, the roles,
   the provider orders and the routes with the control routes, so a crate boundary between them would be a
   cycle.
+- **The job pipeline stands above the service, in bmo-pipeline,** which is built on agency's crates and reads the
+  store agency migrates; agency names nothing of it. What the service owes the pipeline, a moment of a job's turn or
+  a change of the agents, is told at a hook point of `job_listener`; what the service reads of the jobs stands in
+  `job_facts`. A change of what the pipeline builds on is checked there too (`docs/api.md`, 「Sessions」, 「Keeping the
+  pipeline in step」).
 - **No other service's code.** Among other repositories only the base libraries `bmo-app-transport`,
   `bmo-chat`, `bmo-chat-client`, `bmo-secret-shapes`, `bmo-chain`, `bmo-app-service` and `bmo-ui` may be
   depended on or imported, and the Rust side may
@@ -44,8 +49,8 @@ them.
   `tests/main.rs` (bmo-chat's `docs/conventions.md`, 「Rust builds」): a crate's tests are a module of it, a
   directory under `tests/` named after the crate with underscores, the checks that span the repository are
   modules of a file each at the top of `tests/`, and what they share is the `support` module. One file's
-  tests run as `bmo-testbed cargo test -p agency-checks --test main <module>::`. The TypeScript tests
-  stand under `tests/packages/`. No test module sits in a source file.
+  tests run as `bmo-testbed cargo test -p agency-checks --test main <module>::`. The TypeScript tests stand under
+  `tests/packages/`. No test module sits in a source file.
 - **No test runs Cargo.** A workspace binary a test starts is the root package's copy of it, a `[[bin]]`
   compiled from the crate's own entry point under the `test-binaries` feature, which Cargo builds before
   the tests run; `tests/support/binary.rs` hands it over under its own name. A binary a test newly starts is
@@ -98,10 +103,11 @@ them.
 ## Layout
 
 - `crates/`: the Rust crates. `agent-session`, `herdr`, `agent-host`, `pane-head`, `harness-machine`,
-  `harness-providers`, `node-link`, `llm-gateway`, `policy`, `store`, `tool-call`, `cache-siren` (the
+  `harness-providers`, `node-link`, `llm-gateway`, `policy`, `store`, `tool-call`, `credential` (the credential a unit is
+  called with, `docs/account-isolation.md`, 「A unit's key」), `cache-siren` (the
   accounts' usage windows and the cache-lifetime judgement, `docs/usage-windows.md`) and `server`.
 - `tools/`: the tools agency provides to the tool host, `worker_ask`, `secret_request`, `app_put`, `skill_put`, `relay`,
-  `deepseek_top_up`, `jobs`, `agents` and `person-nodes`, each a folder with its `tool.toml` and the crate of its
+  `deepseek_top_up`, `agents` and `person-nodes`, each a folder with its `tool.toml` and the crate of its
   executable (`docs/tools.md`).
 - `packages/`: the TypeScript packages, `agent`, `archive`, `client`, `support` and `office` (`docs/office-files.md`), one Bun
   workspace.

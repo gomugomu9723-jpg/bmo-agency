@@ -33,9 +33,9 @@ is and which one a run takes is `docs/role-agents.md`.
 - **A slot is let in on one agent of its role, and goes out on that agent's road** (`docs/role-agents.md`,
   「Which agent a run takes」): the first agent, by its place among the role's, that is switched on, is free
   (`docs/role-agents.md`, 「When an agent is busy」) and whose road can answer now. An ask that names no agent is
-  let in only on a seat of the place its run is for, which its ask carries as `seatPlace` and which the line
-  keeps on the request: an ask carrying none is for the global place, and a run of a project's queue names that
-  project (`docs/role-agents.md`, 「The place a seat belongs to」). A job's ask names the agent its launch took,
+  let in only on a seat of its run's place: the queue the run is for, which its ask carries as `seatPlace` and
+  which the line keeps on the request. An ask carrying none is for the global place, and a run of a project's queue
+  names that project (`docs/role-agents.md`, 「The place a seat belongs to」). A job's ask names the agent its launch took,
   so the place answers nothing for it. This is no place key: a place key keeps one run out of one spot, the
   place says whose seats a run naming no agent may take at all. An ask may name a provider and a model together, or a model alone,
   whose provider is the one the role's first agent of that model is on; it is then let in only on an agent of
@@ -48,12 +48,21 @@ is and which one a run takes is `docs/role-agents.md`.
   is let in on any free agent, on that agent's own road or, for an agent that names none,
   on its asking supervisor's (`docs/role-agents.md`, 「Which agent a run takes」).
 
+## A stage with no seat
+
+A running job's stage that names no agent and runs as another role than the stage before waits while its item's
+queue holds no seat of that role the job's launch may take, as the queue's own item waits: the job gives back the
+seat of the stage before, holds as a `seat` wait whose `jobWaiting` names the role under `seat` and the queue
+under `place`, and goes on once such a seat stands. A supervisor's direct launch does not wait: where no seat of
+the first stage's role stands it is refused 422 `agent-unnamed`.
+
 ## Accounts
 
 - **A slot belongs to an account:** the account of the supervisor its ask names as `askedBy`, as that supervisor's
   row names its owner account; none where no supervisor asked or the one that did belongs to none, and a slot of
   no account takes the platform's seats of no account (`docs/role-agents.md`, 「What an agent is」). A job's ask belongs instead to the account of the agent
-  its item named: the job runs on that agent's seat. It is kept on the request as `account`.
+  its item named: the job runs on that agent's seat. It is kept on the request as `account`. Over the routes an
+  ask names an account directly only under the control token (`docs/api.md`, 「slots, reservations and places」).
 - **A slot is let in only on the agents its account may take,** counted against its account's cap — the number of
   its role's agents that are switched on and stand under that account, every seat being one person's
   (`docs/role-agents.md`, 「What an agent is」) — and against its account's slots of the role that are let in or
@@ -100,6 +109,14 @@ is and which one a run takes is `docs/role-agents.md`.
     the line's own, which counts no time.
   - **A request ahead of the asker stands in its way while its owner is asking:** a reservation's slot
     always does, and any other request does where its owner has asked since the asker's own last ask.
+  - **A job's request goes back to the agent it last held in the role before any other request:** where the
+    job gave that agent back and asks the role again, the agent is its own while the request waits, however long
+    another request has waited, ahead of it or behind it, and whichever of them asks first. Only a reservation's
+    slot and another job's request going back to the same agent stand in its way. The agent is its own only as
+    far as its request stands in the line as an ask finds it, as above: the same account, its owner asking since
+    the other's last ask, its place key not taken, no road lacking quota, and the agent one it could take
+    again; and only while it waits, so a free agent is held for no job that has not asked. It makes no one's
+    cap, reservation or place key wait on it. An owner that is no job's has no such priority.
   - **A request whose owner is not asking keeps its place and is passed over, never dropped.** It leaves the
     line only by its token's release or cancel, or where the evidence below shows its owner ended.
   - **A request whose provider has no quota is passed over** while it has none, keeping its place, so a run
@@ -139,23 +156,29 @@ is and which one a run takes is `docs/role-agents.md`.
   runs sessions one after another on one slot — a first answer, its rounds, a review — starts the next
   session on the slot before it ends the one before; ending the session the lease is still bound to gives
   the lease back.
-- **A job's lease is the job's seat, held from its first turn's admission to the job's end.** A job's turns
-  each start and end a session of their own, and its review waits between them with none running, so the
-  lease is bound to no run: no turn's end, no pass of the line and no restart of agency gives it back, and it
-  stands in the store across a restart as it stood before. Every later turn of the job — a stage handed over,
-  a question or a rework of its review — goes out on that lease without asking again, waiting for no other
-  run (`docs/role-agents.md`, 「Which agent a run takes」). While the job waits — under review, resting on its
-  own background work or in a shell command of its turn — another job is let in on its agent beside it, the job
-  keeping its lease all the same, and its next turn goes out on that lease beside the other job's
-  (`docs/role-agents.md`, 「When an agent is busy」).
+- **A job's lease is the seat of the stage it works, held from that stage's first turn's admission to the
+  stage's pass.** A job's turns each start and end a session of their own, and its review waits between them
+  with none running, so the lease is bound to no run: no turn's end, no pass of the line and no restart of
+  agency gives it back, and it stands in the store across a restart as it stood before. Every later turn of
+  the same stage — a question or a rework of its review — goes out on that lease without asking again, waiting
+  for no other run (`docs/role-agents.md`, 「Which agent a run takes」). While the job waits — under review,
+  resting on its own background work or in a shell command of its turn — another job is let in on its agent
+  beside it, the job keeping its lease all the same, and its next turn goes out on that lease beside the other
+  job's (`docs/role-agents.md`, 「When an agent is busy」). Where the next stage runs as another role or on
+  another road, or is a stage that names no agent, the stage that passed gives this lease back as the next
+  stage's turn asks the line for its own seat, which waits in the line as any ask does (`docs/job-review.md`,
+  「Stages」). A stage that names no agent asks the line for no slot at all: its job waits for the supervisor to
+  give it a seat, and only once an agent stands named on it does its turn ask the line for that agent by name.
 - **A job's lease is given back when that job ends,** however it ended: its turn's end, its stop
   (`docs/api.md`, 「assignments and jobs」) or its reap as a job whose process went away. Every write of a
   job's end gives back every request asked under the job's owner, as that owner's release gives it back
   (「An owner's release」), with the reason the end carries, so a job that has ended never keeps a slot of its
-  role.
+  role. A request an ended job still holds, its release not taken, is given back the same way by the pass that
+  reaps jobs whose process went away.
 - **The one pause that gives a job's lease back before its end is its review's,** waiting on the owner past
   its due time (`docs/job-review.md`, 「The owner's word」). Its agent is then free for other work, and before
-  its next turn the job asks for a slot again, in the line as any ask stands there.
+  its next turn the job asks for a slot again, in the line as any ask stands there — or, where its next stage
+  names no agent, waits for the supervisor to give it a seat and asks the line for no slot until then.
 - **An admitted lease bound to nothing is given back only by its holder or its owner:** the line reads no end
   of a run that never named itself, so such a lease stands until its holder finishes it or its owner's release
   gives it back, however long that is.

@@ -151,6 +151,20 @@ export function runHeader(name: string, title: string, at: number): string {
   return `[${name} · ${title} · ${clock}]`;
 }
 
+// A moment as the line grammar shows it: month-day and hour-minute on the deployment's clock, which is fixed at
+// UTC+9 whatever the machine's zone is (the door's `line_time`).
+export function lineTime(at: number): string {
+  return new Date(at + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ");
+}
+
+// Words the door puts into a chat's working turn, as the one line the chat's page reads: whispered under the
+// session tag, with the moment they went in (the door's `chat_line`); words on several lines are joined into one.
+export function chatLine(words: string, at: number): string {
+  const one = words.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "").join(" ");
+
+  return fillMarks(turnWords.chat.line, { time: lineTime(at), words: one });
+}
+
 // What the typed lead says about the paste after it. Claude Code records what arrives by paste as
 // pasted material and, on its default system prompt, acts on an instruction inside it only where the
 // person's own words ask it to; typed text is cut once it is long, so the words go in pasted behind a
@@ -161,7 +175,7 @@ export const pastedLead: string = declaredTurn.pasted_lead;
 export const roundLead: string = declaredTurn.round_lead;
 
 // Words put into a Claude Code program as one message: the lead typed, then the words pasted after it
-// and submitted with it. A round's lead is nothing, and its head line alone is typed before the paste.
+// and submitted with it. A round's lead is nothing, and nothing is typed before its paste.
 export async function promptWithLead(pane: string, lead: string, text: string, where: { socket?: string }): Promise<HerdrAnswer<unknown>> {
   if (lead !== "") {
     const typed = await herdrCall("pane.send_text", { pane_id: pane, text: `${lead} ` }, where);
@@ -978,10 +992,10 @@ export async function runTurnInPane(options: {
       from = Math.max(from, lines(path).length);
       if (execution.resident !== undefined && execution.resident !== null) execution.resident.from = from;
       const header = runHeader(options.name, options.title, promptedAt);
-      // A round's lead is nothing, so its typed line is the head line alone; any other turn's lead
-      // follows the head line where the program stands, and is the whole of the typed line where it does
-      // not.
-      const typed = resident === null ? lead : lead === "" ? header : `${header} ${lead}`;
+      // A round's lead is nothing and it has no head line either: nothing is typed before its lines, each of
+      // which opens with its own tag. Any other turn's lead follows the head line where the program stands,
+      // and is the whole of the typed line where it does not.
+      const typed = resident === null ? lead : lead === "" ? "" : `${header} ${lead}`;
       const sent = options.prompt.startsWith("/")
         ? await herdrCall("agent.prompt", { target: pane, text: options.prompt }, where)
         : await promptWithLead(pane, typed, options.prompt, where);
@@ -1230,7 +1244,9 @@ export async function runTurnInPane(options: {
         await checkLaunch();
         // Typed into a program at rest, the words are a prompt of their own, and the run's all the same.
         if (resident !== null) handPlaceRun(resident.place);
-        const told = await promptWithLead(pane, lead, questions.owed, where);
+        // A chat's turn is told the refusal as its one line; a job's keeps the words as they were given.
+        const owed = options.line === "chat" ? chatLine(fillMarks(turnWords.chat.refused, { what: questions.owed }), Date.now()) : questions.owed;
+        const told = await promptWithLead(pane, lead, owed, where);
 
         questions.paid();
 

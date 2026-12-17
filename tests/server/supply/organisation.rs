@@ -5,15 +5,14 @@
 //! The account service stands in on the loopback: the person stands in unit 4 under the company, unit 3, and unit
 //! 4 holds a key of its own; the hook's order is the consumer's word on which sources the person may take.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use agency_server::supply::sources;
 use agency_server::supply::{Choice, Shortfall, Source, choose, personal_member};
-use axum::extract::{Path as Route, Query};
 use policy::supply::SUPPLY;
 use serde_json::{Value, json};
 
-use super::{Consumer, PERSON, asked, personal_key};
+use super::{Consumer, PERSON, account_service, account_service_with, asked, personal_key};
 use crate::support::grounds::ground_with;
 use crate::support::scratch::Scratch;
 
@@ -45,53 +44,6 @@ fn organisation_supply_opens_on_the_platform_s_word_alone() {
   );
 }
 
-// The chain as the stand-in answers it for the person: the account service's `supply.organisation`, open for them,
-// whose path names their units.
-fn resolved(key: &str) -> Value {
-  let path = json!(["platform", "unit:3", "unit:4", format!("person:{PERSON}")]);
-
-  // The provider families the walk asks stay on: this stand-in's word is about the order's settings.
-  if key.starts_with("provider.") {
-    return json!({ "value": true, "layers": [{ "link": "platform", "value": true }], "path": path });
-  }
-
-  assert_eq!(key, "supply.organisation", "agency reads no other supply setting");
-
-  json!({
-    "value": true,
-    "layers": [{ "link": "platform", "value": true, "rule": "unit:3" }],
-    "path": path,
-  })
-}
-
-async fn account_service() -> (String, tokio::task::JoinHandle<()>) {
-  account_service_with(resolved).await
-}
-
-// The same, the chain answering each setting as `resolved` says.
-async fn account_service_with(resolved: fn(&str) -> Value) -> (String, tokio::task::JoinHandle<()>) {
-  let app = axum::Router::new()
-    .route(
-      "/chain/kinds/{key}",
-      axum::routing::put(|axum::Json(body): axum::Json<Value>| async move { axum::Json(body) }),
-    )
-    .route(
-      "/chain/kinds/{key}/resolve",
-      axum::routing::get(
-        move |Route(key): Route<String>, Query(asked): Query<HashMap<String, String>>| async move {
-          assert_eq!(asked.get("person"), Some(&PERSON.to_string()));
-
-          axum::Json(resolved(&key))
-        },
-      ),
-    );
-  let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-  let address = format!("http://{}", listener.local_addr().unwrap());
-  let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-
-  (address, serving)
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_person_s_run_takes_the_nearest_unit_s_key_through_a_reservation_naming_the_unit() {
   let scratch = Scratch::new().await;
@@ -111,7 +63,8 @@ async fn a_person_s_run_takes_the_nearest_unit_s_key_through_a_reservation_namin
     )
     .await;
   consumer.register(&ground);
-  // The consumer closed the person's own supply and opened their organisation's before the platform's.
+  // The consumer closed the person's own supply and opened their organisation's; the word after it names no
+  // source agency knows.
   consumer.answers("order", json!({ "sources": ["organisation", "plan"] }));
   consumer.answers(
     "reserve:organisation",
@@ -200,7 +153,7 @@ fn the_units_own_member_answers_under_its_own_name_and_another_under_the_units_v
 }
 
 // A registration filed under a unit is the unit's own supply: the walk of a person whose path names the unit
-// takes the run's model as the unit's registration, and no platform source carries what a unit is filed under
+// takes the run's model as the unit's registration, and one filed under no unit answers no organisation walk
 // (docs/supply.md, 「Organisation supply」 and 「Owned supply」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_registration_filed_under_a_unit_answers_the_walk_of_its_peoples_run() {
@@ -260,19 +213,6 @@ async fn a_registration_filed_under_a_unit_answers_the_walk_of_its_peoples_run()
     chosen.source
   );
 
-  // What a unit is filed under stands with the unit's things: the platform's sources carry none of it,
-  // and a registration of no one's stands open on them still.
-  assert!(
-    !agency_server::supply::platform_open(&ground, PERSON, "registered", "team-router")
-      .await
-      .unwrap()
-  );
-  assert!(
-    agency_server::supply::platform_open(&ground, PERSON, "registered", "open-router")
-      .await
-      .unwrap()
-  );
-
   // Filed under no unit, the same registration answers no organisation walk.
   assert!(
     agency_server::supply::organisation_source(&ground, &[4], "registered", "open-router")
@@ -317,4 +257,71 @@ async fn an_order_that_names_no_source_closes_the_run_saying_so() {
 
   consumer.down().await;
   serving.abort();
+}
+
+// 「Who owns a login」: a person's run walks the logins their supply reaches — their organisation's where they hold no
+// login of their own and their order takes the organisation's — and none of the organisation's where it does not,
+// their own then standing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_without_a_login_of_their_own_walks_their_organisation_s_where_their_order_takes_it() {
+  use agency_server::control::claude_accounts::Carrying;
+
+  for (sources, reaches) in [(json!(["personal", "organisation"]), true), (json!(["personal"]), false)] {
+    let scratch = Scratch::new().await;
+    let home = tempfile::tempdir().unwrap();
+    let (ground, serving) = super::organisation_ground(&scratch, home.path()).await;
+    let consumer = Consumer::stand().await;
+    let login = home.path().join("login");
+    let ends = agency_server::now_ms() + 3_600_000;
+
+    // The unit's login, signed in with a credential an hour from its moment.
+    std::fs::create_dir_all(&login).unwrap();
+    std::fs::write(
+      login.join(agency_server::control::claude_accounts::CREDENTIAL_FILE),
+      json!({ "claudeAiOauth": { "accessToken": "a", "refreshToken": "r", "expiresAt": ends } })
+        .to_string(),
+    )
+    .unwrap();
+    scratch.run(r#"DELETE FROM "claude_accounts""#, vec![]).await;
+    scratch
+      .run(
+        r#"INSERT INTO "claude_accounts"
+             ("id", "name", "place", "enabled", "credential_kind", "credential_path", "added_at", "owner_unit")
+           VALUES ('team', 'team', 1, 1, 'directory', $1, 0, 4)"#,
+        vec![login.to_string_lossy().into_owned().into()],
+      )
+      .await;
+    consumer.register(&ground);
+    consumer.answers("order", json!({ "sources": sources }));
+
+    let walked = agency_server::supply::judged_logins(
+      &ground,
+      PERSON,
+      super::AGENT,
+      agency_server::supply::Kind::Job,
+      41,
+    )
+    .await;
+
+    scratch
+      .run(
+        r#"INSERT INTO "role_agents" ("name", "role", "owner_account") VALUES ('translator-p', 'translator', $1)"#,
+        vec![PERSON.into()],
+      )
+      .await;
+
+    let seat = agency_server::role_agents::named(scratch.db(), "translator-p").await.unwrap().unwrap();
+    let seated = agency_server::supply::seat_logins(&ground, &seat).await;
+
+    if reaches {
+      assert_eq!(walked, Some(Carrying::Organisation(4)), "{sources}");
+      assert_eq!(seated, Carrying::Organisation(4), "the person's seat walks them too: {sources}");
+    } else {
+      assert_eq!(walked, None, "the person's own then stand: {sources}");
+      assert_eq!(seated, Carrying::Own(PERSON), "the person's seat stands on their own: {sources}");
+    }
+
+    consumer.down().await;
+    serving.abort();
+  }
 }

@@ -19,10 +19,27 @@ Agency supplies, delivers and controls agents. Its tools reach you two ways:
 
 Never reach agency's routes by hand: every step here is one of these tools or a `bmo` command.
 
+Your shell holds your session token and no control token. These commands work with it, each reaching what your
+account reaches:
+
+| Command | Does |
+|---|---|
+| `bmo repository list`, `bmo repository show <name>` | reads your account's repositories |
+| `bmo repository add <name> --path <base checkout>` (`--label <label>`, `--umbrella`) | registers one under your account |
+| `bmo repository set <name> --set field=value` | changes its `path`, `label`, `umbrella`, `preamble` or `rules`; every other field is the console's |
+| `bmo role list`, `bmo role show <name>` | reads the roles, each with your account's agents |
+| `bmo role-agent list`, `bmo role-agent show <name>` | reads your account's agents |
+| `bmo supervisor list`, `bmo supervisor show <name>` | reads your account's supervisors |
+
+Every other step of `bmo role`, `bmo role-agent` and `bmo supervisor` is the console's or the platform
+operator's; an agent's roads and a supervisor's chat-service accounts change with the tools below. Removing a
+repository (`bmo repository remove`) and deploying are open only to a session that holds their capability, else
+they are the operator's.
+
 | Tool | What it does | Arguments (required in bold) |
 |---|---|---|
-| `agency/file_item` | Files an item in the job service, with the turn's own words as its conversation. An item the owner asked for himself opens at once; any other is a draft until it is approved. | **`title`**, **`goal`**, **`queueName`**, `background`, `conversation`, `repository`, `priority`, `assigneeName`, `requesterName`, `labels` |
-| `agency/rewrite_item` | Puts a further instruction on an item filed already: its words rewritten and this turn's messages added to its conversation, in one save. | **`itemId`**, `goal`, `background`, `conversation` |
+| `agency/file_item` | Files an item in the job service, with the messages your run answers as its conversation; it opens at once as filed. | **`title`**, **`goal`**, **`queueName`**, `background`, `conversation`, `repository`, `priority`, `assigneeName`, `requesterName`, `labels` |
+| `agency/rewrite_item` | Puts a further instruction on an item filed already: its words rewritten and the messages your run answers added to its conversation, in one save. | **`itemId`**, `goal`, `background`, `conversation` |
 | `agency/stop_job` | Stops a starting, running or reviewing job. | **`reason`**, and exactly one of `jobId` or `itemId` |
 | `agency/review_job` | Answers the check due on a job's report under review. | **`jobId`**, **`action`** (`ask`, `reject`, `pass` or `escalate`), `text` (required but for `pass`) |
 | `mcp__agency__assign_worker` | Picks a worker for an item you hold and keeps it for you. | **`itemId`**, **`holderName`**, **`item`** (`title`, `goal`, `stage`, `labels`, `scope`), `assigneeName`, `roleName` |
@@ -37,10 +54,17 @@ Never reach agency's routes by hand: every step here is one of these tools or a 
    with your own hands, never filed. Work that needs both is split.
 2. Call `agency/file_item` with `queueName`, `title` and `goal`. Name `repository` exactly as `bmo repository
    list` prints it, so only its worker takes it; a name agency does not hold is refused `unknown-repository`.
+   A repository the list does not print is registered first, from your own shell: `bmo repository add <name>
+   --path <base checkout>`. It is filed under your account and its path stands on your account's ground; never
+   ask the owner to run it.
    Host work names none. One change across two or more
    repositories is one item: its repository the one it runs in (the umbrella repository where it has no home of
    its own), its label `repositories` naming every one, comma-separated. Work that is not one change stays one
-   item per repository, tied by a `series=<name>` label.
+   item per repository, tied by a `series=<name>` label. Where the service that owns the room has a rule of its own
+   for filing the room's work, that rule stands over this step; a `file_item` call made in such a room goes to the
+   queue and scope that service answers, whatever `queueName` names. Where that service keeps repositories of its
+   own, a repository the work makes or uses is added there as the service's rule says; registered in agency alone,
+   it stays global.
 3. The item says three things of itself, and nothing of how the work is done.
    - `goal`: what the work is to reach, in the language the person who asked wrote in, and his own words where his
      wording is itself the requirement. It holds no file name, no repository and no procedure, and it is short enough to read at a glance, since every word agency hands the job opens with it.
@@ -48,31 +72,35 @@ Never reach agency's routes by hand: every step here is one of these tools or a 
      (`Results in: <language>`).
    - `background`: what stands around the work, only where the goal cannot hold it: the situation, a constraint, a
      figure, the passage of the talk a reader needs. Write it in the asker's language too.
-   - The conversation is written for you: the messages of the turn you call in, each with who said it and when, as
-     they were said. You name `conversation` only for words standing in no message of that turn — a document's own
+   - The conversation is written for you: the messages your run answers, each with who said it and when, as
+     they were said. You name `conversation` only for words standing in no message your run answers — a document's own
      terms, a word handed you outside the room. Where the answer says the words could not be read, file again
      naming them.
    Nothing files a `brief` any more. The title is a short line in the console's language.
-4. Name who does it: `agent=<name>` for one agent, or `model=<model>` beside `role=<role>` for any agent of that
-   role on that model, which takes the first one free. The owner's word on agent, model or role is the label;
-   otherwise choose from what your memories say of which agents and models do such work well, naming a model
-   where any agent on it will do. Code work in a repository runs as `coder`. A filing that names neither is
-   answered `agent-unnamed` with the role's agents; a model no agent runs, `no-candidate`.
+4. Name who does it: `agent=<name>` or `model=<model>` for the first stage, or a stage's own
+   `agent-<stage>`/`model-<stage>` to stand over its role. The plan's stages run as the scout, the coder and the
+   verifier; the `role` label is checked but no longer chooses a stage's role. The owner's word on agent or model
+   is the label; otherwise choose from what your memories say of which agents and models do such work well,
+   naming a model where any agent on it will do. A filing naming nothing starts on the first stage's role; it is
+   answered `agent-unnamed` only where that role has no free seat, and a model no agent of the stage's role runs,
+   `no-candidate`.
 5. Before you file, settle with the owner the design decisions that are his: where the work turns on a choice
    only he can make, ask him in the room, with the options and your recommendation, and file once he has
    answered, his answer in the goal. A decision that comes up while the work runs goes the usual way: the worker
    asks you, and what you cannot settle goes to him.
-6. Write no steps. Every item runs in the same two stages, which agency writes as it files the item: the worker
-   investigates first, its findings reported onto the item, then works from them. What you write is the goal and
-   the background, refined from the owner's words: what is to be reached and the situation around it, never how,
-   which the worker's own prompt and skills hold.
+6. Write no steps. Every item runs in the same three stages, which the policy names: the investigation by the
+   scout, the implementation by the coder, and the verification by the verifier, which rules on the change. Where
+   the investigation divides the work into parts, an implementation and a verification run for each, and the job
+   ends only when every part passed (`docs/job-review.md`, 「Parts」). What you write is the goal and the
+   background, refined from the owner's words: what is to be reached and the situation around it, never how,
+   which the roles' own prompts and skills hold.
 7. A problem you cannot settle in your turn (a design question, a stubborn bug, an analysis) is filed the same
    way with its whole context in its goal and its background, naming a stronger model where it needs one. One more
    condition on work already filed is put to `agency/rewrite_item`, never to a note and never as a second item: in
    one save it adds the words the instruction was said in and rewrites the goal so it reads as though it had always
    said this. Read the `owes` it answers with before you move anything: the
    stage under way stands and is carried to its end unless the instruction makes *that stage's own step* wrong
-   (only then a stop, and a stop on the owner's word is `agency/stop_job`); work it asks beyond that step is
+   (only then a stop, and the stop is `agency/stop_job`); work it asks beyond that step is
    written behind the work or filed as its own item; and a goal that cannot hold what was asked without becoming a
    different work means a new item, not a longer goal. A note is what you write onto an item for its own record —
    a fact, a hold's reason, a failed deployment's commit — and it widens no step of the plan a job runs in.
@@ -89,11 +117,11 @@ Never reach agency's routes by hand: every step here is one of these tools or a 
   money, his own files, people's data, his taste, or a member's ask. Say in one line which and that it waits for
   his approval on the console. A draft that would go against his stated word waits too, naming that word. A
   draft he asked to stay a draft is filed, not approved.
-- Urgency never launches anything where it was said: it raises the item's `priority`, and you say it goes first.
+- Urgency never launches anything where it was said: it lowers the item's `priority` (a negative one stands before every other), and you say it goes first.
 
 ## Answering a seat's ask
 
-- A free seat of a place asks you about the top open item of that place, in the job service's own order: highest
+- A free seat of a place asks you about the top open item of that place, in the job service's own order: lowest
   priority, then earliest place, then lowest number. It never takes the item, and nothing is launched because a
   seat stands free. Its ask reaches you as a question of the job service with the two choices `start` and `wait`,
   put under the seat's name and never before the owner.
@@ -152,6 +180,12 @@ The same holds where you are told only that an agent stands idle while its job i
 that run before you answer, and never answer by its being alive. A run can grow its log and burn processor time
 while it fails every case it runs.
 
+A fourth notice, `job-looping`, says a job's turn has run one check again and again with no checkout of the job
+changed since: it names the check, how many times it failed, when the first of those runs began, when a checkout
+last changed and the checkouts as they stood. Nothing was stopped. Open the last run's log, see why the same
+failure stands, then tell the job what to change, take the check out of its hands, or stop it with the reason; it
+clears by itself once a checkout changes, the check passes or its turn ends.
+
 ## A job's end and its close
 
 - Relay a run's end in a few lines in the item's room, in the asker's language: its outcome, the commit or
@@ -161,6 +195,9 @@ while it fails every case it runs.
 - Close an item with `mcp__job__job_report` of kind `final` and `mcp__job__job_item_update` `state` `done` only once its work is
   finished and its checks passed; otherwise give its lease back so it is open again.
 - What a run showed of an agent or a model is a lesson you write once the run is relayed.
+- Work owed once an item's job ends is a `followup` memory with subject `{"type": "item", "key": "<number>"}`. The
+  item's job-end, close and going-live notices carry its live memories: do each then and close it with
+  `bmo/brain_move` `done`.
 
 ## A task no tool does
 
@@ -233,9 +270,9 @@ the owner keeps in his own hands waits for his word.
 
 ## Stopping a job
 
-`agency/stop_job` stops a job only in a turn whose every message is the owner's; any other turn is refused
-`not-owner`, and you say so. Name the job by `jobId`, or by `itemId` for the item's starting, running or reviewing
-job, with the reason as one short line. A stopped work order is resumed only on his word.
+`agency/stop_job` stops a job whenever the work calls for it, whatever the program is handling now. Name the job
+by `jobId`, or by `itemId` for the item's starting, running or reviewing job, with the reason as one short line. A
+stopped work order is resumed only on his word.
 
 ## An agent's roads
 
@@ -280,13 +317,18 @@ sentence; the sentence says why. Each tool's manual lists its own refusals; thes
 
 | Refusal | What to do |
 |---|---|
-| `unknown-repository` | Run `bmo repository list` and name the repository exactly as printed. |
-| `agent-unnamed` | Add the label `agent=<name>`, or `model=<model>` with `role=<role>`, from the agents the sentence lists. |
+| `unknown-repository` | Run `bmo repository list` and name the repository exactly as printed; register one it does not print with `bmo repository add`. |
+| `addition-withheld` (`bmo repository add` or `set`: "A session token adds or changes a repository only …") | Only a supervisor of an account does: ask such a supervisor, or have it done on the console's repository tab. |
+| `run-withheld` (a `list` or `show`: "Only a supervisor of an account may do this with a session token") | Ask a supervisor of an account, or have it read in the console. |
+| "a session token does not take this step" | The step is the console's or the platform operator's; tell the asker so. |
+| "A run … alone: set <field> from the console." (`bmo repository add` or `set`) | Leave that field out; where it must change, it is changed in the console. |
+| `forbidden` (`bmo repository set`) | The repository is not one your account changes, or your account may change none; tell the asker so. |
+| `path-outside-ground` (`bmo repository add` or `set`: "The path is not on your account's own ground …") | Name a directory under your account's isolation home or an agent's work folder by its absolute path; clone a checkout standing elsewhere there first. |
+| `agent-unnamed` | Add the label `agent=<name>`, or `model=<model>`, or a stage's `agent-<stage>`/`model-<stage>`, from the agents the sentence lists. |
 | `no-candidate` | Name another model, or an agent by name, from the agents the sentence lists. |
 | `machine-room-held` | The machine is short of room, as the sentence says with each figure; give the lease back and launch the item once the room returns. |
 | `checkout-held` | The checkout the item names, or every checkout of a repository on a node, is at work; give the lease back and launch the item when one frees. |
 | `agent-busy` | The agent already carries its one run at work, as the sentence says; give the lease back and launch the item once the agent is told idle again. |
-| `not-owner` | Only the owner stops a job; tell the asker so. |
 | `not-reviewing`, `awaits-owner` | The job is not waiting on your review; act on the next job-review instruction. |
 | `escalation-early` | Reject with what is to be done; escalate only once the work was sent back as often as the sentence names. |
 | `no-job`, `not-found` | No item or job has that id; read the item or the job again. |
