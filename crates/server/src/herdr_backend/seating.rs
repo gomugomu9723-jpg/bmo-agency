@@ -54,25 +54,10 @@ where
   let supervisor = room_settings::supervisor_at(ground, agent, place)
     .await
     .map_err(|why| store_fault(why.into()))?;
-  let Some((supervisor, road)) = supervisor.and_then(|supervisor| {
-    let own = supervisor.road().map(|road| crate::road::Road::of(&road));
-
-    on.or(own).map(|road| (supervisor, road))
-  }) else {
+  let Some(supervisor) = supervisor.filter(|supervisor| supervisor.road().is_some()) else {
     return send.await;
   };
-  let asked = crate::supply::Asked {
-    kind: crate::supply::Kind::Send,
-    id: ledger.unwrap_or_else(now_ms),
-    agent,
-    account: crate::supply::payer_of_supervisor(&supervisor),
-    provider: &road.provider,
-    model: &road.model,
-    credential: road.account.as_deref(),
-    job: None,
-    supervisor: Some(agent),
-    room,
-  };
+  let id = ledger.unwrap_or_else(now_ms);
   let kept_as = room_settings::supply_name(&ground.db, agent, place)
     .await
     .map_err(|why| store_fault(why.into()))?;
@@ -87,10 +72,19 @@ where
     run,
     ledger,
   };
-  let chosen = match supplying.choose(ground, &asked).await {
-    Ok(chosen) => chosen,
-    Err(sentence) => return Ok(Came::Failed(sentence, None)),
+  // A road the caller names takes the send alone; otherwise the supervisor's walk offers its roads in order.
+  let (road, chosen) = match on {
+    Some(road) => match supplying.choose(ground, &asked_on(&supervisor, &road, id, room)).await {
+      Ok(chosen) => (road, chosen),
+      Err(sentence) => return Ok(Came::Failed(sentence, None)),
+    },
+    None => match walked_supply(ground, &supervisor, id, room, &supplying).await {
+      Ok(walked) => walked,
+      Err(sentence) => return Ok(Came::Failed(sentence, None)),
+    },
   };
+  let asked = asked_on(&supervisor, &road, id, room);
+  let send = Box::pin(crate::road::SUPPLIED_SUPERVISOR_ROAD.scope((agent.to_owned(), road.clone()), send));
   let claude = road.provider == "claude-code";
 
   supplying
@@ -111,6 +105,77 @@ where
       send,
     )
     .await
+}
+
+// What a supervisor's send on `road` asks of its supply.
+fn asked_on<'a>(
+  supervisor: &'a crate::supervisors::Supervisor,
+  road: &'a crate::road::Road,
+  id: i64,
+  room: Option<i64>,
+) -> crate::supply::Asked<'a> {
+  crate::supply::Asked {
+    kind: crate::supply::Kind::Send,
+    id,
+    agent: &supervisor.name,
+    account: crate::supply::payer_of_supervisor(supervisor),
+    provider: &road.provider,
+    model: &road.model,
+    credential: road.account.as_deref(),
+    job: None,
+    supervisor: Some(&supervisor.name),
+    room,
+  }
+}
+
+// The first road of the supervisor's walk that can answer and holds a source, with the source chosen for it,
+// each road asked for its supply in the walk's order; where none holds one, the last refusal met, told once.
+async fn walked_supply(
+  ground: &Ground,
+  supervisor: &crate::supervisors::Supervisor,
+  id: i64,
+  room: Option<i64>,
+  supplying: &Supplying<'_>,
+) -> Result<(crate::road::Road, crate::supply::Chosen), String> {
+  let resolution = crate::road::resolve_supervisor(ground, supervisor, id, room).await?;
+  let mut refused_supply = None;
+
+  for step in &resolution.walk.steps {
+    let crate::road::Answer::Can(candidate) = &step.answer else {
+      continue;
+    };
+    let asked = crate::supply::Asked::supervisor(supervisor, &step.entry, id, room);
+
+    match crate::supply::choose(ground, &asked).await {
+      Ok(crate::supply::Choice::Go(chosen)) => return Ok((candidate.clone(), chosen)),
+      Ok(crate::supply::Choice::Closed(closed)) => {
+        refused_supply = Some((candidate.provider.clone(), candidate.model.clone(), closed))
+      }
+      Err(refused) => return Err(refused.detail),
+    }
+  }
+
+  let refused = refused_supply.or_else(|| {
+    let entry = supervisor.road()?;
+
+    Some((entry.provider, entry.model, resolution.supply_refusal.clone()?))
+  });
+  let Some((provider, model, closed)) = refused else {
+    return Err(resolution.sentence());
+  };
+
+  crate::supply::told::closed(
+    ground,
+    supplying.run,
+    supplying.owner,
+    None,
+    &provider,
+    &model,
+    &supplying.told,
+    &closed,
+  )
+  .await;
+  Err(closed.sentence)
 }
 
 // A role session's send that stands on a person's seat, carried on the supply its road takes as a supervisor's
@@ -312,6 +377,7 @@ pub async fn left_blocked(
   agent: &str,
   session: &SessionId,
   apart: &Apart,
+  login: Option<String>,
   run: &str,
   end: &SendEnd,
 ) {
@@ -320,10 +386,12 @@ pub async fn left_blocked(
   let Some(stopped) = crate::road::stopped_answering(end, run) else {
     return;
   };
+  // The login the turn went out on, so a failure that is its login's rests that login and the next run of the
+  // row's list goes out on another (docs/cache-fallback.md, 「A provider that holds logins」).
   let road = Road {
     provider: apart.provider.clone(),
     model: apart.model.clone(),
-    account: None,
+    account: login,
   };
   let seat = send_seat(&ground.db, session, apart).await.ok().flatten();
   let holder = seat.unwrap_or_else(|| {
@@ -355,20 +423,12 @@ pub(super) async fn choice_of(
     return Err(format!("{} names no road to go out on", supervisor.name));
   }
 
-  let order = supervisor.order();
-  let mut ask = crate::road::Ask::of(crate::road::Row::Supervisor(&supervisor.name), "chat", &order);
-
-  // A supervisor walks the logins its supply took, its owner's otherwise.
-  let kept_as = room_settings::supply_name(&ground.db, &supervisor.name, &pinned.place)
-    .await
-    .map_err(|why| why.detail)?;
-  ask.user = crate::supply::carrying(
-    crate::supply::chosen_for(&ground.roots.data, &kept_as).as_ref(),
-    crate::role_agents::carrying_of(&ground.db, &supervisor.name).await,
-  );
-  let resolution = crate::road::resolve(ground, &ask).await?;
-  let Some(road) = resolution.road() else {
-    return Err(resolution.sentence());
+  let road = match crate::road::supplied_supervisor_road(&supervisor.name) {
+    Some(road) => road,
+    None => {
+      let resolution = crate::road::resolve_supervisor(ground, supervisor, now_ms(), None).await?;
+      resolution.walk.road().cloned().ok_or_else(|| resolution.sentence())?
+    }
   };
   let provider = harness_providers::provider(&road.provider)
     .ok_or_else(|| format!("{} is no provider of this build", road.provider))?;

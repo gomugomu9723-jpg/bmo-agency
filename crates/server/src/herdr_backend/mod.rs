@@ -277,6 +277,10 @@ pub struct HerdrSessions {
   handoff_pace: AtomicU64,
   // The key of the command each role session's send going now went out under, read into its end.
   prefixes: Mutex<HashMap<SessionId, String>>,
+  // The login each role session's send going now went out on, where its provider holds logins: read as the
+  // send ends, so a failure of that login rests that login and no other (docs/cache-fallback.md, 「A run goes
+  // out on one road's account」).
+  logins: Mutex<HashMap<SessionId, String>>,
   // This backend as the server shares it, for the work a send's end leaves to run apart from the answer.
   me: std::sync::OnceLock<std::sync::Weak<HerdrSessions>>,
 }
@@ -351,6 +355,7 @@ impl HerdrSessions {
       moving_rooms: Mutex::default(),
       handoff_pace: AtomicU64::new(HANDOFF.again_seconds * 1000),
       prefixes: Mutex::default(),
+      logins: Mutex::default(),
       me: std::sync::OnceLock::new(),
     }
   }

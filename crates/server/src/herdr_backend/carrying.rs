@@ -532,8 +532,14 @@ impl HerdrSessions {
         // leaves the road it left. A job's send is its own walk's, which knows the source it went out on and
         // moves the job to the next road, and a supervisor's road never moves
         // (`docs/provider-order.md`, 「A road that fails」).
+        let login = self
+          .logins
+          .lock()
+          .unwrap_or_else(|poisoned| poisoned.into_inner())
+          .remove(&send.session);
+
         if let (Scope::Apart(apart), None) = (&scope, send.context.job) {
-          left_blocked(self.ground(), &agent, &send.session, apart, &run, &end).await;
+          left_blocked(self.ground(), &agent, &send.session, apart, login, &run, &end).await;
         }
 
         close_session_run(self.ground(), ledger, &end, spent, context).await;

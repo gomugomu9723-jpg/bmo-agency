@@ -132,6 +132,7 @@ async fn a_codex_step_goes_out_on_the_kept_thread_with_the_sends_variables_besid
   };
   let thread = Door::Codex {
     thread: Some("thread-1".into()),
+    login: None,
   };
   let composed =
     compose_stand_in(&ground, &ground.machine(), &run, &step("codex", "gpt-x"), &thread, &[7, 8], 1_000)
@@ -177,7 +178,10 @@ async fn a_codex_step_with_no_kept_thread_opens_one() {
     &ground.machine(),
     &chat_run(home.path()),
     &step("codex", "gpt-x"),
-    &Door::Codex { thread: None },
+    &Door::Codex {
+      thread: None,
+      login: None,
+    },
     &[],
     1,
   )
@@ -463,6 +467,7 @@ async fn a_claude_code_step_stands_claude_code_on_its_login_and_not_on_the_gatew
   let ground = ground_on(DatabaseConnection::Disconnected, home.path(), &[]);
   let login_home = home.path().join("login");
   let login = Account {
+    provider: "claude-code".into(),
     workspace: None,
     id: "main".into(),
     name: "main".into(),
@@ -777,6 +782,7 @@ async fn a_rooms_own_program_is_composed_in_its_own_place_on_every_road() {
   let main = agency_server::lines::place::Place::of(&ground.roots.data, "chat-agent");
   let login_home = home.path().join("login");
   let login = Account {
+    provider: "claude-code".into(),
     workspace: None,
     id: "main".into(),
     name: "main".into(),
@@ -996,6 +1002,34 @@ async fn a_run_on_its_askers_research_road_is_mapped_by_that_setting() {
     (own.model.as_str(), own.effort.as_str())
   );
   assert_ne!(seated.effort, "max", "a seat on its own road keeps its own entry");
+}
+
+/// Which road each provider's sends take is read off its own declaration and never off its name
+/// (docs/agent-control.md, 「The interactive surface a provider declares」). Codex is the one provider whose
+/// program is its own: its sends go in and are read back through its thread's rollout, so no member of the
+/// gateway serves it and no key of a road is named on it.
+#[test]
+fn codex_carries_its_own_sends_through_its_rollout_rather_than_a_member_of_the_gateway() {
+  use policy::providers::Sends;
+
+  let sends = |name: &str| {
+    harness_providers::provider(name)
+      .and_then(|provider| provider.declared().resident.as_ref())
+      .map(|resident| resident.sends)
+  };
+
+  assert_eq!(sends("codex"), Some(Sends::Rollout));
+  assert_eq!(sends("deepseek"), Some(Sends::Endpoint), "a member road is Claude Code on the gateway");
+  assert_eq!(sends("openrouter"), Some(Sends::Endpoint));
+  assert_eq!(sends("claude-code"), Some(Sends::Transcript));
+
+  assert!(!harness_providers::provider("codex").unwrap().models_on_gateway());
+  assert!(
+    !agency_server::credentials::keyed_road("codex"),
+    "its program goes out on a login of its own, so a road on it names no credential"
+  );
+  assert!(agency_server::credentials::keyed_road("deepseek"));
+  assert!(!agency_server::credentials::keyed_road("claude-code"));
 }
 
 // A room's own model on another provider than its supervisor's is stepped from the room's entry, never looked up

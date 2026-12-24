@@ -18,7 +18,7 @@ use super::claude_account_changes::{
   self as changes, BasePromptGiven, CredentialGiven, Owning, SecretRefused,
 };
 use super::claude_accounts::{
-  self, Account, CredentialKind, EndpointModels, Judging, SEED_ACCOUNT, accounts, walk_for_user,
+  self, Account, CredentialKind, EndpointModels, Judging, SEED_ACCOUNT, accounts, walk_for_provider,
 };
 use super::harness::{missing, named};
 use super::{Call, Refused, Route, answer, bad};
@@ -90,13 +90,13 @@ pub(super) async fn account_headlines(
   windows: &Keeping,
   account: &Account,
 ) -> Result<(Value, Value), Refused> {
-  if account.credential.window_credential().is_none() {
+  if account.window_credential().is_none() {
     return Ok((Value::Null, Value::Null));
   }
 
   let id = if account.id.is_empty() { SEED_ACCOUNT } else { account.id.as_str() };
 
-  headline_windows(windows, cache_siren::claude::MODE, Some(id), account.needs_login_at).await
+  headline_windows(windows, &account.provider, Some(id), account.needs_login_at).await
 }
 
 // A balance as the routes answer it: what is left, its currency, when it was seen and the request allowance
@@ -124,7 +124,7 @@ fn unread(what: &str) -> impl FnOnce(store::Fault) -> Refused + '_ {
 /// 「Balances」); null for a directory or token account, which is paid by its subscription, and where none
 /// was read.
 pub(super) async fn account_balance(windows: &Keeping, account: &Account) -> Result<Value, Refused> {
-  if account.credential.window_credential().is_some() {
+  if account.window_credential().is_some() {
     return Ok(Value::Null);
   }
 
@@ -154,7 +154,7 @@ pub(super) async fn active_agent_usage(judging: Judging<'_>) -> Result<Value, Re
   let provider = named(&name)?;
   // The login the supervisor's next send walks to is its owner's.
   let account = if provider.holds_logins() {
-    walk_for_user(judging, owner, None).await?.into_iter().next()
+    walk_for_provider(judging, &name, owner, None).await?.into_iter().next()
   } else {
     None
   };
@@ -174,8 +174,10 @@ pub(super) async fn active_agent_usage(judging: Judging<'_>) -> Result<Value, Re
         .map_err(unread(&name))?,
     ),
   };
+  // How many logins of this provider's own stand: an account of another provider answers no road of this one
+  // (docs/cache-fallback.md, 「A provider that holds logins」).
   let held = if provider.holds_logins() {
-    accounts(db).await?.iter().filter(|one| one.enabled).count()
+    accounts(db).await?.iter().filter(|one| one.enabled && one.provider == name).count()
   } else {
     0
   };
@@ -333,9 +335,10 @@ async fn changed_account(judging: Judging<'_>, acting: Acting, id: &str) -> Resu
 }
 
 // The name and configuration home of an API key a person adds naming neither: the secret's name, from `-2` on
-// where another account of theirs holds it, and a folder of its own under the data root.
+// where another account of theirs on the provider holds it, and a folder of its own under the data root.
 async fn made_key_account(
   judging: Judging<'_>,
+  provider: &str,
   person: i64,
   key_file: Option<&str>,
 ) -> Result<(String, String), Refused> {
@@ -344,7 +347,7 @@ async fn made_key_account(
     .ok_or_else(|| bad(CONTROL_WORDS.accounts.secret_needed.as_str()))?
     .to_string_lossy();
   let held = accounts(judging.db).await?;
-  let names = changes::Names::Person(person).held(&held, None);
+  let names = changes::Names::Person(person).held(&held, provider, None);
   let homes = judging.data_root.join("personal-homes");
   let (name, home) = (1..=held.len() * 2 + 1)
     .map(|turn| {
@@ -464,9 +467,16 @@ async fn own_change(
             .map_err(Refused::kept)?,
         )
         .map_err(secret_refused)?;
+      // The provider whose logins the account is one of; Claude Code's where the call names none, so a
+      // console that knows only its accounts goes on adding them.
+      let provider = body
+        .get("provider")
+        .and_then(Value::as_str)
+        .map_or_else(|| crate::supply::CLAUDE_CODE.to_owned(), |given| given.trim().to_owned());
       let name = match (acting.person(), given.kind, text("name"), &given.path) {
         (Some(person), Some(CredentialKind::ApiKey), None, None) => {
-          let (name, home) = made_key_account(judging, person, given.key_file.as_deref()).await?;
+          let (name, home) =
+            made_key_account(judging, &provider, person, given.key_file.as_deref()).await?;
 
           given.path = Some(home);
           name
@@ -485,7 +495,8 @@ async fn own_change(
         node: None,
       };
 
-      let added = changes::add_owned(db, &name, &given, base_prompt_given(body)?, &owning).await?;
+      let added =
+        changes::add_owned(db, &provider, &name, &given, base_prompt_given(body)?, &owning).await?;
 
       if let Some(workspace) = body.get("workspace").and_then(Value::as_str) {
         changes::set_workspace(db, &added, Some(workspace)).await?;

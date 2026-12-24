@@ -9,12 +9,12 @@ use harness_providers::Machine;
 use policy::providers::Sends;
 use policy::providers::registered::REGISTERED;
 
-use crate::Refusal;
 use crate::cards;
 use crate::control::registry;
 use crate::job_run::claude::failure::request_refused;
 use crate::lines::chat::{ChatLaunch, ChatRun, Door, chat_run, compose_stand_in};
 use crate::lines::claude::Runs;
+use crate::lines::codex::lost_thread;
 use crate::lines::pieces::walked_login_for;
 use crate::lines::place::Place;
 use crate::lines::standing::{GatewayModel, member_model, place_registered};
@@ -26,6 +26,10 @@ use crate::session_output::OutputWatch;
 use crate::stand_in::{CLAUDE, Step, held_thinking, listed, step_from, step_of};
 use crate::supervisor_run::room_settings;
 use crate::supervisor_run::run::{NoAnswer, Reply, run_send};
+use crate::{Refusal, now_ms};
+use store::{one, run as written};
+
+const CODEX: &str = "codex";
 
 // Whether a provider's sends go through its pane program's inbox, as its declaration says.
 pub(crate) fn inbox_declared(provider: &str) -> bool {
@@ -40,6 +44,14 @@ fn login_road_declared(provider: &str) -> bool {
   harness_providers::provider(provider)
     .and_then(|declared| declared.declared().resident.as_ref())
     .is_some_and(|resident| resident.sends == Sends::Transcript)
+}
+
+// Whether a provider's sends are its own program's, read back out of the thread's rollout, as its
+// declaration says: Codex's.
+pub(crate) fn rollout_declared(provider: &str) -> bool {
+  harness_providers::provider(provider)
+    .and_then(|declared| declared.declared().resident.as_ref())
+    .is_some_and(|resident| resident.sends == Sends::Rollout)
 }
 
 // Whether a provider's sends are Claude Code on the gateway under a member of its own road. The registry's
@@ -109,26 +121,22 @@ pub async fn road_send(
     return Err(failed(format!("{agent} names no road to go out on")));
   }
 
-  let order = supervisor.order();
   let kept_as = room_settings::supply_name(&ground.db, agent, &run.place)
     .await
     .map_err(|why| failed(why.detail))?;
-  // A supervisor's send walks the logins its supply took, its owner's otherwise.
-  let ask = road::Ask::of(road::Row::Supervisor(agent), "chat", &order).carrying(crate::supply::carrying(
-    crate::supply::chosen_for(&ground.roots.data, &kept_as).as_ref(),
-    crate::control::claude_accounts::Carrying::of_owner(supervisor.owner_account, None),
-  ));
-  let resolution = match on {
-    Some(_) => None,
-    None => Some(road::resolve(ground, &ask).await.map_err(failed)?),
-  };
-  let taken = match (on, &resolution) {
-    (Some(on), _) => on,
-    (None, Some(resolution)) => match resolution.road() {
-      Some(taken) => taken,
-      None => return Err(failed(resolution.sentence())),
-    },
-    (None, None) => return Err(failed(format!("{agent} names no road to go out on"))),
+  let taken = match on.cloned().or_else(|| road::supplied_supervisor_road(agent)) {
+    Some(road) => road,
+    None => {
+      let order = supervisor.order();
+      // A supervisor's send walks the logins its supply took, its owner's otherwise.
+      let ask =
+        road::Ask::of(road::Row::Supervisor(agent), "chat", &order).carrying(crate::supply::carrying(
+          crate::supply::chosen_for(&ground.roots.data, &kept_as).as_ref(),
+          crate::control::claude_accounts::Carrying::of_owner(supervisor.owner_account, None),
+        ));
+      let resolution = road::resolve(ground, &ask).await.map_err(failed)?;
+      resolution.road().cloned().ok_or_else(|| failed(resolution.sentence()))?
+    }
   };
 
   if stopped(ground, log).await {
@@ -153,12 +161,18 @@ pub async fn road_send(
   });
   let step = match entry {
     Some(entry) => step_from(ground, &machine, key, &taken.provider, entry, &run.reasoning).await,
-    None => road_step(ground, &machine, key, taken, &run.reasoning, None).await,
+    None => road_step(ground, &machine, key, &taken, &run.reasoning, None).await,
   }
   .map_err(failed)?;
   let outcome = match taken.provider.as_str() {
     name if inbox_declared(name) => {
       crate::on_heap(|| inbox_road(ground, &machine, run, &step, log, answers, began, shown)).await?
+    }
+    name if rollout_declared(name) => {
+      crate::on_heap(|| {
+        codex_road(ground, &machine, run, &step, taken.account.clone(), log, answers, began, shown)
+      })
+      .await?
     }
     name if member_declared(name) => {
       crate::on_heap(|| member_road(ground, &machine, run, &step, name, log, answers, began, shown)).await?
@@ -238,6 +252,9 @@ pub async fn job_send_on(
     }
     name if inbox_declared(name) => {
       inbox_road(ground, &machine, run, &step, log, &[], began, shown).await?
+    }
+    name if rollout_declared(name) => {
+      codex_road(ground, &machine, run, &step, taken.account.clone(), log, &[], began, shown).await?
     }
     name if member_declared(name) => {
       member_road(ground, &machine, run, &step, name, log, &[], began, shown).await?
@@ -361,6 +378,11 @@ async fn carried_on(
 
       Ok(reply)
     }
+    name if rollout_declared(name) => {
+      let outcome = codex_road(ground, &machine, run, step, None, log, answers, began, shown).await?;
+
+      outcome.map_err(NoAnswer::Failed)
+    }
     name if member_declared(name) => {
       let outcome = member_road(ground, &machine, run, step, name, log, answers, began, shown).await?;
 
@@ -422,7 +444,7 @@ async fn deliver(
     Err(why) => return Ok(Err(why.detail)),
   };
   let resumed = match door {
-    Door::Codex { thread } => thread.clone(),
+    Door::Codex { thread, .. } => thread.clone(),
     _ => None,
   };
 
@@ -455,6 +477,90 @@ async fn deliver(
     }
     Err(NoAnswer::Cut(why) | NoAnswer::Failed(why) | NoAnswer::Errored { error: why, .. }) => Ok(Err(why)),
   }
+}
+
+// The agent's kept Codex thread for the step's model and effort, where one is kept.
+async fn kept_thread(ground: &Ground, agent: &str, step: &Step) -> Result<Option<String>, Refusal> {
+  Ok(
+    one(
+      &ground.db,
+      r#"SELECT "session_id" FROM "fallback_sessions" WHERE "scope" = $1 AND "mode" = $2 AND "model" = $3 AND "effort" = $4"#,
+      vec![agent.into(), CODEX.into(), step.model.clone().into(), step.effort.clone().into()],
+    )
+    .await?
+    .and_then(|row| row.try_get::<String>("", "session_id").ok()),
+  )
+}
+
+async fn forget_thread(ground: &Ground, agent: &str, step: &Step) -> Result<(), Refusal> {
+  written(
+    &ground.db,
+    r#"DELETE FROM "fallback_sessions" WHERE "scope" = $1 AND "mode" = $2 AND "model" = $3 AND "effort" = $4"#,
+    vec![agent.into(), CODEX.into(), step.model.clone().into(), step.effort.clone().into()],
+  )
+  .await
+  .map(drop)
+  .map_err(Refusal::from)
+}
+
+// One send on the Codex road: on the agent's kept thread, or one opened afresh where Codex no longer holds
+// it; the thread that answered kept with the run it is resumed and warmed by.
+#[allow(clippy::too_many_arguments)]
+async fn codex_road(
+  ground: &Ground,
+  machine: &Machine,
+  run: &ChatRun,
+  step: &Step,
+  login: Option<String>,
+  log: &mut RunLog,
+  answers: &[i64],
+  began: i64,
+  shown: Option<OutputWatch<'_>>,
+) -> Result<Result<Reply, String>, NoAnswer> {
+  let kept = kept_thread(ground, &run.agent, step).await.map_err(refusal)?;
+  let on = |thread: Option<String>| Door::Codex {
+    thread,
+    login: login.clone(),
+  };
+  let mut outcome =
+    deliver(ground, machine, run, step, &on(kept.clone()), log, answers, began, shown).await?;
+
+  if let (Err(why), Some(_)) = (&outcome, &kept)
+    && lost_thread(why)
+  {
+    forget_thread(ground, &run.agent, step).await.map_err(refusal)?;
+    outcome = deliver(ground, machine, run, step, &on(None), log, answers, began, shown).await?;
+  }
+
+  let Ok(mut reply) = outcome else { return Ok(outcome) };
+
+  // The windows the send read are the login it went out on (docs/usage-windows.md, 「Where readings come
+  // from」), which the walk chose before the send.
+  reply.account = login;
+
+  let stored = run.stand_in(&step.model, &step.effort, "input", true).stored();
+
+  written(
+    &ground.db,
+    r#"INSERT INTO "fallback_sessions" ("scope", "key", "mode", "model", "effort", "session_id", "last_reply_at", "run_json")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT ("scope", "mode", "model", "effort") DO UPDATE SET "key" = excluded."key", "session_id" = excluded."session_id",
+         "last_reply_at" = excluded."last_reply_at", "run_json" = excluded."run_json""#,
+    vec![
+      run.agent.clone().into(),
+      run.agent.clone().into(),
+      CODEX.into(),
+      step.model.clone().into(),
+      step.effort.clone().into(),
+      reply.session_id.clone().into(),
+      (now_ms() / 1000).into(),
+      stored.into(),
+    ],
+  )
+  .await
+  .map_err(|why| refusal(why.into()))?;
+
+  Ok(Ok(reply))
 }
 
 // One send on a provider's inbox road, through the pane program on the dsh session it keeps.
@@ -628,7 +734,7 @@ async fn claude_road(
 ) -> Result<Result<Reply, String>, NoAnswer> {
   let place = Place::of(&ground.roots.data, &run.place);
   let on_node = matches!(Runs::of_place(&ground.roots.data, &place.path), Runs::OnNode { .. });
-  let login = match walked_login_for(ground, &run.agent, &run.place, on_node).await {
+  let login = match walked_login_for(ground, CLAUDE, &run.agent, &run.place, on_node).await {
     Ok(login) => login,
     Err(why) => return Ok(Err(why.detail)),
   };

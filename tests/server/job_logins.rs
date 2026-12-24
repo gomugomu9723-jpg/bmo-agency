@@ -34,6 +34,7 @@ fn codex_entry(account: Option<&str>) -> Entry {
     thinking_budget: None,
     answer_tokens: None,
     advisor: None,
+    subagent_model: None,
   }
 }
 

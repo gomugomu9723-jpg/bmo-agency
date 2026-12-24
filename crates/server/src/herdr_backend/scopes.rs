@@ -174,7 +174,8 @@ pub struct ApartOpens {
 /// later run of that key resumes; a send naming a session goes on that one alone, taking none of the keeps;
 /// `auto`, or none, goes on the session the start named, else the valid one kept for the role at its folder
 /// on this provider and model, unless the start opened fresh — a job's first send, which the job's later
-/// sends continue.
+/// sends continue. `account` is the login the send goes out on, where its provider holds logins: a session
+/// belongs to the login it was opened under, so one account's session is never resumed under another's.
 pub async fn apart_opens(
   ground: &Ground,
   session: &SessionId,
@@ -182,6 +183,7 @@ pub async fn apart_opens(
   apart: &Apart,
   work: &WorkParts,
   composed: &crate::lines::role::RoleLine,
+  account: Option<String>,
 ) -> ApartOpens {
   let goes =
     crate::apart_sessions::goes(&work.resume, apart.resume.clone(), apart.resume_else.clone(), apart.fresh);
@@ -195,7 +197,9 @@ pub async fn apart_opens(
       provider: apart.provider.clone(),
       model: apart.model.clone(),
       effort: composed.effort.clone(),
-      account: None,
+      // A session belongs to the login it was opened under, so one account's session is never resumed under
+      // another's (docs/cache-fallback.md, 「A provider that holds logins」).
+      account,
       command: crate::apart_sessions::key_of(
         composed.line,
         &composed.cwd,

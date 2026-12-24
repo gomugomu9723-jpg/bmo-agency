@@ -7,7 +7,7 @@
 //! the login the walk offers the supervisor, as every Claude run is.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_host::place::ResidentCommand;
 use harness_machine::supervisor_prompt;
@@ -163,15 +163,17 @@ pub fn generation_run(values: &IndexMap<String, Value>) -> (Option<i64>, IndexMa
 /// The login the walk offers an agent now on Claude Code's own road, none where it carries no login of the
 /// deployment's, and the refusal where every login it carries is closed.
 pub async fn walked_login(ground: &Ground, agent: &str) -> Result<Option<Account>, Refusal> {
-  walked_login_for(ground, agent, agent, false).await
+  walked_login_for(ground, crate::supply::CLAUDE_CODE, agent, agent, false).await
 }
 
-/// The login the walk offers an agent now on Claude Code's own road for a program standing here or, where
+/// The login the walk offers an agent now on `provider`'s own road for a program standing here or, where
 /// `on_node`, on a node, which takes only a login that runs there, since an endpoint account's key stays on
 /// this machine; none where the road carries no login of the deployment's, and the refusal where every login
-/// it carries is closed.
+/// it carries is closed. Only the roads of that provider are read, so a row holding roads of two providers
+/// that hold logins is offered each one's own.
 pub(crate) async fn walked_login_for(
   ground: &Ground,
+  provider: &str,
   agent: &str,
   place: &str,
   on_node: bool,
@@ -191,7 +193,10 @@ pub(crate) async fn walked_login_for(
     .map_err(|why| fault(why.detail))?;
   let carrying =
     crate::supply::carrying(crate::supply::chosen_for(&ground.roots.data, &kept_as).as_ref(), owner);
-  let roads = road_accounts(ground, &run_agent, place).await?;
+  let roads = match crate::road::supplied_supervisor_road(&run_agent) {
+    Some(road) if road.provider == provider => vec![road.account],
+    _ => road_accounts(ground, provider, &run_agent, place).await?,
+  };
 
   // A row whose roads name their accounts goes out on the first login its roads offer that answers, in its list's
   // order: a road naming an account offers that account, and one naming none, in its own place in the list, the
@@ -199,16 +204,17 @@ pub(crate) async fn walked_login_for(
   if roads.iter().any(Option::is_some) {
     let judging = claude_accounts::Judging::of(ground);
     // A road naming a login offers it only to a run that may go out on it (docs/supply.md, 「Who owns a login」).
-    let usable = claude_accounts::usable_named(judging, carrying)
+    let usable = claude_accounts::usable_named(judging, provider, carrying)
       .await
       .map_err(|refused| fault(refused.error))?;
 
     for road in &roads {
       let offered = match road {
-        Some(account) => claude_accounts::walk_named(judging, std::slice::from_ref(account), None)
-          .await
-          .map(|named| named.into_iter().filter(|login| usable.contains(&login.id)).collect()),
-        None => claude_accounts::walk_for_user(judging, carrying, None).await,
+        Some(account) => {
+          { claude_accounts::walk_named(judging, provider, std::slice::from_ref(account), None).await }
+            .map(|named| named.into_iter().filter(|login| usable.contains(&login.id)).collect())
+        }
+        None => claude_accounts::walk_for_provider(judging, provider, carrying, None).await,
       }
       .map_err(|refused| fault(refused.error))?;
 
@@ -217,25 +223,64 @@ pub(crate) async fn walked_login_for(
       }
     }
 
-    return Err(fault(format!("{agent}: no Claude login its roads name answers now")));
+    return Err(fault(format!("{agent}: no {provider} login its roads name answers now")));
   }
 
-  let login = claude_accounts::walk_for_user(claude_accounts::Judging::of(ground), carrying, None)
-    .await
-    .map_err(|refused| fault(refused.error))?
-    .into_iter()
-    .find(|login| !on_node || login.runs_on_nodes());
+  let login =
+    claude_accounts::walk_for_provider(claude_accounts::Judging::of(ground), provider, carrying, None)
+      .await
+      .map_err(|refused| fault(refused.error))?
+      .into_iter()
+      .find(|login| !on_node || login.runs_on_nodes());
 
   if login.is_none()
-    && !claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), carrying)
+    && !claude_accounts::carried_for_user(claude_accounts::Judging::of(ground), provider, carrying)
       .await
       .map_err(|refused| fault(refused.error))?
       .is_empty()
   {
-    return Err(fault(format!("{agent}: no Claude login answers now")));
+    return Err(fault(format!("{agent}: no {provider} login answers now")));
   }
 
   Ok(login)
+}
+
+/// The login a turn in a place of its own goes out on, where its provider holds logins and carries one turn
+/// on one of them: the first of the accounts its road named that is open, since the road judgement named them
+/// in the order the run walks them, and the login the walk offers its agent where its road named none, as such
+/// a road takes the accounts its supply orders (docs/cache-fallback.md, 「A run goes out on one road's
+/// account」). None for a provider that holds no logins of agency's, none while no account of one is
+/// registered, whose runs go out on the login the machine itself holds, and none for a provider whose run
+/// walks its own accounts inside its turn, which is handed them there; the refusal where its road's own
+/// accounts are all closed, which no run of a registered provider falls back from.
+pub async fn turn_login(
+  ground: &Ground,
+  provider: &str,
+  agent: &str,
+  named: &[String],
+  model: &str,
+  on_node: bool,
+) -> Result<Option<Account>, Refusal> {
+  let holds = harness_providers::provider(provider)
+    .is_some_and(|held| held.holds_logins() && !held.walks_accounts_in_turn());
+
+  if !holds {
+    return Ok(None);
+  }
+
+  if named.is_empty() {
+    return walked_login_for(ground, provider, agent, agent, on_node).await;
+  }
+
+  let judging = claude_accounts::Judging::of(ground);
+  let open = claude_accounts::walk_named(judging, provider, named, Some(model))
+    .await
+    .map_err(|refused| fault(refused.error))?;
+
+  match open.into_iter().find(|login| !on_node || login.runs_on_nodes()) {
+    Some(login) => Ok(Some(login)),
+    None => Err(fault(format!("{agent}: no {provider} login its road names answers now"))),
+  }
 }
 
 // The agent a run's login is walked for: a role's session runs as the seat of the slot it was started on, or the
@@ -258,7 +303,12 @@ async fn run_agent_of(ground: &Ground, agent: &str) -> String {
 
 // The accounts a supervisor's or an agent's roads on Claude Code name, in its list's order, a road naming none
 // standing as none in its place; each once.
-async fn road_accounts(ground: &Ground, agent: &str, place: &str) -> Result<Vec<Option<String>>, Refusal> {
+async fn road_accounts(
+  ground: &Ground,
+  provider: &str,
+  agent: &str,
+  place: &str,
+) -> Result<Vec<Option<String>>, Refusal> {
   let supervisor = room_settings::supervisor_at(ground, agent, place)
     .await
     .map_err(|why| fault(why.detail))?;
@@ -272,7 +322,7 @@ async fn road_accounts(ground: &Ground, agent: &str, place: &str) -> Result<Vec<
 
   let accounts = roads
     .into_iter()
-    .filter(|road| road.provider == "claude-code")
+    .filter(|road| road.provider == provider)
     .map(|road| road.account)
     .fold(Vec::new(), |mut named, account| {
       if !named.contains(&account) {
@@ -434,13 +484,62 @@ pub async fn compose(
     });
   }
 
+  // Codex stands its own screen on the thread the send resumes, with the chat line's words as its
+  // configuration: a harness of its own, told its tools by a shown and an allowed list rather than by a
+  // permission mode (docs/launch-lines.md, 「A program that is a harness of its own is told its tools another
+  // way」).
+  if crate::chat_stand_in::rollout_declared(send.provider) {
+    if limits.kept().is_some() {
+      return Err(fault(format!(
+        "{} holds a tool limit, so its sends go out on Claude Code alone and never on a harness of its own.",
+        send.agent
+      )));
+    }
+
+    let mut env = ground.env().clone();
+
+    env.extend(own);
+    env.extend(variables.iter().map(|(name, value)| ((*name).to_owned(), value.clone())));
+
+    let thread = send.resume.map(|(session, _)| session);
+    let shape = super::codex::Shape::of_line(
+      LINE,
+      send.model,
+      &effort,
+      thinking,
+      &cwd,
+      Some(system.clone()),
+      Some(mcp.clone()),
+      &CHAT_LINE.tools.shown,
+      &CHAT_LINE.tools.shown,
+    );
+    let login = walked_login_for(ground, send.provider, send.agent, send.place, false).await?;
+    let home = login.as_ref().and_then(|login| login.credential.own_home()).map(Path::to_path_buf);
+    let command = super::codex::resident_command_of(&shape, thread, &env, home.as_deref())?;
+
+    return Ok(ComposedSend {
+      system_path: system,
+      command,
+      session: thread.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+      prompt: send.prompt.to_owned(),
+      model: send.model.to_owned(),
+      effort: (!effort.is_empty()).then(|| effort.clone()),
+      placement: None,
+      window: None,
+      account: login.map(|login| login.id),
+      began: send.began,
+      run_env: Some(env),
+      given: Some(serde_json::json!({ "prompt": send.prompt })),
+    });
+  }
+
   let gateway =
     super::standing::gateway_model(ground, machine, send.provider, send.model, send.card).await?;
   // On Claude Code's own road the program goes out on the login the walk offers the supervisor now, as every
   // Claude run does, and never on one that cannot answer: where none answers, the send is not run.
   let login = match gateway {
     Some(_) => None,
-    None => walked_login_for(ground, send.agent, send.place, false).await?,
+    None => walked_login_for(ground, crate::supply::CLAUDE_CODE, send.agent, send.place, false).await?,
   };
   // A program asked to resume a session it keeps no record of ends before it reads a word: such a session
   // is refused in the program's own words, which the send reads as a session gone and opens a new one

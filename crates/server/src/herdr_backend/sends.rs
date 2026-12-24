@@ -637,7 +637,11 @@ impl HerdrSessions {
     // another, so the program holding the session writes the note (docs/sessions.md, 「A restart hands the session
     // over」).
     let handoff_road = if handoff { answered_road(ground, lane).await } else { None };
-    let handoff_model = handoff_road.as_ref().map(|road| road.model.as_str());
+    // A send the supervisor's supply walk carried to a Claude Code road past its first goes out on that road's
+    // model, as a handoff goes out on the road it hands over from.
+    let supplied_claude = crate::road::supplied_supervisor_road(agent)
+      .filter(|road| !handoff && road.provider == CHAT_PROVIDER);
+    let carried_model = handoff_road.as_ref().or(supplied_claude.as_ref()).map(|road| road.model.as_str());
 
     // A reset the owner asked of the supervisor's one session closes it before this send opens a new one,
     // and the session is asked for its handoff while agency still names it, as before any fresh session
@@ -692,7 +696,7 @@ impl HerdrSessions {
     let line_run = match crate::lines::chat::chat_run(
       ground,
       &ground.machine(),
-      &launch_on(agent, &place, &session, room, context, road_resume, handoff_model, None),
+      &launch_on(agent, &place, &session, room, context, road_resume, carried_model, None),
       prompt,
       false,
     )
@@ -736,11 +740,11 @@ impl HerdrSessions {
       Ok(Some(reply)) => Ok(reply),
       Err(no) => Err(no),
       Ok(None) => {
-        let walked = match handoff_model {
+        let walked = match carried_model {
           Some(_) => None,
           None => live::walked_past_first(ground, agent, &place).await?,
         };
-        let claude_model = handoff_model.or(walked.as_deref());
+        let claude_model = carried_model.or(walked.as_deref());
 
         // A fresh session in place of one the agent's program still stands on asks for its handoff first.
         if !moved {
@@ -1298,8 +1302,31 @@ impl HerdrSessions {
       .unwrap_or_else(|poisoned| poisoned.into_inner())
       .insert(session.clone(), prefix);
 
+    // The login the send goes out on, where its provider holds logins: the run stands under that login's own
+    // home, its windows are kept under it, and the session it keeps is that login's (docs/cache-fallback.md,
+    // 「A run goes out on one road's account」).
+    let login = crate::lines::pieces::turn_login(
+      ground,
+      &apart.provider,
+      agent,
+      &work.accounts,
+      &apart.model,
+      placed.node.is_some(),
+    )
+    .await
+    .map_err(|why| refused(why.detail))?
+    .map(|login| login.id);
+
+    if let Some(login) = &login {
+      self
+        .logins
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(session.clone(), login.clone());
+    }
+
     // Where the send goes: its own word about its session, else the start's naming and the role's keeps.
-    let opens = apart_opens(ground, session, role, apart, work, &composed).await;
+    let opens = apart_opens(ground, session, role, apart, work, &composed, login.clone()).await;
     let chat_run = composed.run(crate::lines::role::Sent {
       place: place.clone(),
       model: apart.model.clone(),
@@ -1324,7 +1351,7 @@ impl HerdrSessions {
     let taken = crate::road::Road {
       provider: apart.provider.clone(),
       model: apart.model.clone(),
-      account: None,
+      account: login,
     };
     let opened_at = now_ms();
     let supervisor = apart.asked_by.as_deref();

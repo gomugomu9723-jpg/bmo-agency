@@ -1020,7 +1020,7 @@ pub async fn compose_prepared(
   began: i64,
 ) -> Result<ComposedSend, Refusal> {
   let trees = Trees::of(ground);
-  let login = walked_login_for(ground, &run.agent, &run.place, false).await?;
+  let login = walked_login_for(ground, crate::supply::CLAUDE_CODE, &run.agent, &run.place, false).await?;
   let home = match login.as_ref().and_then(|login| login.credential.own_home()) {
     Some(home) => home.to_path_buf(),
     None => ClaudeCode::machine_config_dir(machine),
