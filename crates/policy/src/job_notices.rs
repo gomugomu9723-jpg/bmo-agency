@@ -23,11 +23,8 @@ pub struct JobNotices {
   pub agent_order: String,
   /// An item whose `role` label names no role agency holds: `{item}`, `{label}` and `{roles}`.
   pub role_order: String,
-  /// An open item whose model no agent of its role runs: `{item}`, `{model}`, `{role}` and `{agents}`.
+  /// An open item whose model no agent its launch may take runs: `{item}`, `{model}`, `{role}` and `{agents}`.
   pub no_candidate_order: String,
-  /// An item whose launch found agents of its role on its model and none it may take: `{item}`,
-  /// `{model}`, `{role}`, `{untaken}` and `{agents}`.
-  pub no_candidate_untaken_order: String,
   /// An item moved while its job runs: `{item}`, `{state}`, `{merged}`, `{job}` and `{worker}`.
   pub moved_order: String,
   /// An item closed by somebody else: `{item}`.
@@ -47,10 +44,8 @@ pub struct JobNotices {
   /// An item whose paused queue gives leases again: `{item}` and `{queue}`.
   pub resumed_order: String,
   /// Two items at work changing the same files in one repository: `{item}`, `{other}`, `{repository}`, `{files}`
-  /// and `{clash}`, `overlap_clash` or `overlap_no_clash`.
+  /// and `{clash}`, the files git cannot merge.
   pub overlap_order: String,
-  /// What `{clash}` says where git merges the two branches cleanly.
-  pub overlap_no_clash: String,
   /// What `{clash}` says of the files git cannot merge: `{files}`.
   pub overlap_clash: String,
   /// A registration's change: `{name}`, `{was}`, `{now}` and `{agents}`.
@@ -83,6 +78,10 @@ pub struct JobNotices {
   /// An item whose closes merged commits that wait for their repositories' batch deployments: `{item}` and
   /// `{merged}`, each waiting commit as `merged_commit` gives it.
   pub deploy_order: String,
+  /// The line of a job's end carrying the merge: `{done}`, the end's own line, and `{merged}`.
+  pub done_merged: String,
+  /// How long a commit's notice is held while a job is at work on its item, in seconds.
+  pub deploy_hold_seconds: u64,
   /// A deployment that ended without going live: `{repository}`, `{commit}`, `{stage}`, `{reason}` and
   /// `{items}`.
   pub deploy_failed_order: String,
@@ -114,8 +113,6 @@ pub struct JobNotices {
   /// A deployment that laid nothing down, the commit live already containing its own: the same marks and
   /// `{live}`, the commit live.
   pub deploy_unchanged_order: String,
-  /// A deployment first seen running: the same marks.
-  pub deploy_started_order: String,
   /// What a notice of an item's job adds where the orderer keeps memories about the item: `{item}` and
   /// `{memories}`, each as `after_work_memory` gives it.
   pub after_work_order: String,
@@ -152,6 +149,8 @@ pub struct JobNotices {
   pub waiting_order: String,
   /// How long after it was last told a job still waiting is told again, in seconds.
   pub wait_retell_seconds: i64,
+  /// The longest gap between two tellings of a wait, in seconds.
+  pub wait_retell_cap_seconds: i64,
   /// How long a job waits before the owner is told of it as well, in seconds.
   pub wait_raise_seconds: i64,
   /// A wait told again: `{item}`, `{minutes}` and `{why}`.
@@ -182,6 +181,9 @@ pub struct JobNotices {
   pub starting_unsaid: String,
   /// An ended job's item still leased: `{item}` and `{lease}`.
   pub close_order: String,
+  /// How long an ended job's item stays leased with no commit waiting for a deployment before it is told, in
+  /// seconds.
+  pub close_wait_seconds: u64,
   /// A job's send that has made no progress for its stall span: `{item}`, `{minutes}`, `{since}` and
   /// `{waiting}`, what it waits on.
   pub stalled_order: String,
@@ -215,11 +217,11 @@ pub struct JobNotices {
   pub failed_order: String,
   /// How often agency's sender sends the notices due, in seconds.
   pub send_seconds: u64,
-  /// How often a notice told once and held for its delivery has its instruction's state asked, in seconds.
+  /// How often a notice held for its delivery has its instruction's state asked, in seconds.
   pub confirm_seconds: u64,
-  /// How many times a notice the receiver let go without a send carrying it is told again.
+  /// How many times a notice told once that the receiver let go without a send carrying it is told again.
   pub resend_most: i64,
-  /// How long a notice told once is held for its delivery at most, in seconds.
+  /// How long a notice is held for its delivery at most, in seconds.
   pub confirm_most_seconds: i64,
   /// The wait after a notice's first failed try, in seconds, doubled after each try that fails after it.
   pub retry_first_seconds: u64,
@@ -232,6 +234,14 @@ pub struct JobNotices {
   /// How long after a job's end, a check of its review coming due or its wait beginning, the sender waits before
   /// it owes a notice of it not yet owed itself, in seconds.
   pub owe_grace_seconds: u64,
+  /// The watch on memory recall: how often it reads, how long it waits for the brain's answer, how many cut
+  /// step recalls of one pass make the state `cut`, and what its notice says.
+  pub recall_watch_seconds: u64,
+  pub recall_answer_seconds: u64,
+  pub recall_cut_lines: usize,
+  pub recall_order: String,
+  pub recall_figures: String,
+  pub recall_cuts: String,
 }
 
 crate::part!(pub JOB_NOTICES: JobNotices = "job-notices.toml");
@@ -296,6 +306,10 @@ pub struct WaitingWhy {
   pub no_candidate: String,
   /// No seat of its queue could take it: `{queue}` and `{role}`.
   pub no_seat: String,
+  /// The item is no account's, so no seat asks for it.
+  pub no_account: String,
+  /// The agent a job's send asks for is at another job: `{role}`, `{agent}` and `{item}`.
+  pub agent_at_job: String,
   /// No checkout it may go to is free: `{assignee}`.
   pub no_checkout: String,
   /// Every agent that could take it is busy: `{agents}`.
@@ -304,6 +318,10 @@ pub struct WaitingWhy {
   pub agents_unusable: String,
   /// Every seat that could take it is at rest: `{agents}`.
   pub agents_resting: String,
+  /// Every seat that could take it rests for its provider's peak hours: `{agents}`.
+  pub agents_peak_resting: String,
+  /// Why a free agent resting for peak hours keeps its own reason row: `{until}`.
+  pub peak_rest: String,
   /// One agent that cannot be used, as `{agents}` lists it: `{agent}` and `{why}`.
   pub unusable_named: String,
   /// Why a free agent at rest keeps its own reason row.

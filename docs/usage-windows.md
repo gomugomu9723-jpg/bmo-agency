@@ -22,6 +22,11 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
 - **A reading replaces its slot's whole set** in one transaction: every window the slot held goes, and
   the windows read are written with the moment they were seen. A window an answer did not state is
   gone from the slot rather than kept from an older reading.
+- **Within one window a reading never lowers what is kept:** a window the reading states, kept short of
+  full, its reset still ahead and the reading's no more than an hour later, keeps the higher of the two
+  fractions. A full window, one whose reset has passed, one with no reset named, one whose reading names a
+  reset more than an hour later and one seen at or before the account's unread mark are written as read.
+  Writers of one slot take turns.
 - **The windows stand in the store** (`docs/store.md`), so a restart reads the last reading of every
   slot rather than nothing.
 
@@ -41,6 +46,8 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
 - **A reader on a clock.** Each provider whose windows can be asked outside a send has a reader, and
   each reader declares its own provider, how often it passes and how long its reading stands. A pass
   never runs beside itself.
+- **The two sources, and the sessions running at once on one login, disagree by the age of their
+  readings;** the rule that a reading never lowers a window (「A window and its slot」) settles them.
 
 ## The Claude account reader
 
@@ -63,10 +70,13 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   full window while it is on, its spending limit not reached and less than all of that limit used. A
   reading that finds them paying keeps its moment under the account, and one that finds them off or spent
   takes it away.
-- **It passes every minute, and a reading stands for thirty passes,** thirty minutes: long enough to
+- **It passes every five minutes, and a reading stands for six passes,** thirty minutes: long enough to
   ride out a passing failure of the endpoint, short enough that a full window that names no reset, a
-  quota that may have come back unread, stops closing its login. A full window that names its reset
-  closes its login until that reset however old its reading is (「What reads the windows」).
+  quota that may have come back unread, stops closing its login. The endpoint refuses a machine that asks
+  each account every minute, pausing it for up to an hour, which would leave a quota given back early
+  unread. A full window that names its reset closes its login until that reset however old its reading is,
+  and a newer reading short of full opens it, as it opens a limit's rest written before it
+  (「What reads the windows」).
 - **It never asks faster than the endpoint accepts.** An account the endpoint refuses for asking too
   often, an HTTP 429, is not asked again until the moment the refusal names in its `Retry-After`, or for
   five minutes where it names none; the passes in between leave its last reading as it stands and say
@@ -199,7 +209,8 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   the login only where a window of its own reads full, until that window resets; one model's
   limit rests that model on the login until the soonest reset any of its windows names. Where no window
   names one, the next reading decides: a model's rest written then holds until a reading of its login is
-  seen after it, no longer than a reading stands.
+  seen after it, no longer than a reading stands. A login's limit rest is lifted early by a reading of the
+  login seen after it that stands and finds no window full, or its credits paying.
 - **The road judgement** reads every window of a provider's slots for what the provider has left
   (「What reads a provider's quota」 below).
 - **The fallback's view and the quota source** read each slot's two headline windows (`docs/api.md`,

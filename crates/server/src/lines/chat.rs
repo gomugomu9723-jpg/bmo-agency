@@ -22,13 +22,14 @@ use agent_host::place::ResidentCommand;
 use harness_machine::supervisor_prompt::Layers;
 use harness_providers::claude_code::ClaudeCode;
 use policy::run_lines::RUN_LINES;
+use policy::supervisors::SUPERVISORS;
 
 use super::claude::{Command, Runs, Session, command_env, handed, line_environment};
 use super::codex::{Shape, codex_home, resident_command_of};
 use super::dsh::Composed;
 use super::openrouter::resident_command;
 use super::ordered::Ordered;
-use super::pieces::{ComposedSend, LOST_SESSION, Window, walked_login};
+use super::pieces::{ComposedSend, LOST_SESSION, Window, walked_login_for};
 use super::place::{Holds, PLACE_VARIABLE, Place, is_run_variable, read_settings, write_place_settings};
 use super::standing::{GatewayModel, OnGateway, gateway_command, status_root};
 use super::token::{self, facts};
@@ -44,6 +45,7 @@ use crate::run_log::RunLog;
 use crate::run_log::lines::Line;
 use crate::stand_in::Step;
 use crate::supervisor_limits::Limits;
+use crate::supervisor_run::room_settings;
 use crate::verbs::CONTROL_TOKEN;
 
 /// The line the deployment's chat goes out on.
@@ -82,6 +84,8 @@ pub struct ChatLaunch<'a> {
   /// The key of the place the program stands in: the agent's name for its main program, a room's own key for a
   /// room that keeps a program of its own (docs/supervisors.md, 「A room with a program of its own」).
   pub place: &'a str,
+  /// The id the send's session goes by across the boundary.
+  pub session: &'a str,
   pub chat_id: i64,
   pub room: RoomContext,
   pub via: Option<&'a str>,
@@ -114,6 +118,9 @@ pub struct ChatRun {
   pub thinking: bool,
   /// The most its thinking may spend, where its road names a budget; none for the program's own.
   pub thinking_budget: Option<i64>,
+  /// The model a role's run's subagents run on, where its road names one, which Claude Code on its own road
+  /// is handed (docs/provider-order.md, 「The subagent model」).
+  pub subagent_model: Option<String>,
   /// The model the program may consult, where the supervisor's road on Claude Code names one
   /// (docs/provider-order.md, 「The advisor」).
   pub advisor: Option<String>,
@@ -312,7 +319,7 @@ pub struct SystemParts {
   pub discipline: Option<String>,
   pub tool_discipline: Option<String>,
   pub servers: Vec<String>,
-  /// The tool host's entries shown by name beside the line's own, where the program stands on a node
+  /// The tool host's entries shown by name beside the line's own: a live talk's, and where the program stands on a node
   /// (docs/person-nodes.md, 「A supervisor's tools on a node」).
   pub hosted_shown: Vec<String>,
   /// The owner's texts of the chat's own documents, which stand in place of their files where kept.
@@ -375,6 +382,7 @@ impl SystemParts {
     parts.extend(self.above.clone());
     parts.push(system);
     parts.extend(self.layers.personal.of(&self.agent));
+    parts.extend(self.layers.project.clone());
 
     // The gate's reading of the brain stands last, under its own heading.
     Ok(crate::peers::gate::attach(&parts.join("\n\n"), &self.reference))
@@ -685,6 +693,7 @@ pub async fn composed_system(
   ground: &Ground,
   trees: &Trees,
   agent: &str,
+  place: &str,
   cwd: Option<&str>,
   base_persona: Option<&str>,
 ) -> Result<ComposedSystem, Refusal> {
@@ -727,6 +736,9 @@ pub async fn composed_system(
   let layers = crate::prompt_layers::of(&ground.db, &crate::apps::service(ground), owner, serves_platform)
     .await
     .map_err(fault)?;
+  let layers = crate::supervisor_run::room_settings::layered(&ground.db, agent, place, layers)
+    .await
+    .map_err(|why| fault(why.detail))?;
   let limits = Limits::of(&ground.db, agent).await?;
   let owner = crate::outbox::Receiver::owner_for_prompt(ground.env()).await;
   let reference = match ground.peers.gate.reference(agent, vec![]).await {
@@ -755,7 +767,9 @@ pub async fn composed_system(
     hosted_shown: limits
       .hosted(LINE)
       .into_iter()
-      .flat_map(|hosted| hosted.shown.iter().cloned())
+      .flat_map(|hosted| &hosted.shown)
+      .chain(live_reasoning(place).map(|_| RUN_LINES.live_shown(LINE)).unwrap_or_default())
+      .cloned()
       .collect(),
   };
   // Claude Code lists its own tools to the session, every one but the line's denied list.
@@ -781,6 +795,15 @@ pub fn acting(own: &[(String, String)]) -> Vec<(String, String)> {
     .collect()
 }
 
+/// The thinking a live talk's own program goes out with, whatever its road and row name; none for any other
+/// place.
+pub(super) fn live_reasoning(place: &str) -> Option<Reasoning> {
+  crate::supervisor_run::own_rooms::live_place_room(place).map(|_| Reasoning {
+    thinking: Some(SUPERVISORS.live_thinking),
+    level: Some(SUPERVISORS.live_effort.clone()),
+  })
+}
+
 pub async fn chat_run(
   ground: &Ground,
   machine: &Machine,
@@ -790,47 +813,64 @@ pub async fn chat_run(
 ) -> Result<ChatRun, Refusal> {
   let trees = Trees::of(ground);
   let agent = launch.agent;
-  let reasoning = reasoning_of(ground, agent).await?;
+  let talk = live_reasoning(launch.place);
+  let live = talk.is_some();
+  let reasoning = match talk {
+    Some(reasoning) => reasoning,
+    None => reasoning_of(ground, agent).await?,
+  };
   let named = launch.model.map(str::trim).filter(|model| !model.is_empty());
   let mut held_thinking = None;
   let mut held_budget = None;
   let mut advisor = None;
-  let (model, effort, tier) = match named {
+  // The supervisor's one road, or, in a room that keeps settings of its own, the road of the model the caller
+  // named, so its effort and thinking go with it.
+  let kept = room_settings::at(&ground.db, agent, launch.place)
+    .await
+    .map_err(|why| fault(why.detail))?;
+  let taken = if named.is_none() || kept.is_some() {
+    room_settings::supervisor_at(ground, agent, launch.place)
+      .await
+      .map_err(|why| fault(why.detail))?
+      .and_then(|held| held.roads().into_iter().find(|road| named.is_none_or(|model| road.model == model)))
+  } else {
+    None
+  };
+  let (model, effort, tier) = match (named, taken) {
     // A model the caller named belongs to the provider it named beside it, which this line does not
     // know; its agent's own level is the whole of what the chat line hands it.
-    Some(model) => (model.to_owned(), reasoning.level.clone().unwrap_or_default(), None),
-    // The supervisor's one road: on Claude Code its effort is read as Claude Code takes it; on another provider
-    // the road's own program carries the send, and the run only carries the road's model and effort.
-    None => {
-      let road = crate::supervisors::named(&ground.db, agent)
-        .await
-        .map_err(|why| fault(why.detail))?
-        .and_then(|held| held.road())
-        .ok_or_else(|| fault(format!("{agent} names no road to go out on")))?;
+    (Some(model), None) => (model.to_owned(), reasoning.level.clone().unwrap_or_default(), None),
+    // The road the send goes out on: on Claude Code its effort is read as Claude Code takes it; on another
+    // provider the road's own program carries the send, and the run only carries the road's model and effort.
+    (_, Some(road)) => {
       let effort = if road.provider == CLAUDE {
         effort_of(ground, machine, CLAUDE, &road.model, road.effort.as_deref(), Some(&reasoning))
           .await?
           .unwrap_or_default()
       } else {
-        road.effort.clone().or_else(|| reasoning.level.clone()).unwrap_or_default()
+        let held = road.effort.clone().filter(|_| !live);
+
+        held.or_else(|| reasoning.level.clone()).unwrap_or_default()
       };
 
-      held_thinking = road.thinks();
-      held_budget = road.thinking_budget;
+      held_thinking = road.thinks().filter(|_| !live);
+      held_budget = road.thinking_budget.filter(|_| !live);
       advisor = road.advisor_taken();
 
       (road.model, effort, None)
     }
+    (None, None) => return Err(fault(format!("{agent} names no road to go out on"))),
   };
   let thinking = held_thinking.or(reasoning.thinking).unwrap_or(true);
-  let composed = composed_system(ground, &trees, agent, launch.cwd, launch.base_persona).await?;
+  let composed =
+    composed_system(ground, &trees, agent, launch.place, launch.cwd, launch.base_persona).await?;
   let (system, system_hash, parts, persona) =
     (composed.system, composed.hash, composed.parts, composed.persona);
   let system_path = system_prompt_file(&trees, launch.place, &system)?;
   let limits = Limits::of(&ground.db, agent).await?;
   let own = crate::supervisors::own_variables(&ground.db, agent).await?;
   let mcp = mcp_config(ground, &trees, agent, launch.place, &limits, &acting(&own))?;
-  let plugin_dir = crate::attachments::supervisor_plugin(ground, agent).await?;
+  let plugin_dir = crate::attachments::supervisor_plugin(ground, agent, launch.place).await?;
   let mut env: BTreeMap<String, String> = ground.env().clone();
 
   for (name, value) in &CLAUDE_CODE.launch.variables {
@@ -838,11 +878,13 @@ pub async fn chat_run(
   }
 
   env.extend(own);
+  env.extend(super::agent_plugin::room_skills_variable(&trees, plugin_dir.as_deref()));
 
   // What the send is about, for what it runs to read without being told; a keepalive touch answers no room.
   if !launch.ping {
     env.insert("BMO_RUN_CHAT".to_owned(), launch.chat_id.to_string());
     env.insert("BMO_RUN_AGENT".to_owned(), agent.to_owned());
+    env.insert("BMO_RUN_SESSION".to_owned(), launch.session.to_owned());
 
     if let Some(via) = launch.via {
       env.insert("BMO_RUN_VIA".to_owned(), via.to_owned());
@@ -865,6 +907,7 @@ pub async fn chat_run(
     reasoning,
     thinking,
     thinking_budget: held_budget,
+    subagent_model: None,
     advisor,
     system_path,
     system_hash,
@@ -977,7 +1020,7 @@ pub async fn compose_prepared(
   began: i64,
 ) -> Result<ComposedSend, Refusal> {
   let trees = Trees::of(ground);
-  let login = walked_login(ground, &run.agent).await?;
+  let login = walked_login_for(ground, &run.agent, &run.place, false).await?;
   let home = match login.as_ref().and_then(|login| login.credential.own_home()) {
     Some(home) => home.to_path_buf(),
     None => ClaudeCode::machine_config_dir(machine),
@@ -1088,6 +1131,7 @@ pub fn gate_run(
     },
     thinking,
     thinking_budget: None,
+    subagent_model: None,
     system_path,
     system_hash: digest,
     system_parts: None,
@@ -1288,8 +1332,7 @@ pub struct RunReasoning<'a> {
   pub effort: Option<&'a str>,
 }
 
-/// The chat's run as a stand-in road takes it, in the fields and the order the TypeScript harness
-/// (`agents/agent`) describes a run in: what a Codex thread is kept with and a warm OpenRouter run warmed
+/// The chat's run as a stand-in road takes it, as it is described: what a Codex thread is kept with and a warm OpenRouter run warmed
 /// from, and what the deployment's loop is handed. The prompt, the session it resumes and the variables are
 /// each send's own, and are left out of what is kept.
 #[derive(Serialize)]
@@ -1607,6 +1650,9 @@ pub async fn compose_stand_in(
       // A role's run on the worker line stands on the line whole, as on Claude Code's own road: its settings
       // and their hooks, its own guard among them, and its co-workers resolved on the road's provider.
       let worker = sent_run.worker.as_deref();
+      // A step on a provider that takes no advisor carries none, whatever the run's own road names.
+      let advised =
+        harness_providers::provider(&step.provider).is_some_and(|provider| provider.takes_advisor());
       let on = OnGateway {
         agent: &sent_run.agent,
         place: &sent_run.place,
@@ -1644,7 +1690,7 @@ pub async fn compose_stand_in(
               effort: effort.to_owned(),
               thinking,
               thinking_budget: step.thinking_budget,
-              advisor: None,
+              advisor: worker.advisor.clone().filter(|_| advised),
               ..worker.clone()
             };
             let session = match &sent_run.resume {
@@ -1659,7 +1705,7 @@ pub async fn compose_stand_in(
               model: name.to_owned(),
               effort: effort.to_owned(),
               thinking,
-              advisor: None,
+              advisor: sent_run.advisor.clone().filter(|_| advised),
               ..sent_run.clone()
             };
 
@@ -1675,6 +1721,7 @@ pub async fn compose_stand_in(
       // A name the road owns, its address, its key and its model among them, is never carried over by a run.
       command.env.extend(env.into_iter().filter(|(name, _)| {
         is_run_variable(name)
+          || name == super::agent_plugin::ROOM_SKILLS_VARIABLE
           || token::RECORD_VARIABLES.contains(&name.as_str())
           || crate::supervisors::SUPERVISOR_VARIABLES.contains(&name.as_str())
       }));
@@ -1715,6 +1762,7 @@ pub async fn compose_stand_in(
       let worker = run.worker.as_deref();
       let holds = Holds {
         shell_guard: worker.is_none(),
+        max_subagents: crate::notice_settings::max_subagents(&ground.db).await,
         ..Holds::of_line(run.line)
       };
       let given = worker.map(|worker| read_settings(&worker.settings)).unwrap_or_default();
@@ -1749,6 +1797,7 @@ pub async fn compose_stand_in(
       };
       let runs = Runs::of_place(&ground.roots.data, &place.path);
       let mut handed = command_env(&run.env, login, &runs, step.thinking, step.thinking_budget)?;
+      super::claude::name_subagent_model(&mut handed, run.subagent_model.as_deref());
 
       // A role's run compacts inside a send at its seat's threshold (docs/sessions.md, 「Session compaction」).
       if let Some(threshold) = worker.and_then(|worker| worker.compact_at) {

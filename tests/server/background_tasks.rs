@@ -4,20 +4,27 @@
 //! agency carries a send there; what a task wrote is read back from the end of its file, a subagent's own record
 //! rendered as lines.
 
+use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use agency_server::background_tasks::{
-  OutputRefused, StopRefused, Want, read_output, stop_takes, stop_task,
+  Cursor, LinesRefused, OutputRefused, RecordLine, StopRefused, Want, read_lines, read_output, stop_takes,
+  stop_task,
 };
 use agency_server::door::place_run::{BackgroundLine, Launch, background_file, begin_run, read_background};
 use agency_server::door::tool_clock::task_processes;
 use agency_server::lines::place::place_of;
+use agency_server::run_log::secrets::MASKED_VALUE;
 use agency_server::watches::background_work::Task;
 use agent_host::identity::ProcessIdentity;
-use serde_json::json;
+use policy::background_work::BACKGROUND_WORK;
+use serde_json::{Value, json};
+
+use crate::support::scratch::Scratch;
+use crate::support::{relations, rows, standing};
 
 // A program of the test's own, in a process group of its own so every process it starts is taken down with it.
 struct Program {
@@ -320,4 +327,380 @@ fn a_subagent_s_output_is_its_record_rendered() {
 
   assert_eq!(last.lines, ["Read: /work/tests/slow.rs", "Agent: Look deeper."]);
   assert!(last.more);
+}
+
+// A subagent `asub` launched at 2000 whose own record holds `text`; the record's path.
+fn recorded(data: &Path, records: &Path, agent: &str, text: &str) -> PathBuf {
+  let own = records.join("session-1").join("subagents");
+  let record = own.join("agent-asub.jsonl");
+
+  std::fs::create_dir_all(&own).unwrap();
+  std::fs::write(&record, text).unwrap();
+
+  let BackgroundLine::Launched(mut launch) = launched("asub", "subagent", 2_000) else {
+    unreachable!()
+  };
+
+  launch.transcript = Some(records.join("session-1.jsonl").to_string_lossy().into_owned());
+  place_with(data, agent, std::process::id() as i32, &[BackgroundLine::Launched(launch)]);
+
+  record
+}
+
+fn jsonl(lines: &[serde_json::Value]) -> String {
+  lines.iter().map(|line| format!("{line}\n")).collect()
+}
+
+fn said(text: &str) -> serde_json::Value {
+  json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": text }] } })
+}
+
+fn called(id: &str, name: &str, input: serde_json::Value) -> serde_json::Value {
+  json!({ "type": "assistant", "message": { "content": [
+    { "type": "tool_use", "id": id, "name": name, "input": input },
+  ] } })
+}
+
+fn answered(id: &str, content: &str) -> serde_json::Value {
+  json!({ "type": "user", "message": { "content": [
+    { "type": "tool_result", "tool_use_id": id, "content": content, "is_error": false },
+  ] } })
+}
+
+fn texts(lines: &[RecordLine]) -> Vec<&str> {
+  lines.iter().map(|line| line.line.text.as_str()).collect()
+}
+
+fn ids(lines: &[RecordLine]) -> Vec<i64> {
+  lines.iter().map(|line| line.id).collect()
+}
+
+/// a subagent's record is read as the run log's lines: kinds, names, references and states, each at its record
+/// line's moment or the launch's, a tool's long text cut, and of the metadata the request alone
+#[test]
+fn a_subagent_s_record_is_read_as_log_lines() {
+  let data = tempfile::tempdir().unwrap();
+  let records = tempfile::tempdir().unwrap();
+  let long = "x".repeat(3_000);
+
+  recorded(
+    data.path(),
+    records.path(),
+    "lines-kinds",
+    &jsonl(&[
+      json!({ "type": "user", "message": { "role": "user", "content": "Find the slow test." } }),
+      json!({ "type": "assistant", "timestamp": "1970-01-01T00:00:05Z", "message": {
+        "id": "m1", "usage": { "input_tokens": 7 }, "content": [
+          { "type": "thinking", "thinking": "Timings first." },
+          { "type": "text", "text": "Looking." },
+          { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "cargo test" } },
+        ] } }),
+      answered("t1", &long),
+    ]),
+  );
+
+  let page = read_lines(data.path(), "asub", None, 500).unwrap();
+  let shape: Vec<_> = page
+    .lines
+    .iter()
+    .map(|line| {
+      let held = &line.line;
+
+      (
+        held.kind,
+        held.name.as_deref(),
+        held.reference.as_deref(),
+        held.state,
+        line.at,
+        line.truncated,
+      )
+    })
+    .collect();
+
+  assert_eq!(
+    shape,
+    [
+      ("thinking", None, None, None, 5_000, false),
+      ("text", None, None, None, 5_000, false),
+      ("tool", Some("Bash"), Some("t1"), Some("requested"), 5_000, false),
+      ("tool-result", None, Some("t1"), Some("succeeded"), 2_000, true),
+    ]
+  );
+  assert_eq!(page.lines[2].line.text, r#"{"command":"cargo test"}"#);
+  assert_eq!(page.lines[3].line.text, long[..2_000]);
+  assert_eq!(
+    page.lines[0].line.metadata.as_ref().unwrap().stringify(),
+    r#"{"request":{"id":"m1","usage":{"input_tokens":7}}}"#
+  );
+  assert!(page.lines[3].line.metadata.is_none());
+  assert!(!page.more);
+  assert_eq!(page.found.agent, "lines-kinds");
+  assert!(page.found.running);
+}
+
+/// a line's id stays as the record grows, and pages before and after an id answer as the agent log's do
+#[test]
+fn a_record_s_lines_keep_their_ids_and_page_by_them() {
+  let data = tempfile::tempdir().unwrap();
+  let records = tempfile::tempdir().unwrap();
+  let two = json!({ "type": "assistant", "message": { "content": [
+    { "type": "text", "text": "two" }, { "type": "text", "text": "three" },
+  ] } });
+  let record =
+    recorded(data.path(), records.path(), "lines-paging", &jsonl(&[said("one"), two, said("four")]));
+  let read = |cursor, limit| read_lines(data.path(), "asub", cursor, limit).unwrap();
+
+  let all = read(None, 500);
+  let first = ids(&all.lines);
+
+  assert_eq!(texts(&all.lines), ["one", "two", "three", "four"]);
+  assert!(first.is_sorted_by(|one, other| one < other), "{first:?}");
+  assert_eq!(ids(&read(None, 500).lines), first);
+
+  std::fs::OpenOptions::new()
+    .append(true)
+    .open(&record)
+    .unwrap()
+    .write_all(jsonl(&[said("five")]).as_bytes())
+    .unwrap();
+
+  assert_eq!(ids(&read(None, 500).lines)[..4], first);
+
+  let last = read(None, 2);
+
+  assert_eq!((texts(&last.lines), last.more), (vec!["four", "five"], true));
+
+  let before = read(Some(Cursor::Before(last.lines[0].id)), 2);
+
+  assert_eq!((texts(&before.lines), before.more), (vec!["two", "three"], true));
+
+  let start = read(Some(Cursor::Before(before.lines[0].id)), 2);
+
+  assert_eq!((texts(&start.lines), start.more), (vec!["one"], false));
+
+  let after = read(Some(Cursor::After(first[0])), 2);
+
+  assert_eq!((texts(&after.lines), after.more), (vec!["two", "three"], true));
+
+  let rest = read(Some(Cursor::After(after.lines[1].id)), 2);
+
+  assert_eq!((texts(&rest.lines), rest.more), (vec!["four", "five"], false));
+}
+
+/// a result of a call that read a credential file keeps nothing, on a page that starts past its call too, and so
+/// does a result whose call stands before the bytes the read reaches back over
+#[test]
+fn a_record_s_credential_result_is_blanked() {
+  let data = tempfile::tempdir().unwrap();
+  let records = tempfile::tempdir().unwrap();
+  let call = jsonl(&[called("t1", "Read", json!({ "file_path": "/work/env/service" }))]);
+  let result = jsonl(&[answered("t1", "plain-value")]);
+  let record = recorded(data.path(), records.path(), "lines-secrets", &format!("{call}{result}"));
+  let all = read_lines(data.path(), "asub", None, 500).unwrap();
+
+  assert_eq!(all.lines[1].line.text, MASKED_VALUE);
+
+  let after = read_lines(data.path(), "asub", Some(Cursor::After(all.lines[0].id)), 500).unwrap();
+
+  assert_eq!(texts(&after.lines), [MASKED_VALUE]);
+
+  // The result's line and one long text fill the bound to the byte, so the window starts past the call.
+  let bound = BACKGROUND_WORK.lines_bytes as usize;
+  let filler = "y".repeat(bound - result.len() - jsonl(&[said("")]).len());
+  let tail = format!("{result}{}", jsonl(&[said(&filler)]));
+
+  assert_eq!(tail.len(), bound);
+  std::fs::write(&record, format!("{call}{tail}")).unwrap();
+
+  let windowed = read_lines(data.path(), "asub", None, 500).unwrap();
+
+  assert_eq!(windowed.lines.len(), 2);
+  assert_eq!(windowed.lines[0].line.kind, "tool-result");
+  assert_eq!(windowed.lines[0].line.text, MASKED_VALUE);
+  assert_eq!(windowed.lines[0].id, call.len() as i64 * 1024);
+}
+
+/// a line still being written is not answered until its newline stands, and keeps the id it then has
+#[test]
+fn a_half_written_record_line_waits_for_its_end() {
+  let data = tempfile::tempdir().unwrap();
+  let records = tempfile::tempdir().unwrap();
+  let whole = jsonl(&[said("one")]);
+  let next = said("two").to_string();
+  let record = recorded(data.path(), records.path(), "lines-half", &format!("{whole}{next}"));
+
+  assert_eq!(texts(&read_lines(data.path(), "asub", None, 500).unwrap().lines), ["one"]);
+
+  std::fs::write(&record, format!("{whole}{next}\n")).unwrap();
+
+  let page = read_lines(data.path(), "asub", None, 500).unwrap();
+
+  assert_eq!(texts(&page.lines), ["one", "two"]);
+  assert_eq!(page.lines[1].id, whole.len() as i64 * 1024);
+}
+
+/// only a subagent keeps a record: a shell is refused as none, an unknown id as not found, and a subagent whose
+/// record is gone as having no output
+#[test]
+fn a_task_with_no_record_is_refused_its_lines() {
+  let data = tempfile::tempdir().unwrap();
+
+  place_with(
+    data.path(),
+    "lines-refused",
+    std::process::id() as i32,
+    &[launched("bsh", "shell", 2_000), launched("agone", "subagent", 2_000)],
+  );
+
+  let refused = |id| read_lines(data.path(), id, None, 500).err();
+
+  assert_eq!(refused("bsh"), Some(LinesRefused::NotSubagent));
+  assert_eq!(refused("agone"), Some(LinesRefused::NoOutput));
+  assert_eq!(refused("none"), Some(LinesRefused::NotFound));
+}
+
+// A read of the running server on its control token, for the account `keyed` where one is named.
+async fn get(port: u16, path: &str, keyed: Option<i64>) -> (u16, Value) {
+  let mut request = reqwest::Client::new()
+    .get(format!("http://127.0.0.1:{port}{path}"))
+    .bearer_auth("secret");
+
+  if let Some(account) = keyed {
+    request = request.header("owner-key", account.to_string());
+  }
+
+  let answer = request.send().await.unwrap();
+
+  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
+}
+
+/// the lines route answers a subagent's record as a page of the agent log, under the ledger's run of its launch,
+/// to the service and to whoever reaches the agent, and refuses any other task or query by its code
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lines_route_answers_a_subagent_s_record_as_log_lines() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let records = tempfile::tempdir().unwrap();
+  let data = home.path().join("data");
+  let own = records.path().join("session-1").join("subagents");
+  let program = with_tasks(records.path(), &["bsh"]);
+  let subagent = |task: &str, run: Option<&str>| {
+    let BackgroundLine::Launched(mut launch) = launched(task, "subagent", 2_000) else {
+      unreachable!()
+    };
+
+    launch.run = run.map(str::to_owned);
+    launch.transcript = Some(records.path().join("session-1.jsonl").to_string_lossy().into_owned());
+    BackgroundLine::Launched(launch)
+  };
+
+  std::fs::create_dir_all(&own).unwrap();
+
+  for task in ["asub", "afree"] {
+    let record =
+      jsonl(&[called("t1", "Bash", json!({ "command": "cargo test" })), answered("t1", "passed")]);
+
+    std::fs::write(own.join(format!("agent-{task}.jsonl")), record).unwrap();
+  }
+
+  place_with(
+    &data,
+    "lines-route",
+    program.pid,
+    &[
+      subagent("asub", Some("unit-r")),
+      subagent("afree", None),
+      launched("bsh", "shell", 2_000),
+    ],
+  );
+  rows::supervisor(scratch.db(), "lines-route", &[("owner_account", 5i64.into())]).await;
+  scratch
+    .run(
+      r#"INSERT INTO "runs" ("id", "agent", "chat_id", "work_unit", "depth", "started_at", "message_id", "round")
+         VALUES (31, 'lines-route', -500, 'unit-r', 0, 1000, 77, 'round-1')"#,
+      vec![],
+    )
+    .await;
+
+  let account = relations::Stub::serving(scratch.db(), "chain-token", axum::Router::new()).await;
+
+  account.name_to(&data);
+
+  let server = standing::stand_server(home.path(), &data, &scratch.address(), "secret");
+  let port = server.port;
+  let (status, page) = get(port, "/background-work/asub/lines", None).await;
+
+  assert_eq!(status, 200, "{page}");
+  assert_eq!((&page["hasMore"], &page["hasOlder"]), (&json!(false), &json!(false)));
+
+  let lines = page["items"].as_array().unwrap();
+  let first = lines[0]["id"].as_i64().unwrap();
+
+  assert_eq!(
+    lines[0],
+    json!({
+      "id": first, "runId": 31, "roomId": -500, "round": "round-1", "messageId": 77, "jobId": null,
+      "stage": null, "agentName": "lines-route", "kind": "tool", "text": r#"{"command":"cargo test"}"#,
+      "at": 2000,
+      "fields": {
+        "run": "unit-r", "chatId": -500, "name": "Bash", "parent": null, "reference": "t1",
+        "state": "requested", "truncated": false, "detail": null,
+      },
+      "metadata": null,
+    })
+  );
+  assert_eq!(
+    (&lines[1]["kind"], &lines[1]["fields"]["reference"], &lines[1]["fields"]["state"]),
+    (&json!("tool-result"), &json!("t1"), &json!("succeeded"))
+  );
+
+  let (status, next) = get(port, &format!("/background-work/asub/lines?after={first}&limit=1"), None).await;
+
+  assert_eq!((status, &next["items"]), (200, &json!([lines[1]])), "{next}");
+
+  let second = lines[1]["id"].as_i64().unwrap();
+  let (_, older) = get(port, &format!("/background-work/asub/lines?before={second}"), None).await;
+
+  assert_eq!(older["items"], json!([lines[0]]));
+
+  let (_, newest) = get(port, "/background-work/asub/lines?limit=0", None).await;
+
+  assert_eq!((&newest["items"], &newest["hasMore"]), (&json!([lines[1]]), &json!(true)));
+
+  let (_, unheld) = get(port, "/background-work/afree/lines", None).await;
+  let line = &unheld["items"][0];
+
+  assert_eq!(
+    (&line["runId"], &line["roomId"], &line["round"], &line["fields"]["run"]),
+    (&json!(0), &json!(-500), &Value::Null, &json!("")),
+    "{unheld}"
+  );
+
+  for query in ["before=x", "after=1.5", "limit=", "before=1&after=2"] {
+    let (status, body) = get(port, &format!("/background-work/asub/lines?{query}"), None).await;
+
+    assert_eq!((status, &body["code"]), (400, &json!("bad-request")), "{query}: {body}");
+  }
+
+  let (status, body) = get(port, "/background-work/asub/lines", Some(5)).await;
+
+  assert_eq!((status, &body["items"]), (200, &page["items"]), "{body}");
+
+  for (task, keyed, code) in [
+    ("asub", Some(8), "not-found"),
+    ("bsh", Some(8), "not-found"),
+    ("none", Some(5), "not-found"),
+    ("none", None, "not-found"),
+    ("bsh", None, "no-lines"),
+  ] {
+    let (status, body) = get(port, &format!("/background-work/{task}/lines"), keyed).await;
+
+    assert_eq!((status, &body["code"]), (404, &json!(code)), "{task} {keyed:?}: {body}");
+  }
+
+  std::fs::remove_file(own.join("agent-afree.jsonl")).unwrap();
+
+  let (status, body) = get(port, "/background-work/afree/lines", None).await;
+
+  assert_eq!((status, &body["code"]), (404, &json!("no-output")), "{body}");
 }

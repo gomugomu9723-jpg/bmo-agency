@@ -7,7 +7,8 @@
 # hold `act_for` on `agency/user:<that person>` (docs/api.md, 「Who a caller acts for」). The rows of one person,
 # unit or the platform are judged by the owner relations agency writes at run time (`relations::reconcile`): an
 # owner `user:<id>` or `unit:<id>` on each owned row, `system:root` on each row no one owns, and for each open run
-# `(agency/run:<id>, act_for, agency/user:<owner>)` for as long as the run is open.
+# `(agency/run:<id>, act_for, agency/user:<owner>)` for as long as the run is open, and for each pair of supervisors
+# that share their memories `(agency/supervisor:<a>, viewer, agency/memory:<b>)` and its reverse.
 
 # --- The callers of the control port
 
@@ -344,6 +345,18 @@ why = "The project unit reads what a project's agents are chosen from."
 
 [[relation]]
 subject = "service:project"
+relation = "editor"
+object = "agency/route:own-room-settings"
+why = "The project unit keeps what a project's room lays over its supervisors' settings."
+
+[[relation]]
+subject = "service:project"
+relation = "editor"
+object = "agency/route:room-supervisors"
+why = "The project unit makes, changes and rests the supervisors its projects alone hold."
+
+[[relation]]
+subject = "service:project"
 relation = "viewer"
 object = "agency/route:roles"
 why = "The project unit reads what a project's agents are chosen from."
@@ -371,6 +384,12 @@ subject = "service:project"
 relation = "viewer"
 object = "agency/route:jobs"
 why = "The project unit reads the jobs at work beside a project's queue."
+
+[[relation]]
+subject = "service:project"
+relation = "editor"
+object = "agency/route:owned-pipelines"
+why = "The project unit keeps the pipelines its projects own."
 
 [[relation]]
 subject = "service:project"

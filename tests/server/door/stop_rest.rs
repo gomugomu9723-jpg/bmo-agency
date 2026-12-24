@@ -11,31 +11,42 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agency_server::door::aside;
 use agency_server::door::execution::Identity;
 use agency_server::door::looks::GoneConfirm;
-use agency_server::door::place_run::record_call;
-use agency_server::door::resident::{Ending, ResidentRun, Seat, Timings, Watch, missing_paths};
+use agency_server::door::place_run::{handed_file, pushed_messages, pushing_file, read_run, record_call};
+use agency_server::door::record::Notices;
+use agency_server::door::resident::{
+  AsideOutcome, Ending, ResidentRun, Seat, Timings, Watch, missing_paths,
+};
+use agency_server::door::stall::{StallChange, StallClock};
 use agency_server::door::stand::Interrupt;
+use agency_server::door::talk_times::{self, HookTime};
+use agency_server::door::tool_clock::ToolClock;
 use agency_server::lines::place::{FAILURE_KIND, Place};
 use agency_server::places::Ground;
+use agency_server::run_log::{AgentKind, RunLog, Target};
+use agency_server::supervisor_run::run::Watched;
 use agent_host::identity::ProcessIdentity;
 use harness_providers::Machine;
 use harness_providers::claude_code::ClaudeCode;
 use policy::run_stop::RUN_STOP;
+use policy::tool_clock::TOOL_CLOCK;
 use serde_json::{Value, json};
 
 use crate::support::common;
 use crate::support::common::Scratch;
 use crate::support::common::herdr::HerdrModel;
+use crate::support::shell::Shelled;
 
 // A program of the test's own, in a process group of its own, so every process it starts goes with it.
-struct Program {
+pub(super) struct Program {
   child: Child,
-  pid: i32,
+  pub(super) pid: i32,
 }
 
 impl Program {
-  fn spawn_args(args: &[&str]) -> Self {
+  pub(super) fn spawn_args(args: &[&str]) -> Self {
     let child = Command::new(args[0])
       .args(&args[1..])
       .process_group(0)
@@ -47,6 +58,11 @@ impl Program {
     let pid = child.id() as i32;
 
     Self { child, pid }
+  }
+
+  // An ended program collected, so it no longer reads as standing.
+  pub(super) fn reap(&mut self) {
+    let _ = self.child.try_wait();
   }
 }
 
@@ -133,6 +149,10 @@ impl Watch for Stopping {
     self.asked.load(Ordering::SeqCst)
   }
 
+  fn job(&self) -> Option<i64> {
+    Some(41)
+  }
+
   // The watch stands for a job's send, which a stop cuts at once.
   fn cuts_on_stop(&self) -> bool {
     true
@@ -208,6 +228,7 @@ async fn stage(name: &str) -> Stage {
     clock: None,
     interrupt: Interrupt::Keys(vec!["escape".into()]),
     timings: Timings {
+      settle: Duration::ZERO,
       poll: Duration::from_millis(30),
       redraw: Duration::from_millis(500),
       submit: Duration::from_secs(5),
@@ -226,6 +247,185 @@ async fn stage(name: &str) -> Stage {
   }
 }
 
+// The caller of a live talk's send, keeping the times it is told.
+#[derive(Clone, Default)]
+struct Timing(Arc<Mutex<Vec<Value>>>);
+
+impl Watch for Timing {
+  async fn timed(&mut self, line: &str) {
+    self.0.lock().unwrap().push(serde_json::from_str(line).unwrap());
+  }
+}
+
+fn stamped(mut line: Value) -> Value {
+  line["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
+  line
+}
+
+// The prompt and each word pushed into the working send get a line under their own room messages, holding the
+// hooks that ran until the program took them; a submit hook's time, told after the record shows the prompt, and a
+// read ending later follow under the same messages.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_talk_s_words_are_each_timed_until_the_program_takes_them() {
+  let mut stage = standing_stage_at("live--100_agent", "timed-50").await;
+  stage.send.env.insert("BMO_RUN_MESSAGES".to_owned(), "41".to_owned());
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let pane = stage.pane.clone();
+  let run = stage.send.name.clone();
+  let place = Place::of(&stage.ground.roots.data, "live--100_agent").path;
+  let timing = Timing::default();
+  let told = timing.0.clone();
+  let writing = tokio::spawn(async move {
+    let hook = |kind: &str| {
+      talk_times::note(&place, &HookTime::new(kind, agency_server::now_ms()));
+    };
+    let told = &told;
+    let lines = |count: usize| comes_to("the line is told", move || told.lock().unwrap().len() >= count);
+
+    comes_to("the send's prompt goes in", || !herdr.prompts().is_empty()).await;
+    herdr.agent_status(&pane, "working");
+    append(&record, &[stamped(handed("the work"))]);
+    lines(1).await;
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    hook(talk_times::SUBMIT);
+    lines(2).await;
+
+    let mut words = Vec::new();
+
+    for (text, message) in [("one more thing", 42), ("and another", 43)] {
+      let word = pushed(&herdr, &run, text, vec![message]).await;
+
+      append(&record, &[stamped(queued("enqueue", text))]);
+      assert_eq!(word.await.unwrap(), AsideOutcome::Delivered);
+      words.push(text);
+    }
+
+    hook(talk_times::CALL);
+
+    for (count, text) in words.into_iter().enumerate() {
+      append(&record, &absorbed(text).map(stamped));
+      lines(3 + count).await;
+    }
+
+    hook(talk_times::BEHIND);
+    append(&record, &[answer("All taken in.")]);
+    lines(5).await;
+    append(&record, &[send_end()]);
+    herdr.agent_status(&pane, "idle");
+  });
+
+  let mut watch = timing.clone();
+  let ended = tokio::time::timeout(
+    Duration::from_secs(30),
+    agency_server::door::resident::put(&stage.ground, &stage.send, &mut watch),
+  )
+  .await
+  .expect("the send ends within its bound")
+  .expect("the send is put in and ended");
+
+  writing.await.unwrap();
+
+  assert!(matches!(ended, Ending::Answered { .. }), "{ended:?}");
+
+  let lines = timing.0.lock().unwrap().clone();
+  let kinds = |line: &Value| -> Vec<String> {
+    line["hooks"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|hook| hook["hook"].as_str().unwrap().to_owned())
+      .collect()
+  };
+
+  assert_eq!(
+    lines.iter().map(|line| (line["messages"].clone(), kinds(line))).collect::<Vec<_>>(),
+    [
+      (json!([41]), vec![]),
+      (json!([41]), vec!["submit".to_owned()]),
+      (json!([42]), vec!["call".to_owned()]),
+      (json!([43]), vec![]),
+      (json!([43]), vec!["behind".to_owned()]),
+    ]
+  );
+}
+
+// A live talk looks every tenth of a second, and a rest still ends it only over looks as far apart as its
+// settling time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rest_shorter_than_the_settling_time_does_not_end_the_send() {
+  let settle = Duration::from_millis(600);
+  let mut stage = stage("settling").await;
+  stage.send.prompt = "/context".into();
+  stage.send.timings.settle = settle;
+  let herdr = stage.herdr.clone();
+  let command = stage.send.command.clone();
+  let resting = tokio::spawn(async move {
+    let pane = prompt_taken(&herdr, &command).await;
+    herdr.agent_status(&pane, "working");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let rested = tokio::time::Instant::now();
+    herdr.agent_status(&pane, "idle");
+
+    rested
+  });
+
+  let mut watch = Timing::default();
+  tokio::time::timeout(
+    Duration::from_secs(30),
+    agency_server::door::resident::put(&stage.ground, &stage.send, &mut watch),
+  )
+  .await
+  .expect("the send ends within its bound")
+  .expect("the send is put in and ended");
+
+  let rested = resting.await.unwrap();
+
+  assert!(rested.elapsed() >= settle, "{:?}", rested.elapsed());
+}
+
+// The times of a live talk's words stand in the run log as `time` lines, their text whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_talk_s_time_is_kept_in_the_run_log() {
+  let stage = standing_stage("timed-51").await;
+  let mut log = RunLog::new(Target {
+    agent: "agent-timed".into(),
+    kind: AgentKind::Supervisor,
+    run: "run-timed".into(),
+    chat_id: Some(-100),
+    job_id: None,
+  });
+  let mut watched = Watched {
+    ground: &stage.ground,
+    log: &mut log,
+    source: "claude-code",
+    run: "run-timed".into(),
+    guard: None,
+    tally: None,
+    started: std::time::Instant::now(),
+    last_tally: std::time::Instant::now(),
+    bound: None,
+    cut: None,
+    shown: None,
+    chat: true,
+  };
+  let line = json!({ "messages": [41], "enteredAt": 2 }).to_string();
+
+  watched.timed(&line).await;
+
+  let kept = store::one(
+    &stage.ground.db,
+    r#"SELECT "text" FROM "agent_log" WHERE "run" = $1 AND "kind" = 'time'"#,
+    vec!["run-timed".into()],
+  )
+  .await
+  .unwrap()
+  .expect("the time line");
+
+  assert_eq!(kept.try_get::<String>("", "text").unwrap(), line);
+}
+
 // What a job's send in a standing program stands on: the store, a fake herdr with the program's pane listed,
 // the program's place carrying it as working, and the send on that place.
 struct StandingStage {
@@ -240,6 +440,11 @@ struct StandingStage {
 }
 
 async fn standing_stage(name: &str) -> StandingStage {
+  standing_stage_at(&format!("worker-{name}"), name).await
+}
+
+// The same, in the place of the agent named.
+async fn standing_stage_at(agent: &str, name: &str) -> StandingStage {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let config = home.path().join("config");
@@ -261,7 +466,7 @@ async fn standing_stage(name: &str) -> StandingStage {
   );
   let service = common::service(&scratch, &[("AGENCY_SOURCE_DIR", at(&home.path().join("source")))]);
   let ground = Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr_model.socket.clone())));
-  let agent = format!("worker-{name}");
+  let agent = agent.to_owned();
   let session = own_session(name);
   let record = ClaudeCode::records_under(&config, &cwd, &session).swap_remove(0);
 
@@ -320,6 +525,7 @@ async fn standing_stage(name: &str) -> StandingStage {
     clock: None,
     interrupt: Interrupt::Keys(vec!["escape".into()]),
     timings: Timings {
+      settle: Duration::ZERO,
       poll: Duration::from_millis(30),
       redraw: Duration::from_millis(500),
       submit: Duration::from_secs(5),
@@ -633,6 +839,408 @@ async fn a_job_stopped_while_it_works_is_cut_at_once_with_the_surface_interrupt(
     stage.herdr.keys()
   );
   assert_eq!(stage.herdr.prompts().len(), 1, "no stop's words go in: {:?}", stage.herdr.prompts());
+}
+
+// A job stopped while it rests on a shell that still runs: the shell is kept and its program killed as the send
+// ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_stopped_over_a_running_shell_keeps_it_and_kills_its_program() {
+  let asked = Arc::new(AtomicBool::new(false));
+  let stage = stage("stop-keep-45").await;
+
+  drop(stage._program);
+
+  let dir = tempfile::tempdir().unwrap();
+  let shelled = Shelled::stand(dir.path(), "bcheck1", &["--session-id", &stage.send.session]);
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let command = stage.send.command.clone();
+  let asked_for_writer = asked.clone();
+  let writing = tokio::spawn(async move {
+    let pane = prompt_taken(&herdr, &command).await;
+
+    rests_on_its_check(&herdr, &record, &pane).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    asked_for_writer.store(true, Ordering::SeqCst);
+  });
+  let mut watch = Stopping {
+    notes: Arc::new(Mutex::new(Vec::new())),
+    asked,
+  };
+  let ended = tokio::time::timeout(
+    Duration::from_secs(30),
+    agency_server::door::resident::put(&stage.ground, &stage.send, &mut watch),
+  )
+  .await
+  .expect("the send ends within its bound")
+  .expect("the send is put in and ended");
+
+  writing.await.unwrap();
+
+  assert!(matches!(ended, Ending::Stopped { .. }), "the resting job ends stopped: {ended:?}");
+  assert!(!shelled.program.alive(), "the send's program still runs");
+  assert!(shelled.shell.alive(), "the running shell was ended");
+
+  let records = agency_server::run_groups::kept_records(&stage.ground.roots.data);
+  let tasks: Vec<(i64, &str)> = records
+    .iter()
+    .flat_map(|(_, shells)| shells)
+    .map(|shell| (shell.job, shell.task.as_str()))
+    .collect();
+
+  assert_eq!(tasks, [(41, "bcheck1")]);
+}
+
+// A job's send in a pane of its own, interrupted over a shell that still runs, is answered with that shell kept:
+// its program is killed and writes no account line, so the send is priced by the status line's running total,
+// waited for while the program stands.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_send_answered_in_its_own_pane_over_a_running_shell_keeps_it_and_its_price() {
+  let notes = Arc::new(Mutex::new(Vec::new()));
+  let mut stage = stage("price-46").await;
+
+  drop(stage._program);
+
+  let dir = tempfile::tempdir().unwrap();
+  let shelled = Shelled::stand(dir.path(), "bcheck1", &["--session-id", &stage.send.session]);
+  let hooks = dir.path().join("place");
+
+  stage.send.seat = Seat::Own(herdr::Herdr::there(stage.herdr.socket.clone()), Some(hooks.clone()));
+
+  let session = stage.send.session.clone();
+  let total = move |hooks: &Path, total: f64| {
+    let reading = json!({ "session_id": session, "cost": { "total_cost_usd": total } });
+
+    record_call(hooks, "status", &reading, agency_server::now_ms(), false, None).unwrap();
+  };
+
+  total(&hooks, 1.0);
+
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let command = stage.send.command.clone();
+  let db = stage.ground.db.clone();
+  let run = stage.send.name.clone();
+  let program = shelled.program.clone();
+  let writing = tokio::spawn(async move {
+    let pane = prompt_taken(&herdr, &command).await;
+
+    append(
+      &record,
+      &[handed("the work"), background_call(), call_started(), answer("Reading the code.")],
+    );
+    agency_server::queue::stops::ask_run_cut(&db, &run).await.unwrap();
+    comes_to("the interrupt's key", || !herdr.keys().is_empty()).await;
+
+    let stamp = chrono::Utc::now().to_rfc3339();
+
+    append(
+      &record,
+      &[json!({ "type": "user", "timestamp": stamp,
+        "message": { "role": "user", "content": "[Request interrupted by user]" } })],
+    );
+    herdr.agent_status(&pane, "idle");
+    // The program makes its status-line call a while after the send's end.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(program.alive(), "the program is killed before its status line has priced the send");
+    total(&hooks, 1.5);
+  });
+  let ended = put_unstopped(&stage.ground, &stage.send, &stage.record, &notes).await;
+
+  writing.await.unwrap();
+
+  let Ending::Answered { reply, .. } = ended else {
+    panic!("the interrupted send answers: {ended:?}")
+  };
+
+  assert_eq!(reply.spend.iter().map(|row| row.cost).sum::<f64>(), 0.5, "{:?}", reply.spend);
+  assert!(!shelled.program.alive(), "the send's program still runs");
+  assert!(shelled.shell.alive(), "the running shell was ended");
+
+  let records = agency_server::run_groups::kept_records(&stage.ground.roots.data);
+  let tasks: Vec<&str> =
+    records.iter().flat_map(|(_, shells)| shells).map(|shell| shell.task.as_str()).collect();
+
+  assert_eq!(tasks, ["bcheck1"]);
+}
+
+// A condition the door or the stand-in comes to, waited on within a bound.
+async fn comes_to(what: &str, held: impl Fn() -> bool) {
+  for _ in 0..600 {
+    if held() {
+      return;
+    }
+
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
+
+  panic!("{what}");
+}
+
+// Words offered to the send and typed into its program, their outcome still to be answered.
+async fn pushed(
+  herdr: &HerdrModel,
+  run: &str,
+  words: &str,
+  answers: Vec<i64>,
+) -> tokio::sync::oneshot::Receiver<AsideOutcome> {
+  let before = herdr.prompts().len();
+
+  comes_to("the door listens for the send's words", || aside::listens(run)).await;
+
+  let offer = aside::offer(run, words, answers, false).expect("the door listens");
+
+  comes_to("the words are typed into the program", || herdr.prompts().len() > before).await;
+  offer.answer
+}
+
+// A word pushed just before the send ends is queued by the program, whose end line and stop hook can come before
+// the queued line: the run stays open and the door waits for the word, so the next push goes in too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_word_pushed_as_the_send_ends_holds_the_run_open_until_the_record_holds_it() {
+  let notes = Arc::new(Mutex::new(Vec::new()));
+  let mut stage = standing_stage("push-end-46").await;
+  // The wait a word the record never takes is given.
+  stage.send.timings.submit = Duration::from_secs(2);
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let pane = stage.pane.clone();
+  let run = stage.send.name.clone();
+  let place = Place::of(&stage.ground.roots.data, "worker-push-end-46").path;
+  let writing = tokio::spawn(async move {
+    let ended_at = || read_run(&place).expect("the send's run").ended_at;
+
+    comes_to("the send's prompt goes in", || !herdr.prompts().is_empty()).await;
+    herdr.agent_status(&pane, "working");
+    append(&record, &[handed("the work"), answer("Reading the code first.")]);
+
+    let mut first = pushed(&herdr, &run, "one more thing", vec![31, 32]).await;
+    assert_eq!(pushed_messages(&place, &run), vec![31, 32], "the numbers are noted as the word goes in");
+
+    append(&record, &[send_end()]);
+    record_call(&place, "stop", &Value::Null, agency_server::now_ms(), false, None).unwrap();
+    assert_eq!(ended_at(), None, "the stop run before the word is written down closes nothing");
+    assert!(
+      tokio::time::timeout(Duration::from_millis(150), &mut first).await.is_err(),
+      "the door waits for the word past the send's end line"
+    );
+
+    append(&record, &[queued("enqueue", "one more thing")]);
+    assert_eq!(first.await.unwrap(), AsideOutcome::Delivered);
+    assert!(!pushing_file(&place).exists(), "the record holds the word");
+    assert_eq!(aside::unread(&run), vec![31, 32], "the word stands queued");
+
+    let second = pushed(&herdr, &run, "and another", vec![]).await;
+
+    append(&record, &[queued("enqueue", "and another")]);
+    assert_eq!(second.await.unwrap(), AsideOutcome::Delivered);
+
+    let unwritten = pushed(&herdr, &run, "never written down", vec![]).await;
+
+    assert_eq!(unwritten.await.unwrap(), AsideOutcome::Delivered);
+    assert!(
+      !pushing_file(&place).exists() && !handed_file(&place).exists(),
+      "both marks are taken back"
+    );
+
+    append(
+      &record,
+      &[
+        queued("dequeue", ""),
+        queued("dequeue", ""),
+        handed("one more thing"),
+        handed("and another"),
+        answer("Done, both taken in."),
+        send_end(),
+      ],
+    );
+    assert_eq!(aside::unread(&run), Vec::<i64>::new(), "the program took it off its queue");
+    herdr.agent_status(&pane, "idle");
+  });
+
+  let ended = put_unstopped(&stage.ground, &stage.send, &stage.record, &notes).await;
+
+  writing.await.unwrap();
+
+  let Ending::Answered { reply, .. } = ended else {
+    panic!("the send answers: {ended:?}")
+  };
+
+  assert_eq!(reply.text, "Done, both taken in.");
+}
+
+// A prompt the program took inside work of its own, as the record writes it.
+fn absorbed(words: &str) -> [Value; 2] {
+  [
+    queued("remove", words),
+    json!({ "type": "attachment", "isSidechain": false,
+      "attachment": { "type": "queued_command", "commandMode": "prompt", "prompt": words } }),
+  ]
+}
+
+// A chat line's send whose standing program is already at work of its own, on a notice it handed itself.
+async fn busy_stage(name: &str) -> StandingStage {
+  let mut stage = standing_stage(name).await;
+
+  stage.send.line = "chat".into();
+  assert_eq!(Notices::of_line(&stage.send.line), Notices::Apart);
+  append(&stage.record, &[handed(NOTICE), background_call(), call_started()]);
+  stage.herdr.agent_status(&stage.pane, "working");
+
+  stage
+}
+
+// A send put to a program at work goes in at once and so do the words offered meanwhile; what the program says
+// of its own work before it takes them is no answer of the send's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_to_a_working_program_goes_in_at_once_and_answers_with_what_follows_its_prompt() {
+  let notes = Arc::new(Mutex::new(Vec::new()));
+  let stage = busy_stage("busy-47").await;
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let pane = stage.pane.clone();
+  let run = stage.send.name.clone();
+  let writing = tokio::spawn(async move {
+    comes_to("the prompt goes into the working program", || !herdr.prompts().is_empty()).await;
+    append(&record, &[queued("enqueue", "the work"), answer("Still at my own work.")]);
+
+    let word = pushed(&herdr, &run, "one more thing", vec![31]).await;
+
+    append(&record, &[queued("enqueue", "one more thing")]);
+    assert_eq!(word.await.unwrap(), AsideOutcome::Delivered);
+    append(&record, &absorbed("the work"));
+    append(&record, &absorbed("one more thing"));
+    append(&record, &[answer("Both taken in."), send_end()]);
+    herdr.agent_status(&pane, "idle");
+  });
+
+  let ended = put_unstopped(&stage.ground, &stage.send, &stage.record, &notes).await;
+
+  writing.await.unwrap();
+
+  let Ending::Answered { reply, .. } = ended else {
+    panic!("the send answers: {ended:?}")
+  };
+
+  assert_eq!(reply.text, "Both taken in.");
+}
+
+// A word asked to be read at once cuts short the wait between two looks and, once the program holds it queued,
+// is pressed on into it; a word that asks nothing of the kind is left in the queue.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_word_asked_to_be_read_at_once_is_pressed_on_into_the_working_program() {
+  let notes = Arc::new(Mutex::new(Vec::new()));
+  let mut stage = busy_stage("busy-now").await;
+  stage.send.timings.poll = Duration::from_secs(2);
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let pane = stage.pane.clone();
+  let run = stage.send.name.clone();
+  let writing = tokio::spawn(async move {
+    let pressed = || {
+      herdr
+        .keys()
+        .iter()
+        .filter(|(_, keys)| keys == &["ctrl+x".to_owned(), "ctrl+s".to_owned()])
+        .count()
+    };
+
+    comes_to("the prompt goes into the working program", || !herdr.prompts().is_empty()).await;
+    append(&record, &[queued("enqueue", "the work")]);
+    append(&record, &absorbed("the work"));
+    comes_to("the door listens", || aside::listens(&run)).await;
+
+    let typed = pushed(&herdr, &run, "typed words", vec![]).await;
+
+    append(&record, &[queued("enqueue", "typed words")]);
+    assert_eq!(typed.await.unwrap(), AsideOutcome::Delivered);
+    assert_eq!(pressed(), 0, "a word asking nothing is left queued");
+    append(&record, &absorbed("typed words"));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let before = herdr.prompts().len();
+    let offered = tokio::time::Instant::now();
+    let spoken = aside::offer(&run, "spoken words", vec![], true).expect("the door listens");
+
+    comes_to("the spoken words are typed", || herdr.prompts().len() > before).await;
+    assert!(offered.elapsed() < Duration::from_secs(1), "the offer cut the wait short");
+    append(&record, &[queued("enqueue", "spoken words")]);
+    assert_eq!(spoken.answer.await.unwrap(), AsideOutcome::Delivered);
+    assert_eq!(pressed(), 1, "pressed on: {:?}", herdr.keys());
+
+    append(
+      &record,
+      &[queued("dequeue", ""), handed("spoken words"), answer("All taken in."), send_end()],
+    );
+    herdr.agent_status(&pane, "idle");
+  });
+
+  let ended = put_unstopped(&stage.ground, &stage.send, &stage.record, &notes).await;
+
+  writing.await.unwrap();
+
+  assert!(matches!(ended, Ending::Answered { .. }), "the send answers: {ended:?}");
+}
+
+// The program's own work can end with the prompt still queued behind it: that end closes no run and answers no
+// send, and words offered then still go in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_still_queued_as_the_programs_own_work_ends_holds_the_send() {
+  let notes = Arc::new(Mutex::new(Vec::new()));
+  let stage = busy_stage("busy-48").await;
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let pane = stage.pane.clone();
+  let run = stage.send.name.clone();
+  let place = Place::of(&stage.ground.roots.data, "worker-busy-48").path;
+  let writing = tokio::spawn(async move {
+    comes_to("the prompt goes into the working program", || !herdr.prompts().is_empty()).await;
+    append(&record, &[queued("enqueue", "the work"), answer("My own work is done."), send_end()]);
+    record_call(&place, "stop", &Value::Null, agency_server::now_ms(), false, None).unwrap();
+    assert_eq!(read_run(&place).expect("the send's run").ended_at, None);
+    herdr.agent_status(&pane, "idle");
+
+    let word = pushed(&herdr, &run, "and another", vec![]).await;
+
+    append(&record, &[queued("enqueue", "and another")]);
+    assert_eq!(word.await.unwrap(), AsideOutcome::Delivered);
+    herdr.agent_status(&pane, "working");
+    append(&record, &[queued("dequeue", ""), queued("dequeue", ""), handed("the work")]);
+    append(&record, &[handed("and another"), answer("Taken in after it."), send_end()]);
+    herdr.agent_status(&pane, "idle");
+  });
+
+  let ended = put_unstopped(&stage.ground, &stage.send, &stage.record, &notes).await;
+
+  writing.await.unwrap();
+
+  let Ending::Answered { reply, .. } = ended else {
+    panic!("the send answers: {ended:?}")
+  };
+
+  assert_eq!(reply.text, "Taken in after it.");
+}
+
+// A queue emptied without the prompt being taken leaves a send nothing answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_pulled_off_the_queue_of_a_resting_program_ends_the_send_silent() {
+  let notes = Arc::new(Mutex::new(Vec::new()));
+  let stage = busy_stage("busy-49").await;
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let pane = stage.pane.clone();
+  let writing = tokio::spawn(async move {
+    comes_to("the prompt goes into the working program", || !herdr.prompts().is_empty()).await;
+    append(&record, &[queued("enqueue", "the work"), answer("Still at my own work.")]);
+    append(&record, &[queued("popAll", ""), send_end()]);
+    herdr.agent_status(&pane, "idle");
+  });
+
+  let ended = put_unstopped(&stage.ground, &stage.send, &stage.record, &notes).await;
+
+  writing.await.unwrap();
+
+  assert!(matches!(ended, Ending::Silent { .. }), "{ended:?}");
 }
 
 // "an interrupt of a job's working send cuts that send with the surface's interrupt and puts no stop's words in"
@@ -985,4 +1593,174 @@ async fn a_standing_send_resting_on_its_record_error_ends_errored_without_the_ho
     stage.herdr.keys()
   );
   assert_eq!(stage.herdr.prompts().len(), 1, "no wake words go into the resting program");
+}
+
+// The round wait goes on past the first send over a check left in the background, and the notice it wakes on
+// opens a second send that meets the full window: the menu is closed there too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_the_rounds_notice_opened_ending_at_the_limit_menu_closes_it() {
+  let notes = Arc::new(Mutex::new(Vec::new()));
+  let stage = standing_stage("limit-rest-48").await;
+  let (herdr, record, pane) = (stage.herdr.clone(), stage.record.clone(), stage.pane.clone());
+  let run = stage.send.name.clone();
+  let writing = tokio::spawn(async move {
+    comes_to("the prompt goes in", || !herdr.prompts().is_empty()).await;
+    herdr.agent_status(&pane, "working");
+    rests_on_its_check(&herdr, &record, &pane).await;
+    comes_to("the door rests on the round's check", || {
+      agency_server::run_waits::parked().contains(&run)
+    })
+    .await;
+    herdr.agent_status(&pane, "working");
+    append(&record, &[taken_notice(), limit_error()]);
+    herdr.agent_status(&pane, "blocked");
+  });
+
+  let ended = put_unstopped(&stage.ground, &stage.send, &stage.record, &notes).await;
+
+  writing.await.unwrap();
+
+  let Ending::Errored { kind, .. } = ended else {
+    panic!("the round ends on the limit its second send met, not {ended:?}");
+  };
+
+  assert_eq!(kind.as_deref(), Some("rate_limit"));
+  assert_eq!(stage.herdr.keys(), vec![(stage.pane.clone(), vec!["escape".to_owned()])]);
+  assert_eq!(stage.herdr.prompts().len(), 1, "no words go into the menu");
+}
+
+// The watch of a job held to a clock whose stall span is the test's own: it counts the stalls told.
+struct Stalls {
+  told: Arc<Mutex<Vec<StallChange>>>,
+  asked: Arc<AtomicBool>,
+}
+
+impl Watch for Stalls {
+  async fn note(&mut self, _text: &str) {}
+
+  fn stopping(&mut self) -> bool {
+    self.asked.load(Ordering::SeqCst)
+  }
+
+  fn job(&self) -> Option<i64> {
+    Some(41)
+  }
+
+  fn cuts_on_stop(&self) -> bool {
+    true
+  }
+
+  fn tool_clock(&self) -> Option<ToolClock> {
+    Some(ToolClock {
+      look_ms: 40,
+      stall_ms: i64::MAX / 4,
+      stop_stall_ms: i64::MAX / 4,
+      ..ToolClock::from(&TOOL_CLOCK.call)
+    })
+  }
+
+  fn stall_clock(&self) -> StallClock {
+    StallClock {
+      after_ms: 1_500,
+      ..StallClock::policy()
+    }
+  }
+
+  fn stalled(&mut self, change: &StallChange) -> impl Future<Output = ()> + Send {
+    if matches!(change, StallChange::Stalled(_)) {
+      self.told.lock().unwrap().push(change.clone());
+    }
+
+    async {}
+  }
+}
+
+// A round left standing at a question of the program's own, with no error to end it on: whoever ordered the work
+// is told once that it stalled, and nothing is typed into the program.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_standing_blocked_is_told_as_stalled_once_and_typed_into_by_nothing() {
+  let told = Arc::new(Mutex::new(Vec::new()));
+  let asked = Arc::new(AtomicBool::new(false));
+  let stage = standing_stage("blocked-49").await;
+  let (herdr, record, pane) = (stage.herdr.clone(), stage.record.clone(), stage.pane.clone());
+  let (seen, stop) = (told.clone(), asked.clone());
+  let writing = tokio::spawn(async move {
+    comes_to("the prompt goes in", || !herdr.prompts().is_empty()).await;
+    herdr.agent_status(&pane, "working");
+    rests_on_its_check(&herdr, &record, &pane).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    herdr.agent_status(&pane, "blocked");
+    comes_to("the stall is told", || !seen.lock().unwrap().is_empty()).await;
+    // Many looks past the telling, for a second one to come.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    stop.store(true, Ordering::SeqCst);
+  });
+  let mut watch = Stalls {
+    told: told.clone(),
+    asked,
+  };
+
+  tokio::time::timeout(
+    Duration::from_secs(30),
+    agency_server::door::resident::put(&stage.ground, &stage.send, &mut watch),
+  )
+  .await
+  .expect("the send ends within its bound")
+  .expect("the send is put in and ended");
+  writing.await.unwrap();
+
+  assert_eq!(told.lock().unwrap().len(), 1, "one stall is told");
+  assert!(stage.herdr.keys().is_empty(), "no key is typed: {:?}", stage.herdr.keys());
+  assert_eq!(stage.herdr.prompts().len(), 1, "no words go into the program");
+}
+
+// A program a notice woke while the round rests runs commands of its own: they are read as the working send's
+// are, so the wait names them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_of_a_woken_program_is_read_while_the_round_waits() {
+  let notes = Arc::new(Mutex::new(Vec::new()));
+  let stage = stage("rest-woken-48").await;
+  let herdr = stage.herdr.clone();
+  let record = stage.record.clone();
+  let command = stage.send.command.clone();
+  let run = stage.send.name.clone();
+  let writing = tokio::spawn(async move {
+    let pane = prompt_taken(&herdr, &command).await;
+
+    rests_on_its_check(&herdr, &record, &pane).await;
+    comes_to("the round rests", || agency_server::run_waits::parked().contains(&run)).await;
+
+    herdr.agent_status(&pane, "working");
+    append(
+      &record,
+      &[
+        queued("enqueue", NOTICE),
+        handed(NOTICE),
+        queued("remove", NOTICE),
+        json!({ "type": "assistant", "timestamp": "2026-01-01T00:00:00Z", "message": {
+          "content": [{ "type": "tool_use", "id": "t_read", "name": "Bash",
+                        "input": { "command": "cat the-log" } }] } }),
+      ],
+    );
+    comes_to("the woken program's command is read", || {
+      agency_server::run_waits::command_run(&run).is_some()
+    })
+    .await;
+
+    append(
+      &record,
+      &[json!({ "type": "user", "message": { "content": [
+        { "type": "tool_result", "tool_use_id": "t_read", "content": "passed" } ] } })],
+    );
+    comes_to("the answered command is let go", || {
+      agency_server::run_waits::command_run(&run).is_none()
+    })
+    .await;
+
+    append(&record, &[answer("The check passed."), send_end()]);
+    herdr.agent_status(&pane, "idle");
+  });
+
+  put_unstopped(&stage.ground, &stage.send, &stage.record, &notes).await;
+  writing.await.unwrap();
 }

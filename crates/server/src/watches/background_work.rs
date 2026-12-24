@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::door::place_run::{
-  BackgroundLine, HookRecord, Launch, background_file, last_stop, read_background, transcript_since,
+  BackgroundLine, HookRecord, Launch, background_file, last_stop, read_background,
 };
-use crate::door::record::{TaskNotice, ended_notices, may_hold_notice, shells_left};
+use crate::door::record::{Tail, TaskNotice, ended_notices, may_hold_notice, shells_left};
 use crate::door::tool_clock::{
   BackgroundCall, BackgroundClock, BackgroundCut, Owns, ToolClock, subagent_uses,
 };
@@ -248,7 +248,11 @@ fn tell(events: &Bus, kind: &'static str, work: &BackgroundWork) {
 fn kind_of(task: &Task) -> &'static str {
   let words = &BACKGROUND_WORK.words;
 
-  if task.launch.kind == "shell" { &words.shell } else { &words.subagent }
+  match task.launch.kind.as_str() {
+    "shell" => &words.shell,
+    "MCP task" => &words.mcp_task,
+    _ => &words.subagent,
+  }
 }
 
 /// The line the room's supervisor is handed for a task, as it came to be.
@@ -263,7 +267,7 @@ pub fn order(task: &Task, came: &Came, cuts: &[String]) -> String {
 
   match (came, &task.notice) {
     (Came::Ended, Some(notice)) => fill_marks(
-      &words.ended,
+      if notice.output.is_some() { &words.ended } else { &words.ended_unfiled },
       &[
         ("id", &task.launch.task),
         ("status", notice.status.as_deref().unwrap_or_default()),
@@ -335,26 +339,11 @@ pub fn subagent_record(launch: &Launch) -> Option<PathBuf> {
   Some(Path::new(session).join("subagents").join(format!("agent-{}.jsonl", launch.task)))
 }
 
-/// The calls of a running task the clock holds: a background shell by its output file; a subagent's shell
-/// calls still in flight by their commands, and the shells it put in its own background by their output files,
-/// as its own record names them.
-pub fn calls_of(task: &Task) -> Vec<BackgroundCall> {
-  let launch = &task.launch;
-
-  if launch.kind == "shell" {
-    return vec![BackgroundCall {
-      id: launch.task.clone(),
-      command: launch.command.clone().unwrap_or_default(),
-      owns: Owns::Output(launch.task.clone()),
-      started_at: launch.at,
-    }];
-  }
-
-  let Some(records) = subagent_record(launch).and_then(|path| transcript_since(&path, i64::MIN)) else {
-    return vec![];
-  };
+// The calls of a subagent's own the clock holds, read off `records`, its record's lines: its shell calls still in
+// flight by their commands, and the shells it put in its own background by their output files.
+fn subagent_calls(launch: &Launch, records: &[Value]) -> Vec<BackgroundCall> {
   let in_flight =
-    subagent_uses(&records)
+    subagent_uses(records)
       .into_iter()
       .filter(|used| used.name == "Bash")
       .filter_map(|used| {
@@ -371,11 +360,11 @@ pub fn calls_of(task: &Task) -> Vec<BackgroundCall> {
           started_at,
         })
       });
-  let left = shells_left(&records).into_iter().map(|shell| BackgroundCall {
+  let left = shells_left(records).into_iter().map(|shell| BackgroundCall {
     id: format!("{}/{}", launch.task, shell.task),
     command: shell.command,
     owns: Owns::Output(shell.task),
-    started_at: shell.at,
+    started_at: shell.at.unwrap_or(launch.at),
   });
 
   in_flight.chain(left).collect()
@@ -383,8 +372,8 @@ pub fn calls_of(task: &Task) -> Vec<BackgroundCall> {
 
 /// What the watch holds between passes: how far it has read each place's record, the tasks read so far, the tasks
 /// it has told the stream are running, how far it has read each running task's session record and the notices
-/// found there, when a stop of its session first left each running task out, and the clock over each place's
-/// program.
+/// found there, a reader of each running subagent's own record, when a stop of its session first left each
+/// running task out, and the clock over each place's program.
 #[derive(Debug, Default)]
 pub struct Watch {
   places: BTreeMap<PathBuf, Read>,
@@ -396,6 +385,7 @@ struct Read {
   lines: Vec<BackgroundLine>,
   running: BTreeSet<String>,
   sessions: BTreeMap<PathBuf, Session>,
+  subagents: BTreeMap<String, Tail>,
   left: BTreeMap<String, i64>,
   clock: BackgroundClock,
 }
@@ -438,6 +428,32 @@ fn grown(path: &Path, offset: u64) -> Option<(Vec<BackgroundLine>, u64, bool)> {
 }
 
 impl Read {
+  // The calls of a running task the clock holds: a background shell by its output file; a subagent's by what
+  // its own record names, read as it grows, its lines with a stamp alone.
+  fn calls_of(&mut self, task: &Task) -> Vec<BackgroundCall> {
+    let launch = &task.launch;
+
+    if launch.kind == "shell" {
+      return vec![BackgroundCall {
+        id: launch.task.clone(),
+        command: launch.command.clone().unwrap_or_default(),
+        owns: Owns::Output(launch.task.clone()),
+        started_at: launch.at,
+      }];
+    }
+
+    let Some(path) = subagent_record(launch) else { return vec![] };
+    let tail = self
+      .subagents
+      .entry(launch.task.clone())
+      .or_insert_with(|| Tail::from_line(path, 0).stamped_from(i64::MIN));
+    let lines = tail.look().len();
+
+    tail.forget_raw_before(lines);
+
+    subagent_calls(launch, tail.lines())
+  }
+
   // The ended notices each running task's session record gained since the last look, kept by task: a task still
   // running under the program standing, and not settled. A line is parsed only where it may carry a notice, since
   // a session record grows by megabytes.
@@ -529,6 +545,7 @@ async fn look_at(
     lines: vec![],
     running: BTreeSet::new(),
     sessions: BTreeMap::new(),
+    subagents: BTreeMap::new(),
     left: BTreeMap::new(),
     clock: BackgroundClock::new(ToolClock::from(&TOOL_CLOCK.call)),
   });
@@ -568,6 +585,10 @@ async fn look_at(
     let dropped = read.left.get(id).is_some_and(|left| now - left >= gone_ms);
     let came = task.came(started_at).or_else(|| dropped.then_some(Came::Gone));
 
+    if came.is_some() {
+      read.subagents.remove(id);
+    }
+
     match came {
       None if kept.told.contains(id) => {}
       None => {
@@ -575,7 +596,7 @@ async fn look_at(
           tell(events, "background-work.created", &member(task, RUNNING));
         }
 
-        running.extend(calls_of(task));
+        running.extend(read.calls_of(task));
       }
       Some(_) if kept.told.contains(id) => {}
       Some(came) => {

@@ -7,6 +7,7 @@ use agency_server::role_agents;
 use serde_json::{Value, json};
 
 use crate::support::access;
+use crate::support::grounds;
 use crate::support::scratch::Scratch;
 use crate::support::standing;
 
@@ -37,6 +38,7 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
   let data = home.path().join("data");
 
   std::fs::create_dir_all(&data).unwrap();
+  grounds::deepseek_road(home.path());
 
   let server = standing::stand_server(home.path(), &data, &scratch.address(), TOKEN);
   let port = server.port;
@@ -45,7 +47,7 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
   // prompt its file's text.
   let (status, listing) = ask(reqwest::Method::GET, port, "/roles", None).await;
   assert_eq!(status, 200, "{listing}");
-  assert_eq!(listing["roles"].as_array().unwrap().len(), 10, "{listing}");
+  assert_eq!(listing["roles"].as_array().unwrap().len(), 9, "{listing}");
   assert_eq!(role(&listing, "worker").unwrap()["followsSupervisor"], false);
   assert_eq!(role(&listing, "worker").unwrap()["maxConcurrent"], 3);
   // A seeded role's agents are as many as its declared count, each on the road it declares, in their order.
@@ -153,7 +155,7 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
     assert_eq!(status, 422, "{body}: {refused}");
     assert!(refused["error"].as_str().unwrap().ends_with('.'), "{refused}");
   }
-  assert_eq!(scratch.count(r#"SELECT count(*) FROM "roles""#, vec![]).await, 10);
+  assert_eq!(scratch.count(r#"SELECT count(*) FROM "roles""#, vec![]).await, 9);
 
   // A role added, its bundles once each: it holds no agent yet, so it carries no run.
   let (status, added) = ask(
@@ -186,11 +188,11 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
     .map(|role| role["name"].as_str().unwrap())
     .collect();
   assert_eq!(order[0], "reviewer", "{listed}");
-  assert_eq!(order.len(), 11);
+  assert_eq!(order.len(), 10);
   let (status, refused) =
-    ask(reqwest::Method::POST, port, "/roles/reviewer/move", Some(json!({ "to": 11 }))).await;
+    ask(reqwest::Method::POST, port, "/roles/reviewer/move", Some(json!({ "to": 10 }))).await;
   assert_eq!(status, 422, "{refused}");
-  assert!(refused["error"].as_str().unwrap().contains("0 to 10"), "{refused}");
+  assert!(refused["error"].as_str().unwrap().contains("0 to 9"), "{refused}");
 
   // A change names only what it changes.
   let (status, changed) = ask(
@@ -345,6 +347,69 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
   .await;
   assert_eq!(moved["advisor"], Value::Null, "{moved}");
 
+  // A road of Claude Code names the model its subagents run on, kept while the road stays with its provider; a
+  // gateway provider's road is refused one, and a road moved to another provider drops it
+  // (docs/provider-order.md, 「The subagent model」).
+  let (status, delegating) = ask(
+    reqwest::Method::PATCH,
+    port,
+    "/role-agents/reviewer-01",
+    Some(json!({ "subagentModel": "haiku" })),
+  )
+  .await;
+  assert_eq!((status, &delegating["subagentModel"]), (200, &json!("haiku")), "{delegating}");
+
+  let (_, remodelled) = ask(
+    reqwest::Method::PATCH,
+    port,
+    "/role-agents/reviewer-01",
+    Some(json!({ "model": "claude-sonnet-4-6" })),
+  )
+  .await;
+  assert_eq!(
+    (&remodelled["subagentModel"], &remodelled["roads"][0]["subagentModel"]),
+    (&json!("haiku"), &json!("haiku")),
+    "{remodelled}"
+  );
+
+  let (status, gateway) = ask(
+    reqwest::Method::PATCH,
+    port,
+    "/role-agents/reviewer-01",
+    Some(json!({ "provider": "deepseek", "model": "deepseek-flash", "effort": null, "subagentModel": "haiku" })),
+  )
+  .await;
+  assert_eq!(status, 422, "{gateway}");
+  assert!(gateway.to_string().contains("subagentModel: "), "{gateway}");
+
+  let (status, gateway) = ask(
+    reqwest::Method::POST,
+    port,
+    "/role-agents/reviewer-01/roads",
+    Some(json!({ "provider": "deepseek", "model": "deepseek-flash", "subagentModel": "haiku" })),
+  )
+  .await;
+  assert_eq!(status, 422, "{gateway}");
+  assert!(gateway.to_string().contains("subagentModel: "), "{gateway}");
+
+  let (status, left) = ask(
+    reqwest::Method::PATCH,
+    port,
+    "/role-agents/reviewer-01",
+    Some(json!({ "provider": "deepseek", "model": "deepseek-flash", "effort": null })),
+  )
+  .await;
+  assert_eq!((status, &left["subagentModel"]), (200, &Value::Null), "{left}");
+
+  let (status, back) = ask(
+    reqwest::Method::PATCH,
+    port,
+    "/role-agents/reviewer-01",
+    Some(json!({ "provider": "claude-code", "model": "claude-opus-4-6", "effort": "high" })),
+  )
+  .await;
+  assert_eq!(status, 200, "{back}");
+
   let (_, providers) = ask(reqwest::Method::GET, port, "/providers", None).await;
   let claude = providers["items"]
     .as_array()
@@ -355,6 +420,10 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
   assert_eq!(
     (&claude["takesAdvisor"], &claude["advisorWords"]),
     (&json!(true), &json!(["fable", "opus", "sonnet"]))
+  );
+  assert_eq!(
+    (&claude["takesSubagentModel"], &claude["subagentModelWords"]),
+    (&json!(true), &json!(["haiku", "opus", "sonnet"]))
   );
 
   let (status, second) = ask(
@@ -425,6 +494,7 @@ async fn a_role_is_added_changed_and_removed_on_the_control_port() {
     (json!({ "role": "reviewer", "skills": ["no-such-skill"] }), 422),
     (json!({ "role": "reviewer", "sessions": "sometimes" }), 422),
     (json!({ "role": "reviewer", "advisor": "opus" }), 422),
+    (json!({ "role": "reviewer", "subagentModel": "haiku" }), 422),
     (
       json!({ "role": "reviewer", "provider": "claude-code", "model": "claude-opus-5-5", "advisor": "claude-sonnet-5-5" }),
       422,
@@ -493,7 +563,13 @@ async fn an_agent_s_roads_are_added_changed_moved_and_removed_one_at_a_time() {
       .as_array()
       .unwrap()
       .iter()
-      .map(|road| road["model"].as_str().unwrap().to_owned())
+      .map(|road| {
+        for key in ["account", "subagentModel"] {
+          assert!(road.as_object().unwrap().contains_key(key), "{key} is answered even when empty: {road}");
+        }
+
+        road["model"].as_str().unwrap().to_owned()
+      })
       .collect::<Vec<_>>()
   };
   let (status, shown) = ask(reqwest::Method::GET, port, "/role-agents?role=worker", None).await;
@@ -590,6 +666,58 @@ async fn an_agent_s_roads_are_added_changed_moved_and_removed_one_at_a_time() {
   )
   .await;
   assert_eq!(status, 404, "{unknown}");
+}
+
+// An agent's road in use stays on its road through every road write: changing it moves the mark, removing it clears
+// it (docs/role-agents.md, 「An agent's roads」).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_s_road_in_use_follows_its_road_through_the_road_writes() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let data = home.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let server = standing::stand_server(home.path(), &data, &scratch.address(), TOKEN);
+  let port = server.port;
+  let at = "/role-agents/worker-01/roads";
+  let (status, shown) = ask(reqwest::Method::GET, port, "/role-agents/worker-01", None).await;
+
+  assert_eq!((status, &shown["roadInUse"]), (200, &json!(0)), "{shown}");
+
+  let (status, added) = ask(
+    reqwest::Method::POST,
+    port,
+    at,
+    Some(json!({ "provider": "claude-code", "model": "claude-opus-4-6", "position": 0 })),
+  )
+  .await;
+  assert_eq!(
+    (status, &added["roadInUse"]),
+    (200, &json!(0)),
+    "no mark: the first road is in use: {added}"
+  );
+
+  let (status, changed) =
+    ask(reqwest::Method::PATCH, port, &format!("{at}/0"), Some(json!({ "effort": "low" }))).await;
+  assert_eq!((status, &changed["roadInUse"]), (200, &json!(0)), "{changed}");
+
+  let (status, first) = ask(
+    reqwest::Method::POST,
+    port,
+    at,
+    Some(json!({ "provider": "claude-code", "model": "claude-sonnet-4-6", "position": 0 })),
+  )
+  .await;
+  assert_eq!((status, &first["roadInUse"]), (200, &json!(1)), "the mark stays on its road: {first}");
+
+  let (status, moved) =
+    ask(reqwest::Method::POST, port, &format!("{at}/1/move"), Some(json!({ "to": 2 }))).await;
+  assert_eq!((status, &moved["roadInUse"]), (200, &json!(2)), "{moved}");
+
+  let (status, removed) = ask(reqwest::Method::DELETE, port, &format!("{at}/2"), None).await;
+  assert_eq!((status, &removed["roadInUse"]), (200, &json!(0)), "its mark cleared: {removed}");
+  assert_eq!(removed["roads"].as_array().unwrap().len(), 2, "{removed}");
 }
 
 // "a unit declares a role of its own, takes over one nobody declared, is refused another unit's, and takes every role
@@ -936,6 +1064,7 @@ async fn a_seat_is_copied_into_a_place_once_by_whoever_may_change_it() {
     thinking_budget: None,
     answer_tokens: None,
     advisor: None,
+    subagent_model: None,
   }];
   source.prompt = Some("Its own words.".to_owned());
   source.bundles = Some(vec!["a-bundle".to_owned()]);
@@ -1150,4 +1279,613 @@ async fn a_roles_wait_is_judged_with_its_seat_owners_logins_whoever_reads_it() {
     )
     .await;
   assert_eq!(read().await, (json!("claude-code"), Value::Null));
+}
+
+// A copy follows its source in every setting it does not hold as its own, and a source writes each of its copies
+// again as it changes (docs/role-agents.md, 「A seat copied into a place」).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_follows_its_source_in_each_setting_it_does_not_hold_as_its_own() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (port, _stub) = access::granted(&scratch, home.path()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.enabled = true;
+  source.place = Some("todo".to_owned());
+  source.project_use = true;
+  source.provider = Some("claude-code".to_owned());
+  source.model = Some("claude-opus-5".to_owned());
+  role_agents::write(db, &source).await.unwrap();
+
+  let (first, _) = role_agents::copy_alone(db, &source, "project-3").await.unwrap().unwrap();
+  let (second, _) = role_agents::copy_alone(db, &source, "project-4").await.unwrap().unwrap();
+  let read = |name: String| {
+    let db = db.clone();
+
+    async move { role_agents::named(&db, &name).await.unwrap().unwrap() }
+  };
+
+  source.label = Some("Renamed".to_owned());
+  source.model = Some("claude-sonnet-5".to_owned());
+  source.fallbacks = vec![Entry {
+    provider: "deepseek".to_owned(),
+    account: None,
+    model: "deepseek-flash".to_owned(),
+    effort: None,
+    thinking: None,
+    thinking_budget: None,
+    answer_tokens: None,
+    advisor: None,
+    subagent_model: None,
+  }];
+  source.enabled = false;
+  source.rest = false;
+  source.provider_prompts = [("codex".to_owned(), "Work this way.".to_owned())].into();
+  role_agents::write(db, &source).await.unwrap();
+
+  for copy in [&first, &second] {
+    let followed = read(copy.name.clone()).await;
+
+    assert_eq!(followed.label.as_deref(), Some("Renamed"));
+    assert_eq!(followed.model.as_deref(), Some("claude-sonnet-5"));
+    assert_eq!(followed.fallbacks, source.fallbacks, "the roads follow in their order");
+    assert!(!followed.enabled);
+    assert!(followed.rest, "the copy's own rest does not follow");
+    assert_eq!(followed.provider_prompts, source.provider_prompts);
+    assert_eq!(followed.place, copy.place);
+  }
+
+  // A setting the project holds as its own stays, and the rest goes on following.
+  let mut own = read(first.name.clone()).await;
+
+  own.model = Some("claude-haiku-5".to_owned());
+  own.overrides = vec!["roads".to_owned()];
+  role_agents::write(db, &own).await.unwrap();
+  source.label = Some("Renamed again".to_owned());
+  source.model = Some("claude-opus-5".to_owned());
+  role_agents::write(db, &source).await.unwrap();
+
+  let own = read(first.name.clone()).await;
+
+  assert_eq!(own.model.as_deref(), Some("claude-haiku-5"));
+  assert_eq!(own.label.as_deref(), Some("Renamed again"));
+  assert_eq!(read(second.name.clone()).await.model.as_deref(), Some("claude-opus-5"));
+
+  // Project use off keeps every copy off; a copy switched off by itself stays off as it comes back, a copy
+  // switched on by itself goes off with it and follows again afterwards.
+  let mut on = read(first.name.clone()).await;
+
+  on.enabled = true;
+  on.overrides = vec!["enabled".to_owned()];
+  role_agents::write(db, &on).await.unwrap();
+
+  let mut off = read(second.name.clone()).await;
+
+  off.enabled = false;
+  off.overrides = vec!["enabled".to_owned()];
+  role_agents::write(db, &off).await.unwrap();
+  source.enabled = true;
+  role_agents::write(db, &source).await.unwrap();
+
+  assert!(read(first.name.clone()).await.enabled, "a switch the project set follows no source");
+  assert!(!read(second.name.clone()).await.enabled);
+
+  let change = |body: Value| async move {
+    access::send(
+      port,
+      reqwest::Method::PATCH,
+      "/role-agents/worker-seven",
+      Some("7"),
+      Some("member"),
+      body,
+    )
+    .await
+  };
+  let (status, off) = change(json!({ "projectUse": false })).await;
+
+  assert_eq!(status, 200, "{off}");
+
+  let (kept_on, kept_off) = (read(first.name.clone()).await, read(second.name.clone()).await);
+
+  assert!(!kept_on.enabled && !kept_off.enabled);
+  assert!(kept_on.overrides.is_empty(), "the mark of a switch on goes with project use");
+  assert_eq!(kept_off.overrides, ["enabled"], "the mark of a switch off stays");
+
+  let (status, back) = change(json!({ "projectUse": true })).await;
+
+  assert_eq!(status, 200, "{back}");
+  assert!(read(first.name.clone()).await.enabled, "it follows its source's switch again");
+  assert!(!read(second.name.clone()).await.enabled, "a switch off the project set stays off");
+}
+
+// A copy is never copied again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_not_copied_again() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (port, _stub) = access::granted(&scratch, home.path()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.place = Some("todo".to_owned());
+  role_agents::write(db, &source).await.unwrap();
+
+  let (copy, _) = role_agents::copy_alone(db, &source, "project-3").await.unwrap().unwrap();
+  let (status, refused) = access::send(
+    port,
+    reqwest::Method::POST,
+    &format!("/role-agents/{}/copies", copy.name),
+    None,
+    None,
+    json!({ "place": "project-4" }),
+  )
+  .await;
+
+  assert_eq!(status, 422, "{refused}");
+}
+
+// A change lays the provider prompts it names alone: an empty text is kept as none for its provider, and null gives
+// the role's back (docs/role-agents.md, 「What an agent row holds」).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_s_provider_prompts_are_changed_provider_by_provider() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (port, _stub) = access::granted(&scratch, home.path()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let change = |named: Value| async move {
+    let body = json!({ "providerPrompts": named });
+
+    access::send(
+      port,
+      reqwest::Method::PATCH,
+      "/role-agents/worker-seven",
+      Some("7"),
+      Some("member"),
+      body,
+    )
+    .await
+  };
+  let kept = || async {
+    role_agents::named(scratch.db(), "worker-seven")
+      .await
+      .unwrap()
+      .unwrap()
+      .provider_prompts
+  };
+
+  for refused in [json!({ "no-provider": "Words." }), json!({ "codex": 1 }), json!("Words."), Value::Null] {
+    let (status, answer) = change(refused.clone()).await;
+
+    assert_eq!(status, 422, "{refused}: {answer}");
+  }
+
+  let (status, set) = change(json!({ "claude-code": "Own words.", "codex": "  " })).await;
+
+  assert_eq!(status, 200, "{set}");
+  assert_eq!(
+    kept().await,
+    [("claude-code".to_owned(), "Own words.".to_owned()), ("codex".to_owned(), String::new())].into()
+  );
+
+  let (status, back) = change(json!({ "claude-code": null })).await;
+
+  assert_eq!(status, 200, "{back}");
+  assert_eq!(kept().await, [("codex".to_owned(), String::new())].into());
+}
+
+// A setting changed on a copy is held as its project's own, and `follow` hands it back to its source.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_changed_by_hand_holds_that_setting_until_it_is_handed_back() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (ground, _stub) = access::ground(&scratch, home.path()).await;
+  let port = access::front(ground.clone()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.enabled = true;
+  source.place = Some("todo".to_owned());
+  source.project_use = true;
+  source.provider = Some("claude-code".to_owned());
+  source.model = Some("claude-opus-5".to_owned());
+  role_agents::write(db, &source).await.unwrap();
+
+  let (copy, _) = role_agents::copy_alone(db, &source, "project-3").await.unwrap().unwrap();
+  let path = format!("/role-agents/{}", copy.name);
+  let change = |path: String, body: Value| async move {
+    access::send(port, reqwest::Method::PATCH, &path, Some("7"), Some("member"), body).await
+  };
+  let read = || async { role_agents::named(db, &copy.name).await.unwrap().unwrap() };
+
+  let (status, same) = change(path.clone(), json!({ "model": "claude-opus-5" })).await;
+
+  assert_eq!(status, 200, "{same}");
+  assert!(read().await.overrides.is_empty(), "a change to the value it holds marks nothing");
+
+  let (status, changed) = change(path.clone(), json!({ "model": "claude-haiku-5" })).await;
+
+  assert_eq!(status, 200, "{changed}");
+  assert_eq!(read().await.overrides, ["roads"]);
+
+  source.label = Some("Renamed".to_owned());
+  source.model = Some("claude-sonnet-5".to_owned());
+  role_agents::write(db, &source).await.unwrap();
+
+  let held = read().await;
+
+  assert_eq!(held.label.as_deref(), Some("Renamed"), "the name follows");
+  assert_eq!(held.model.as_deref(), Some("claude-haiku-5"), "the road its project set stays");
+
+  let (status, refused) = change(path.clone(), json!({ "follow": ["nothing"] })).await;
+
+  assert_eq!(status, 422, "{refused}");
+
+  let (status, refused) =
+    change("/role-agents/worker-seven".to_owned(), json!({ "follow": ["roads"] })).await;
+
+  assert_eq!(status, 422, "a source has nothing to follow: {refused}");
+
+  let (status, back) = change(path.clone(), json!({ "follow": ["roads"] })).await;
+
+  assert_eq!(status, 200, "{back}");
+
+  let held = read().await;
+
+  assert_eq!(held.model.as_deref(), Some("claude-sonnet-5"));
+  assert!(held.overrides.is_empty());
+
+  source.model = Some("claude-opus-5".to_owned());
+  role_agents::write(db, &source).await.unwrap();
+  assert_eq!(read().await.model.as_deref(), Some("claude-opus-5"), "it follows again");
+
+  let (status, changed) =
+    change(path.clone(), json!({ "providerPrompts": { "codex": "Project way." } })).await;
+
+  assert_eq!(status, 200, "{changed}");
+  source.provider_prompts = [("codex".to_owned(), "Source way.".to_owned())].into();
+  role_agents::write(db, &source).await.unwrap();
+  assert_eq!(read().await.provider_prompts["codex"], "Project way.", "the project's own stays");
+}
+
+// A source removed takes its copies with it: a resting one at once, one at work once its work ends; a source changed
+// outside the routes reaches its copies at the next pass.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_of_a_removed_source_is_removed_once_its_work_ends() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (ground, _stub) = access::ground(&scratch, home.path()).await;
+  let port = access::front(ground.clone()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.enabled = true;
+  source.place = Some("todo".to_owned());
+  source.project_use = true;
+  source.provider = Some("claude-code".to_owned());
+  source.model = Some("claude-opus-5".to_owned());
+  role_agents::write(db, &source).await.unwrap();
+
+  let (resting, _) = role_agents::copy_alone(db, &source, "project-3").await.unwrap().unwrap();
+  let (working, _) = role_agents::copy_alone(db, &source, "project-4").await.unwrap().unwrap();
+
+  scratch
+    .run(
+      r#"UPDATE "role_agents" SET "model" = 'claude-haiku-5' WHERE "name" = 'worker-seven'"#,
+      vec![],
+    )
+    .await;
+  assert_eq!(role_agents::settle_copies(&ground).await.unwrap(), 0);
+  assert_eq!(
+    role_agents::named(db, &working.name).await.unwrap().unwrap().model.as_deref(),
+    Some("claude-haiku-5"),
+    "a source changed by hand reaches its copies at the pass"
+  );
+
+  scratch
+    .run(
+      r#"INSERT INTO "role_slot_requests" ("token", "request_key", "owner", "source", "role", "provider", "model",
+           "effort", "capacity", "state", "enqueued_at", "account", "seat")
+         VALUES ('t1', 'k1', 'job:1', 'job', $1, 'claude-code', 'claude-sonnet-5', 'high', 1, 'active', 1,
+           '7', $2)"#,
+      vec![source.role.clone().into(), working.name.clone().into()],
+    )
+    .await;
+
+  let (status, deleted) =
+    access::send(port, reqwest::Method::DELETE, "/role-agents/worker-seven", None, None, Value::Null).await;
+
+  assert_eq!(status, 204, "{deleted}");
+  assert!(
+    role_agents::named(db, &resting.name).await.unwrap().is_none(),
+    "a resting copy goes at once"
+  );
+
+  let kept = role_agents::named(db, &working.name).await.unwrap().unwrap();
+
+  assert!(kept.ending && !kept.enabled, "a copy at work stays, off");
+
+  let (status, refused) = access::send(
+    port,
+    reqwest::Method::PATCH,
+    &format!("/role-agents/{}", working.name),
+    Some("7"),
+    Some("member"),
+    json!({ "enabled": true }),
+  )
+  .await;
+
+  assert_eq!(status, 409, "{refused}");
+  assert_eq!(refused["code"], "source-removed");
+
+  scratch.run(r#"DELETE FROM "role_slot_requests""#, vec![]).await;
+  assert_eq!(role_agents::settle_copies(&ground).await.unwrap(), 1);
+  assert!(role_agents::named(db, &working.name).await.unwrap().is_none());
+}
+
+// A new copy starts with no road in use, which is the agent's own state: the source's mark is not copied, and a
+// change of the source does not carry it over.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_copy_starts_with_no_road_in_use() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (_port, _stub) = access::granted(&scratch, home.path()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.place = Some("todo".to_owned());
+  source.project_use = true;
+  role_agents::write(db, &source).await.unwrap();
+  scratch
+    .run(
+      r#"UPDATE "role_agents" SET "road_in_use" = '{"provider":"deepseek","model":"deepseek-flash","account":null}'
+         WHERE "name" = 'worker-seven'"#,
+      vec![],
+    )
+    .await;
+
+  let source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  assert!(source.road_in_use.is_some());
+
+  let (copy, _) = role_agents::copy_alone(db, &source, "project-3").await.unwrap().unwrap();
+
+  assert!(copy.road_in_use.is_none());
+  assert!(!source.changed_from(&copy).contains(&"roads"));
+}
+
+// `own` marks settings as the copy's own at the value they have after the request's other fields: a project is
+// archived by switching its copies off and marking the switch, whatever their sources say.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_marks_a_copy_s_settings_as_its_project_s_own_whatever_its_source_says() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (ground, _stub) = access::ground(&scratch, home.path()).await;
+  let port = access::front(ground.clone()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.enabled = true;
+  source.place = Some("todo".to_owned());
+  source.project_use = true;
+  source.provider = Some("claude-code".to_owned());
+  source.model = Some("claude-opus-5".to_owned());
+  role_agents::write(db, &source).await.unwrap();
+
+  let (copy, _) = role_agents::copy_alone(db, &source, "project-3").await.unwrap().unwrap();
+  let path = format!("/role-agents/{}", copy.name);
+  let change = |path: String, body: Value| async move {
+    access::send(port, reqwest::Method::PATCH, &path, Some("7"), Some("member"), body).await
+  };
+  let read = || async { role_agents::named(db, &copy.name).await.unwrap().unwrap() };
+
+  for body in [
+    json!({ "own": ["nothing"] }),
+    json!({ "own": "enabled" }),
+    json!({ "own": ["enabled"], "follow": ["enabled"] }),
+  ] {
+    let (status, refused) = change(path.clone(), body).await;
+
+    assert_eq!(status, 422, "{refused}");
+  }
+
+  let (status, refused) =
+    change("/role-agents/worker-seven".to_owned(), json!({ "own": ["enabled"] })).await;
+
+  assert_eq!(status, 422, "a source has nothing to own: {refused}");
+  assert!(read().await.overrides.is_empty());
+
+  // The source's project use is off: the copy is off with no mark, and `own` marks the switch.
+  source.project_use = false;
+  role_agents::write(db, &source).await.unwrap();
+  assert!(!read().await.enabled && read().await.overrides.is_empty());
+
+  let (status, marked) = change(path.clone(), json!({ "enabled": false, "own": ["enabled"] })).await;
+
+  assert_eq!(status, 200, "{marked}");
+  assert_eq!(read().await.overrides, ["enabled"]);
+
+  source.project_use = true;
+  role_agents::write(db, &source).await.unwrap();
+  assert!(
+    !read().await.enabled,
+    "switching the source's project use on leaves the marked copy off"
+  );
+
+  // A plain request with an equal value marks nothing, and `own` marks a setting at the value it holds.
+  let (status, plain) = change(path.clone(), json!({ "model": "claude-opus-5" })).await;
+
+  assert_eq!(status, 200, "{plain}");
+  assert_eq!(read().await.overrides, ["enabled"]);
+
+  let (status, held) = change(path.clone(), json!({ "own": ["roads", "enabled"] })).await;
+
+  assert_eq!(status, 200, "{held}");
+  assert_eq!(read().await.overrides, ["enabled", "roads"]);
+}
+
+// A copy whose source is gone takes the mark too, and the others after it are switched off.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_marks_the_switch_of_a_copy_whose_source_is_gone() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (ground, _stub) = access::ground(&scratch, home.path()).await;
+  let port = access::front(ground.clone()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  source.enabled = true;
+  source.place = Some("todo".to_owned());
+  source.project_use = true;
+  role_agents::write(db, &source).await.unwrap();
+
+  let (working, _) = role_agents::copy_alone(db, &source, "project-4").await.unwrap().unwrap();
+
+  scratch
+    .run(
+      r#"INSERT INTO "role_slot_requests" ("token", "request_key", "owner", "source", "role", "provider", "model",
+           "effort", "capacity", "state", "enqueued_at", "account", "seat")
+         VALUES ('t1', 'k1', 'job:1', 'job', $1, 'claude-code', 'claude-sonnet-5', 'high', 1, 'active', 1,
+           '7', $2)"#,
+      vec![source.role.clone().into(), working.name.clone().into()],
+    )
+    .await;
+
+  let (status, deleted) =
+    access::send(port, reqwest::Method::DELETE, "/role-agents/worker-seven", None, None, Value::Null).await;
+
+  assert_eq!(status, 204, "{deleted}");
+  assert!(role_agents::named(db, &working.name).await.unwrap().unwrap().ending);
+
+  let (status, marked) = access::send(
+    port,
+    reqwest::Method::PATCH,
+    &format!("/role-agents/{}", working.name),
+    Some("7"),
+    Some("member"),
+    json!({ "enabled": false, "own": ["enabled"] }),
+  )
+  .await;
+
+  assert_eq!(status, 200, "{marked}");
+  assert_eq!(role_agents::named(db, &working.name).await.unwrap().unwrap().overrides, ["enabled"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_resting_at_peak_says_when_it_is_free_and_can_be_told_to_work_now() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (port, _stub) = access::granted(&scratch, home.path()).await;
+
+  access::rows(&scratch, home.path()).await;
+
+  let db = scratch.db();
+  let mut agent = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+
+  agent.provider = Some("claude-code".to_owned());
+  agent.model = Some("claude-opus-5".to_owned());
+  agent.place = Some("todo".to_owned());
+  role_agents::write(db, &agent).await.unwrap();
+  crate::support::rows::no_rest_windows(&scratch).await;
+  crate::support::rows::rest_window(&scratch, None, Some(&["claude-code"]), "00:00", "00:00").await;
+
+  let change = async |body: Value| {
+    access::send(port, reqwest::Method::PATCH, "/role-agents/worker-seven", None, None, body).await
+  };
+  let (status, refused) = change(json!({ "peakWork": true })).await;
+
+  assert_eq!((status, &refused["code"]), (409, &json!("not-peak-resting")), "{refused}");
+
+  let (status, resting) = change(json!({ "peakRest": true })).await;
+
+  assert_eq!(status, 200, "{resting}");
+  assert!(resting["peakRestUntil"].is_i64(), "{resting}");
+  assert_eq!(resting["peakWorkUntil"], Value::Null);
+
+  let (status, working) = change(json!({ "peakWork": true })).await;
+
+  assert_eq!(status, 200, "{working}");
+  assert!(working["peakWorkUntil"].is_i64(), "{working}");
+  assert_eq!(working["peakRestUntil"], Value::Null);
+
+  // A project's copy follows the setting, not the word to work through this peak.
+  let source = role_agents::named(db, "worker-seven").await.unwrap().unwrap();
+  let (copy, _) = role_agents::copy_alone(db, &source, "project-3").await.unwrap().unwrap();
+
+  assert_eq!((copy.peak_rest, copy.peak_work_until), (true, None));
+
+  let (status, off) = change(json!({ "peakRest": false })).await;
+
+  assert_eq!(status, 200, "{off}");
+  assert_eq!((&off["peakRestUntil"], &off["peakWorkUntil"]), (&Value::Null, &Value::Null));
+  assert!(!role_agents::named(db, &copy.name).await.unwrap().unwrap().peak_rest);
+}
+
+// The Anthropic API's road takes an advisor: a member of the road named by its API id, never a family word
+// (docs/provider-order.md, 「The advisor」).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_on_the_anthropic_api_names_a_member_as_its_advisor() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let data = home.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+  grounds::deepseek_road(home.path());
+
+  let members = data.join("llm-gateway/members.json");
+  let mut listed: Vec<Value> = serde_json::from_slice(&std::fs::read(&members).unwrap()).unwrap();
+
+  for model in ["claude-sonnet-5-5", "claude-opus-5-5"] {
+    listed.push(json!({
+      "name": model, "road": "anthropic", "provider": "anthropic", "model": model, "key_file": "anthropic.key",
+      "context_tokens": 200_000, "answer_tokens": 32_000, "thinking": true,
+    }));
+  }
+  std::fs::write(&members, json!(listed).to_string()).unwrap();
+  std::fs::write(data.join("env/anthropic.key"), "a key\n").unwrap();
+
+  let server = standing::stand_server(home.path(), &data, &scratch.address(), TOKEN);
+  let port = server.port;
+  let path = "/role-agents/worker-01";
+
+  let (status, advised) = ask(
+    reqwest::Method::PATCH,
+    port,
+    path,
+    Some(json!({ "provider": "anthropic", "model": "claude-sonnet-5-5", "effort": null, "advisor": "claude-opus-5-5" })),
+  )
+  .await;
+  assert_eq!((status, &advised["advisor"]), (200, &json!("claude-opus-5-5")), "{advised}");
+
+  let (status, refused) = ask(reqwest::Method::PATCH, port, path, Some(json!({ "advisor": "opus" }))).await;
+  assert_eq!(status, 422, "{refused}");
+  assert!(refused.to_string().contains("advisor: "), "{refused}");
+
+  let (_, listing) = ask(reqwest::Method::GET, port, "/roles", None).await;
+  let worker = &role(&listing, "worker").unwrap()["agents"][0];
+
+  assert_eq!(worker["advisor"], json!("claude-opus-5-5"), "{worker}");
 }

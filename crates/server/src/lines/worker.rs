@@ -60,6 +60,8 @@ pub struct WorkerRun {
   /// The most its thinking may spend, where its road names a budget (docs/provider-order.md, 「Effort and
   /// thinking」); none for the program's own.
   pub thinking_budget: Option<i64>,
+  /// The model its subagents run on, where its road names one (docs/provider-order.md, 「The subagent model」).
+  pub subagent_model: Option<String>,
   /// The worker's own choice, which a mapping laid on the run reads; none for a run that is no
   /// worker's.
   pub reasoning: Option<Reasoning>,
@@ -127,6 +129,18 @@ pub fn role_plugin(trees: &Trees, role: Option<&str>) -> PathBuf {
     .unwrap_or_else(|| trees.agent_dir(LINE).join("plugin"))
 }
 
+/// The change rules a run of `role` carries: the role's own file where the release has one, else the worker's,
+/// with the role's name where its own is read.
+fn change_rules_of<'a>(trees: &Trees, role: Option<&'a str>) -> (PathBuf, Option<&'a str>) {
+  role
+    .map(|role| (trees.agent_dir(role).join("change-rules.md"), role))
+    .filter(|(path, _)| path.exists())
+    .map_or_else(
+      || (trees.agent_dir(LINE).join("change-rules.md"), None),
+      |(path, role)| (path, Some(role)),
+    )
+}
+
 /// The report trailer every job is held to, the worker plugin's skills and the plain-writing rulebook filled in
 /// as the deployment shows them (docs/launch-lines.md): `shown` is the code root by the deployment's link, the
 /// documents being read out of `trees`.
@@ -146,10 +160,12 @@ pub fn job_trailer(trees: &Trees, shown: &Trees) -> Result<String, Refusal> {
 /// the repository's own after those — `own-rules.md` of the prompt folder its row names — the job's report
 /// trailer after those where the rules are a worker's, and the documents its row names for its prefix last,
 /// as one file: the session's cached prefix, paid for once.
+#[allow(clippy::too_many_arguments)]
 pub fn standing_rules(
   trees: &Trees,
   folder: Option<&str>,
   worker: Option<&str>,
+  role: Option<&str>,
   trailer: Option<&str>,
   documents: Option<&str>,
   languages: Option<&str>,
@@ -161,14 +177,16 @@ pub fn standing_rules(
     _ => None,
   };
   let mut parts = vec![read_required(&trees.agent_dir(LINE).join("standing-rules.md"))?];
+  let (change_path, change_role) = change_rules_of(trees, role);
 
   parts.extend(languages.map(str::to_owned));
+  parts.push(read_required(&change_path)?);
   parts.push(rulebook(trees, SELF_PRESERVATION)?);
   if platform {
     for name in PLATFORM_RULEBOOKS {
       parts.push(platform_rulebook(trees, name)?);
     }
-  } else {
+  } else if worker.is_none() {
     for name in ACCOUNT_RULEBOOKS {
       parts.push(rulebook(trees, name)?);
     }
@@ -183,9 +201,18 @@ pub fn standing_rules(
     (_, _, Some(_), Some(folder)) => format!("worker-rules-{folder}"),
     _ => "worker-rules".to_owned(),
   };
-  // A run of an account's agent is told where its work stands in the platform's rules' place, so its rules are a
-  // file of their own.
-  let name = if platform { name } else { format!("{name}-own-node") };
+  // A run of an account's agent is told where its work stands in the platform's rules' place, and a job of one
+  // is told nothing of it, so each is a file of its own.
+  let name = match (platform, worker) {
+    (true, _) => name,
+    (false, Some(_)) => format!("{name}-account"),
+    (false, None) => format!("{name}-own-node"),
+  };
+  // Rules built from a role's own change rules never share a file with another role's.
+  let name = match change_role {
+    Some(role) => format!("{name}-{role}"),
+    None => name,
+  };
   // Rules carrying a result-language piece are a file of their own for each piece, so a run on a model writing
   // every language never shares one with them.
   let name = match languages {
@@ -427,9 +454,7 @@ pub fn harnessed_system_prompt(
 }
 
 /// The worker line's MCP configuration, on the tool host — the web namespace and the worker's own — written
-/// where the line reads it when nothing has written it, and left as it stands otherwise: two trees writing
-/// one file would move the worker's prefix back and forth between them. A hosted tool those namespaces do
-/// not show is reached with `bmo use`.
+/// where the line reads it. A hosted tool those namespaces do not show is reached with `bmo use`.
 pub fn mcp_config(ground: &Ground, trees: &Trees) -> Result<PathBuf, Refusal> {
   super::runner::handed_config(trees.agents.join("worker.mcp.json"), || {
     Ok(super::runner::line_servers(ground, &["web", "worker"]))
@@ -490,22 +515,23 @@ pub async fn role_run(
 }
 
 // The run on the worker line for a checkout, or none, under the role named.
-// The role's prompt with the text its run is given where its program stands on `provider` after it
-// (docs/agent-roles.md, 「A role's provider prompts」); a store that cannot be read leaves the prompt as it is.
+// The role's prompt with the text its run is given where its program stands on `provider` after it, its seat's own
+// in place of its role's (docs/agent-roles.md, 「A role's provider prompts」); a store that cannot be read leaves
+// the prompt as it is.
 async fn with_provider_prompt(
   ground: &Ground,
   role: &str,
+  seat: Option<&crate::role_agents::RoleAgent>,
   provider: &str,
   prompt: Option<String>,
 ) -> Option<String> {
-  let added =
-    crate::agent_roles::provider_prompt(&ground.db, role, provider)
-      .await
-      .unwrap_or_else(|fault| {
-        eprintln!("agency: the {provider} prompt of the role {role} could not be read: {}", fault.detail);
+  let added = crate::role_agents::provider_prompt_at(&ground.db, role, seat, provider)
+    .await
+    .unwrap_or_else(|fault| {
+      eprintln!("agency: the {provider} prompt of the role {role} could not be read: {}", fault.detail);
 
-        None
-      });
+      None
+    });
 
   match (prompt, added) {
     (Some(prompt), Some(added)) => Some(format!("{}\n\n{}", prompt.trim_end(), added.trim())),
@@ -584,6 +610,7 @@ async fn run_on_line(
     trees,
     folder.as_deref(),
     worker,
+    role,
     trailer.as_deref(),
     documents.as_deref(),
     languages.as_deref(),
@@ -591,8 +618,14 @@ async fn run_on_line(
   )?;
   let above = match role {
     Some(role) => {
-      with_provider_prompt(ground, role, provider, super::role_prompt(&ground.db, role, Some(cwd)).await)
-        .await
+      with_provider_prompt(
+        ground,
+        role,
+        seat.as_ref(),
+        provider,
+        super::role_prompt(&ground.db, role, Some(cwd)).await,
+      )
+      .await
     }
     None => None,
   };
@@ -611,16 +644,24 @@ async fn run_on_line(
   let harnessed = harnessed_system_prompt(trees, &rules_text, above.as_deref())?;
   let worker_dir = trees.agent_dir(LINE);
   // A role that places a plugin of its own carries its own bundle; every other run carries the
-  // general worker's. A run whose agent names skills carries those alone, else the ones its role names, each
-  // in a plugin of the list's own (docs/role-agents.md, 「What a run reads off its agent」).
+  // general worker's. A run whose agent names skills carries those alone, else the ones its owner lays over its
+  // role, else the ones its role names, each in a plugin of the list's own (docs/role-agents.md, 「What a run
+  // reads off its agent」).
   let role_plugin = role_plugin(trees, role);
-  let role_skills = match role {
+  let held_role = match role {
     Some(role) => crate::agent_roles::named(&ground.db, role)
       .await
-      .map_err(|why| fault(why.to_string()))?
-      .and_then(|held| held.skills.map(|skills| (held.name, skills))),
+      .map_err(|why| fault(why.to_string()))?,
     None => None,
   };
+  let owner = seat.as_ref().and_then(|seat| seat.owner_account);
+  // A person's own list is never placed in the role's plugin, which every other person's run shares.
+  let layered = held_role
+    .as_ref()
+    .is_some_and(|held| held.layer(owner).is_some_and(|layer| layer.skills.is_some()));
+  let role_skills = held_role
+    .as_ref()
+    .and_then(|held| held.skills_for(owner).map(|skills| (held.name.as_str(), skills)));
   // The skills of the account's attached to the seat join the role's, in the seat's own plugin
   // (docs/person-nodes.md, 「Attaching skills and MCP servers」).
   let attached = match &seat {
@@ -634,7 +675,7 @@ async fn run_on_line(
   let plugin_dir = match (
     seat.as_ref().and_then(|agent| agent.skills.as_ref().map(|skills| (agent, skills))),
     role_skills.as_ref(),
-    own.filter(|_| !attached.is_empty()),
+    own.filter(|_| layered || !attached.is_empty()),
   ) {
     (Some((agent, skills)), _, _) => {
       super::agent_plugin::placed(trees, &role_plugin, Whose::Agent(&agent.name), skills, &attached)?
@@ -669,6 +710,7 @@ async fn run_on_line(
     tier: None,
     thinking: reasoning.as_ref().and_then(|reasoning| reasoning.thinking).unwrap_or(true),
     thinking_budget: None,
+    subagent_model: None,
     reasoning,
     system_prompt,
     harnessed,
@@ -789,6 +831,7 @@ async fn lay(
 
   if let Some(found) = harness_providers::provider(provider) {
     run.thinking = found.run_thinks(chosen.thinking, &run.effort, None);
+    run.subagent_model = entry.subagent_model.filter(|_| found.takes_subagent_model());
   }
   run.thinking_budget = entry.thinking_budget;
   run.model = model;

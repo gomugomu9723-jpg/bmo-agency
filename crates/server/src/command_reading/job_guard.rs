@@ -9,23 +9,31 @@
 //! statement document, another worker's checkout and an umbrella's tracked files, and before an `Edit` or a
 //! `MultiEdit` runs it refuses arguments that cannot work.
 //!
+//! Where the job's send holds a browser mark it also refuses, before the testbed's reading, a look at a screen
+//! the send may not take, and counts the looks it lets through.
+//!
 //! What it needs beyond the command's text it asks of its ground: the testbed's reading of the line, the
-//! configuration directories of the accounts, the job's opening and the other workers' checkouts. A ground that
-//! cannot answer lets a command through.
+//! configuration directories of the accounts, the job's opening, the other workers' checkouts and whether the
+//! job's item reviews a pull request. A ground that cannot answer lets a command through, but for the last:
+//! without that answer the code under review is refused like any old code.
 
 use serde_json::{Map, Value};
 
 use super::ShellCall;
+use super::browser::{self, Look};
 use super::habits::habit_refusal;
 use super::reading::shortly;
 use super::records::{CliRecords, command_refusal, print_mode_refusal};
 use super::removal::removal_refusal;
+use super::reviewed::Review;
 use super::saved_values::print_refusal;
 use super::testbed::{Classified, testbed_refusal};
+use super::unread::unread_refusal;
 use super::writes::{
   Checkouts, DeployTree, Standing, deploy_command_write, deploy_file_write, foreign_command_write,
   foreign_file_write, foreign_refusal, may_write, sealed_command_write, sealed_file_write, sealed_refusal,
 };
+use crate::queue::job_browser::BrowserMark;
 
 /// The file tools that write, whose calls the guard reads for the file they name, and for the passages an edit
 /// hands.
@@ -48,10 +56,19 @@ pub trait JobGround {
   /// The job's own checkout and those it borrowed, every other worker's on the job's machine, and the files its
   /// own folder tracks where that is an umbrella's; none where the job or the store cannot be read.
   fn checkouts(&self) -> impl Future<Output = Checkouts>;
+  /// The browser mark of the job's send, or none where no send of it wrote one.
+  fn browser_mark(&self) -> impl Future<Output = Option<BrowserMark>>;
+  /// One run more of each screen and browser file a command let through looks at.
+  fn count_browser(&self, ran: &[String]) -> impl Future<Output = ()>;
   /// The deploy tree of every repository agency holds a checkout of on this machine, as its testbed declaration
   /// names it; none where the store cannot be read.
   fn deploy_trees(&self) -> impl Future<Output = Vec<DeployTree>> {
     async { Vec::new() }
+  }
+  /// What the job's item says of the code it reviews; none for an item that reviews no pull request, and where
+  /// the job or its item cannot be read.
+  fn review(&self) -> impl Future<Output = Option<Review>> {
+    async { None }
   }
 }
 
@@ -210,8 +227,9 @@ pub fn deploy_refusal(tree: &DeployTree, why: &str) -> String {
   )
 }
 
-/// Why a supervisor's shell command or file tool's call may not run as asked, or nothing: a write into a deploy
-/// tree of a repository agency holds, or a change through git there. Nothing opens it.
+/// Why a supervisor's shell command or file tool's call may not run as asked, or nothing: a command the CLI
+/// would stop on a confirmation before, a write into a deploy tree of a repository agency holds, or a change
+/// through git there. Nothing opens it.
 pub async fn supervisor_refusal(
   command: Option<&str>,
   path: Option<&str>,
@@ -219,6 +237,12 @@ pub async fn supervisor_refusal(
   cwd: Option<&str>,
   ground: &impl JobGround,
 ) -> Option<String> {
+  if let Some(refused) =
+    command.and_then(|command| removal_refusal(command).or_else(|| unread_refusal(command)))
+  {
+    return Some(refused);
+  }
+
   let standing = Standing {
     at: cwd.map(str::to_owned),
     home: home.to_owned(),
@@ -281,6 +305,12 @@ pub async fn job_refusal(
     return Some(refused);
   }
 
+  // Judged before the testbed's reading, so a command the send may not run is not first told how to run it.
+  let ran = match look_verdict(browser::looks(command, &standing), ground).await {
+    Ok(ran) => ran,
+    Err(refused) => return Some(refused),
+  };
+
   if let Some(refused) = ground.classify(command).await.as_ref().and_then(testbed_refusal) {
     return Some(refused);
   }
@@ -290,14 +320,43 @@ pub async fn job_refusal(
     true => ground.config_dirs().await,
     false => vec![],
   };
-  let refused = command_refusal(command, &CliRecords::of(&dirs, home))?;
-  let Some(opening) = ground.opening().await else {
-    return Some(live_claude_refusal(&refused));
-  };
+  if let Some(refused) = command_refusal(command, &CliRecords::of(&dirs, home)) {
+    let Some(opening) = ground.opening().await else {
+      return Some(live_claude_refusal(&refused));
+    };
 
-  ground
-    .record(opening, &format!("shell: {}", command.chars().take(200).collect::<String>()))
-    .await;
+    ground
+      .record(opening, &format!("shell: {}", command.chars().take(200).collect::<String>()))
+      .await;
+  }
+
+  if !ran.is_empty() {
+    ground.count_browser(&ran).await;
+  }
 
   None
+}
+
+// What the command's looks count as, or why the send may not take one. The store is asked only where the command
+// looks at all, the checkouts only where a look stands somewhere, and the job's item only where a review could
+// let a look through.
+async fn look_verdict(looks: Vec<Look>, ground: &impl JobGround) -> Result<Vec<String>, String> {
+  if looks.is_empty() {
+    return Ok(Vec::new());
+  }
+
+  let Some(mark) = ground.browser_mark().await else {
+    return Ok(Vec::new());
+  };
+  let stands = looks.iter().any(|look| look.standing_at().is_some());
+  let own = match stands {
+    true => ground.checkouts().await.own,
+    false => Vec::new(),
+  };
+  let review = match stands || looks.iter().any(|look| matches!(look, Look::OldCode { .. })) {
+    true => ground.review().await,
+    false => None,
+  };
+
+  browser::verdict(&looks, &mark, &own, review.as_ref())
 }

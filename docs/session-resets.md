@@ -9,8 +9,12 @@
   more send consolidates its brain. A clean reset — the console's "Reset session" — writes no handoff note, and
   the next session opens on nothing carried over: no note, no transcript and no word that memory was
   lost. A reset that is not clean — the console's handover of a room's session, a save of the
-  generation settings, a base prompt — is carried out by the session's handover, whose note the next
-  session opens on. Neither touches a room's record: no message, file or minutes is deleted or hidden.
+  generation settings, a base prompt, a shared pair taken off — is carried out by the session's handover, whose note
+  the next session opens on. Neither touches a room's record: no message, file or minutes is deleted or hidden.
+- **A saved setting and a person's press differ on a cold session.** A reset a saved generation setting or base
+  prompt asked replaces a session whose cache has cooled without asking it for a note; one a person pressed asks
+  for the note whatever the cache (`docs/sessions.md`, 「A restart hands the session over」). The row's `reason`
+  says which, and a press over a waiting saved ask makes it the person's.
 - **`POST /session-reset`** takes `agent`, `chatId` where the session is one room's, `by`, who asked,
   and `clean`, false where it is not named; it answers the session as it stands after, and 400 with
   `field` `session` where the agent holds no such session.
@@ -43,7 +47,8 @@ flowchart TD
 
 - **A supervisor of the `agent` scope:** the one session every room's rounds go on in (`unified-bmo.md`).
   - A reset is the chat's forced replacement: the next round asks the receiver's handoff while agency
-    still names the session, lets it go, and opens a new one on the note, as every replacement does
+    still names the session, lets it go, and opens a new one on the note, as a replacement does (a saved
+    setting's reset of a cold session asks none, above)
     (`docs/sessions.md`, 「A restart hands the session over」). A clean reset asks the handoff `clean`,
     so the session consolidates and writes no note, and the new session opens on none.
   - That round settles the ask.

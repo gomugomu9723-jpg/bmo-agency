@@ -1,7 +1,9 @@
 //! The seeds a store is given as it is settled (docs/store.md, 「Its seeds」): each written once, and a
 //! row the owner removed left removed.
 
-use store::seed::{AccountSeed, BasePromptSeed, CatalogueSeed, RoleSeed, Seeds, settle};
+use store::seed::{
+  AccountSeed, BasePromptSeed, CatalogueSeed, PeakHoursSeed, RoleSeed, Seeds, WorkCheckSeed, settle,
+};
 
 use crate::support::scratch::Scratch;
 
@@ -23,6 +25,30 @@ fn role(name: &str, cap: i64, sessions: &str, prompt: Option<&str>) -> RoleSeed 
       vec![]
     },
     follows_asker: false,
+  }
+}
+
+fn check(name: &str) -> WorkCheckSeed {
+  WorkCheckSeed {
+    name: name.into(),
+    label: name.to_uppercase(),
+    command: "true".into(),
+    words: "Fix {repository}.".into(),
+    repositories: vec![],
+    once: name == "second",
+    enabled: true,
+    timeout_seconds: 30,
+  }
+}
+
+fn window(name: &str) -> PeakHoursSeed {
+  PeakHoursSeed {
+    name: name.into(),
+    provider: name.into(),
+    days: vec![1, 5],
+    starts: "09:00".into(),
+    ends: "11:00".into(),
+    timezone: "UTC".into(),
   }
 }
 
@@ -65,6 +91,8 @@ fn seeds() -> Seeds {
       },
     ],
     roles: vec![role("talker", 3, "keep", None), role("maker", 0, "fresh", Some("Make things."))],
+    work_checks: vec![check("first"), check("second")],
+    peak_hours: vec![window("first"), window("second")],
   }
 }
 
@@ -565,6 +593,75 @@ async fn the_settling_declares_each_role_and_files_no_seat_of_no_owner_under_an_
   assert_eq!(
     scratch
       .count(r#"SELECT COUNT(*) FROM "role_agents" WHERE "declared" = 1"#, vec![])
+      .await,
+    1
+  );
+}
+
+// A check is given once by its name: settling again writes nothing over a row the owner changed and brings no
+// removed row back (docs/store.md, 「Its seeds」).
+#[tokio::test]
+async fn a_check_is_given_once_and_a_removed_or_changed_one_stays_so() {
+  let scratch = Scratch::blank().await;
+
+  settle(scratch.db(), &seeds()).await.unwrap();
+  assert_eq!(scratch.count(r#"SELECT count(*) FROM "work_checks""#, vec![]).await, 2);
+  assert_eq!(scratch.count(r#"SELECT count(*) FROM "work_checks" WHERE "once""#, vec![]).await, 1);
+
+  scratch.run(r#"DELETE FROM "work_checks" WHERE "name" = 'first'"#, vec![]).await;
+  scratch
+    .run(
+      r#"UPDATE "work_checks" SET "command" = 'false', "enabled" = false WHERE "name" = 'second'"#,
+      vec![],
+    )
+    .await;
+  settle(scratch.db(), &seeds()).await.unwrap();
+
+  assert_eq!(
+    scratch
+      .count(r#"SELECT count(*) FROM "work_checks" WHERE "name" = 'first'"#, vec![])
+      .await,
+    0
+  );
+  assert_eq!(
+    scratch
+      .count(r#"SELECT count(*) FROM "work_checks" WHERE "name" = 'second' AND "command" = 'false' AND NOT "enabled""#, vec![])
+      .await,
+    1
+  );
+}
+
+// A window of peak hours is given once by its name, as a check is (docs/store.md, 「Its seeds」).
+#[tokio::test]
+async fn a_window_of_peak_hours_is_given_once_and_a_removed_or_changed_one_stays_so() {
+  let scratch = Scratch::blank().await;
+
+  let of = |provider: &str| {
+    format!(
+      r#"SELECT count(*) FROM "rest_windows" JOIN "rest_window_providers" ON "window_id" = "id"
+           WHERE "provider" = '{provider}' AND "account" IS NULL AND "every_provider" = 0 AND "days" = '[1,5]'"#
+    )
+  };
+  let all = r#"SELECT count(*) FROM "rest_windows""#;
+
+  settle(scratch.db(), &seeds()).await.unwrap();
+  assert_eq!(scratch.count(&of("first"), vec![]).await, 1);
+  assert_eq!(scratch.count(&of("second"), vec![]).await, 1);
+
+  scratch
+    .run(
+      r#"DELETE FROM "rest_windows" WHERE "id" IN
+           (SELECT "window_id" FROM "rest_window_providers" WHERE "provider" = 'first')"#,
+      vec![],
+    )
+    .await;
+  scratch.run(r#"UPDATE "rest_windows" SET "ends" = '12:00'"#, vec![]).await;
+  settle(scratch.db(), &seeds()).await.unwrap();
+
+  assert_eq!(scratch.count(all, vec![]).await, 1);
+  assert_eq!(
+    scratch
+      .count(r#"SELECT count(*) FROM "rest_windows" WHERE "ends" = '12:00'"#, vec![])
       .await,
     1
   );

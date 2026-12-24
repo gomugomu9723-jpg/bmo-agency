@@ -250,7 +250,7 @@ pub fn prefix_digest(reading: &PrefixReading) -> String {
 // pointer among them imports, the MCP configuration, the platform's harness opening its prompt opens with,
 // and the worker line's settings, rules, the result-language piece, the report trailer and the rulebooks it
 // carries.
-const PREFIX_FILES: [&str; 14] = [
+const PREFIX_FILES: [&str; 15] = [
   "CLAUDE.md",
   "CLAUDE.local.md",
   "AGENTS.md",
@@ -259,6 +259,7 @@ const PREFIX_FILES: [&str; 14] = [
   "prompts/harness.md",
   "prompts/agents/worker/settings.json",
   "prompts/agents/worker/standing-rules.md",
+  "prompts/agents/worker/change-rules.md",
   "prompts/agents/worker/result-languages.md",
   "prompts/agents/worker/trailer.md",
   "prompts/rules/self-preservation.md",
@@ -269,16 +270,19 @@ const PREFIX_FILES: [&str; 14] = [
 
 // Directories everything under which shapes the prompt: the settings and skills a run is shown, and the
 // co-worker definitions.
-const PREFIX_DIRS: [&str; 5] = [
+const PREFIX_DIRS: [&str; 7] = [
   ".claude/",
   "prompts/agents/worker/plugin/",
   "prompts/agents/coder/plugin/",
   "prompts/agents/producer/plugin/",
+  "prompts/agents/scout/plugin/",
+  "prompts/agents/verifier/plugin/",
   "prompts/agents/worker/coworkers/",
 ];
 
-static OWN_RULES: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"^prompts/agents/[^/]+/own-rules\.md$").expect("the own rules path"));
+static OWN_RULES: LazyLock<Regex> = LazyLock::new(|| {
+  Regex::new(r"^prompts/agents/[^/]+/(own|change)-rules\.md$").expect("the own and change rules path")
+});
 
 /// Which of the repository-relative paths given are part of a worker session's prefix, in the order given:
 /// what a job's own commits moved under the session it ran in.

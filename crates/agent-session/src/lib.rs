@@ -1,4 +1,4 @@
-//! The agent-session contract: the eleven operations every backend answers, and their request and answer
+//! The agent-session contract: the twelve operations every backend answers, and their request and answer
 //! types (docs/api.md, 「Sessions」). A caller reaches an agent's session through this contract alone and
 //! names no backend; herdr is one backend of it, implemented by the server over its door, places and
 //! lines.
@@ -40,6 +40,9 @@ pub enum Scope {
   /// by the room's id; it keeps the shape of the agent's own scope (docs/supervisors.md, 「A room with a program
   /// of its own」).
   OwnRoom(String),
+  /// The session that answers a room's live talk apart from the agent's own, named by the room's id
+  /// (docs/supervisors.md, 「The live talk」).
+  LiveTalk(String),
   /// A worker's session, kept for the work it is given.
   Worker,
   /// A session apart: a co-work branch's or a runner line's, ended by its caller; a branch's send opens a
@@ -106,12 +109,13 @@ pub struct Apart {
 }
 
 /// The parts of a road a caller resolved for a role's session: its answer ceiling, whether it thinks, the most its
-/// thinking may spend, and the accounts its send walks, in order.
+/// thinking may spend, the model its subagents run on, and the accounts its send walks, in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RoadParts {
   pub answer_tokens: Option<u64>,
   pub thinking: Option<bool>,
   pub thinking_budget: Option<i64>,
+  pub subagent_model: Option<String>,
   pub accounts: Vec<String>,
 }
 
@@ -172,8 +176,9 @@ pub struct RoomBlock {
 /// it took its words, in epoch milliseconds, which is the moment it is sent where none is named; the round
 /// of the room it belongs to, as the caller names it; the job a worker's send is of; a work send's parts; a
 /// gate's one send; the key its caller re-attaches to it by, which the backend keeps with the send across its own
-/// restart and names on its end; and the files of this machine its prompt hands over, which a backend whose
-/// program stands elsewhere lays where that program reads them. A backend carries each part as the line
+/// restart and names on its end; the files of this machine its prompt hands over, which a backend whose
+/// program stands elsewhere lays where that program reads them; and whether it is one of the sends of a handoff
+/// the caller was asked for. A backend carries each part as the line
 /// declares and judges none of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SendContext {
@@ -188,6 +193,7 @@ pub struct SendContext {
   pub job: Option<JobMark>,
   pub work: Option<WorkParts>,
   pub gate: Option<GateAsk>,
+  pub handoff: bool,
 }
 
 /// A gate's one send as its caller names it: the gate's instructions as the program's whole system prompt,
@@ -243,7 +249,8 @@ pub struct WorkParts {
 }
 
 /// The line a work send is laid on: its model, and the effort, the tier and the answer ceiling it names
-/// where it names them, and the most tokens its thinking may spend where the road names one.
+/// where it names them, and the most tokens its thinking may spend and the model its subagents run on where the
+/// road names them.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Mapping {
   pub model: String,
@@ -258,6 +265,8 @@ pub struct Mapping {
   pub thinking: Option<bool>,
   #[serde(default, alias = "thinkingBudget")]
   pub thinking_budget: Option<i64>,
+  #[serde(default)]
+  pub subagent_model: Option<String>,
 }
 
 /// Which session a work send goes on: the one kept for its model and login, a fresh one, or the one named.
@@ -334,11 +343,15 @@ pub struct Reply {
 }
 
 /// One send's answer among those a round spanned (docs/agent-control.md, 「The round's answer」): its last
-/// response, and what opened the send.
+/// response, what opened the send and when it ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SpannedAnswer {
   pub text: String,
   pub opened: Opened,
+  /// When the send wrote its end, in epoch milliseconds, where its record stamps it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ended_at: Option<i64>,
 }
 
 /// What opened a send of a round.
@@ -590,6 +603,13 @@ pub enum Aside {
   Refused,
 }
 
+/// A run, and the numbers of the room messages pushed into it that its program has not read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unread {
+  pub run: String,
+  pub messages: Vec<i64>,
+}
+
 /// A question a send's program stopped on at the door, put to the send's caller: its id and what it
 /// asks. A choice among options is no part of this shape, which is why the program's own question tool
 /// is kept off the worker line (`docs/launch-lines.md`, 「Worker line」).
@@ -772,7 +792,7 @@ impl fmt::Display for Fault {
 
 impl std::error::Error for Fault {}
 
-/// The eleven operations every backend answers.
+/// The twelve operations every backend answers.
 pub trait Sessions: std::marker::Send + Sync {
   /// A session started for an agent at a scope, or the one already kept for that scope.
   fn start(&self, request: Start) -> impl Future<Output = Result<Session, Fault>> + std::marker::Send;
@@ -791,15 +811,27 @@ pub trait Sessions: std::marker::Send + Sync {
   fn send(&self, send: Send) -> impl Future<Output = Result<SendEnd, Fault>> + std::marker::Send;
 
   /// Words pushed into the run a session is working, with the files of this machine they hand
-  /// over, as a send's context names them. A backend that cannot put words into a working run refuses them,
-  /// which changes nothing.
+  /// over, as a send's context names them, and the numbers of the room messages they carry; `now` asks the
+  /// working program to read them at once rather than at its next step. A backend that
+  /// cannot put words into a working run refuses them, which changes nothing.
   fn push(
     &self,
     _session: &SessionId,
     _words: &str,
     _files: &[String],
+    _answers: &[i64],
+    _now: bool,
   ) -> impl Future<Output = Result<Aside, Fault>> + std::marker::Send {
     async { Ok(Aside::Refused) }
+  }
+
+  /// The words pushed into the run a session is working that its program holds queued and has not read. A
+  /// backend that cannot tell names none.
+  fn unread(
+    &self,
+    _session: &SessionId,
+  ) -> impl Future<Output = Result<Unread, Fault>> + std::marker::Send {
+    async { Ok(Unread::default()) }
   }
 
   /// A session's state as it stands; a worker's names the session its next send on the model named would

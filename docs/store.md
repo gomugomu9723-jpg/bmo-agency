@@ -38,11 +38,15 @@ seeds. The other crates and the server reach the store only through it.
     the bundles it gives as a JSON list, the skills its runs carry as a JSON list or none, its line, what its declaration gave the agents it was seeded with —
     a road list, a count, a sessions setting, a compaction threshold and a callability, which nothing reads
     once its agents stand — whether its agents follow the supervisor that asks a run of them, whether its prompt
-    text is the release's or a person's own, `follows_release`, the place a screen
+    text is the release's or a person's own, `follows_release`, the account whose own role it is or none,
+    `owner_account`, the place a screen
     lists it at, and when it was made and last changed in epoch milliseconds
     — `role_seeded`, the name of every role the policy's seed has given, and `role_bundle_seeded`, the role and
     bundle of every bundle a declaration has given one (`docs/agent-roles.md`, 「What a
     role row holds」);
+  - what an account lays over a role: `role_layers`, one row a role and an account — a prompt, a description,
+    bundles and skills, each none where the role's value stands, whether the account switched the role off, and
+    when it was written; it goes with its role (`docs/agent-roles.md`, 「A person's own roles」);
   - the repositories: `repositories`, one row a repository — its name, label, owner account or owner unit,
     path, node,
     prefix documents, preamble, rules folder, dev command, pinned provider
@@ -107,16 +111,17 @@ seeds. The other crates and the server reach the store only through it.
     provider states none (`docs/usage-windows.md`, 「Balances」);
   - the roles' agents: `role_agents`, one row a seat of a role — its name (its key), its label or none, its role, the account whose seat it
     is or none, its roads in order (`roads`, a JSON list, each a provider, the account where the provider holds
-    logins, a model, and the effort, thinking, answer ceiling and advisor there; empty where it holds none),
+    logins, a model, and the effort, thinking, answer ceiling, advisor and subagent model there; empty where it holds none),
     whether it is switched on, the one queue it takes work of its own from (`place`, null for a seat of no place,
     which takes only the runs that name it) and whether it rests (`rest`, docs/role-agents.md, 「A seat at rest」),
-    whether it is used in projects (`project_use`, docs/role-agents.md, 「A seat copied into a place」), whether it is a
+    whether it is used in projects (`project_use`, docs/role-agents.md, 「A seat copied into a place」), for a copy the
+    settings its project holds as its own (`overrides`, a JSON list or null) and whether its source is gone (`ending`), whether it is a
     declaration rather than a seat (`declared`), filed then under the unit declaring it or none for the platform's,
     whether the people given an agent of it may change that agent (`editable`), the declaration a seat was given of
     or none (`declared_from`),
     whether its kept session is kept warm, whether its runs keep their sessions, its compaction threshold or none,
-    whether it follows the supervisor that asks its run or none for its role's setting, and the prompt, bundles
-    and skills it lays over
+    whether it follows the supervisor that asks its run or none for its role's setting, and the prompt, provider
+    prompts (`provider_prompts`, a JSON object by provider or null), bundles and skills it lays over
     its role's, each none where the role's own stands (`docs/role-agents.md`), and the built-in MCP tool sets it is held
     off (`mcp_off`);
   - the agents' attachments: `agent_attachments`, one row an item attached to a holder — the account, the holder's
@@ -209,13 +214,18 @@ seeds. The other crates and the server reach the store only through it.
     and its ending, when it ended and the reading the ending stood on — opened as the send opens, written
     as its wait looks and closed with its ending (`docs/agent-control.md`, 「Telling that a send's program
     is gone」); a row ended a week ago goes as a send's next row is opened;
+  - when each held session last answered: `answered_at`, epoch milliseconds, on `supervisors`,
+    `own_room_sessions` and `room_sessions`, empty where no session is held;
   - the supervisors' room sessions and settings: `room_sessions`, `own_room_sessions`, the
     session a supervisor of the agent scope holds in a room with a program of its own (`docs/supervisors.md`, 「A
     room with a program of its own」),
-    `supervisor_settings` (`docs/supervisors.md`, 「Its settings」), and `supervisor_sleep`, one row a supervisor's
+    `supervisor_settings` (`docs/supervisors.md`, 「Its settings」), `room_session_settings`, what a room keeps over
+    its supervisor's settings (`docs/supervisors.md`, 「A room's own settings」), and `supervisor_sleep`, one row a supervisor's
     sleep — whether it sleeps, its own hour or none, the day it last slept for and when it last tried
     (`docs/sleep.md`, 「Its setting」);
     the window a room holds open for an agent is the room's owner's, and agency keeps none;
+  - the pairs of supervisors that share their memories: `supervisor_memory_shares`, one row a pair, its two names
+    in byte order, with who set it and when (`docs/supervisors.md`, 「Sharing memories」);
   - the lines one BMO handed another: `relays`, one row a line — the sending and receiving BMOs, the room,
     the line, the kind, `relay` or `chat`, the state it came to, the answer or the reason, and when it was
     sent in epoch milliseconds (`docs/relays.md`, 「The record」);
@@ -223,7 +233,7 @@ seeds. The other crates and the server reach the store only through it.
     — the receiver's route it goes by (an instruction or a withdrawal), the body it is told
     with as JSON, how it is kept once told (let go, kept or standing), the mark it was owed for, the
     receiver's id of the copy told last, when it was owed, when it was last told, when it is due next, how
-    many tries it took and the last one's failure, and, for a notice told once, whether it waits for the receiver to
+    many tries it took and the last one's failure, and, for a notice told once or kept, whether it waits for the receiver to
     say a send carried it, when the receiver first took it and how often it was told again — written as a notice is
     owed and sent until the receiver takes it (`docs/agent-control.md`, 「An item's change is told to its orderer」);
   - the queue's reasons and its asks (`docs/agent-control.md`, 「The queue's standing, and why each item waits」 and 「A free seat asks for the top item of its place」): `queue_reasons`, one row a waiting item
@@ -238,16 +248,32 @@ seeds. The other crates and the server reach the store only through it.
   - what the store of extensions holds beside the tool host's catalogue: `catalogue_pieces`, one row an instruction
     piece an installed content item left with an account — the item's key, whether it is that item's persona or its
     system prompt, the text, the version it came with and when it was stood (`docs/person-nodes.md`, 「Shared
-    apps」); and `catalogue_github`, one row an item a company's store installed from a GitHub repository — its
+    apps」); `catalogue_owners`, one row a shared plugin — its relation object and the account that owns it
+    (`docs/account-isolation.md`, 「Relations」); `catalogue_github`, one row an item a company's store installed from a GitHub repository — its
     catalogue id, where it came from, the ref and commit it is pinned to, who installed it, when the repository was
     last looked at, what stands there now and whether that makes an update wait (`docs/person-nodes.md`,
-    「Installing from a repository」);
+    「Installing from a repository」); and `catalogue_registry`, one row an item a company's store installed from an
+    outside skill registry — its catalogue id, the registry, publisher and slug it came from, the version and source
+    hash it is pinned to, the registry's verdict, who installed it, when the registry was last looked at, the newest
+    version seen there and whether that makes an update wait (`docs/person-nodes.md`,
+    「Installing from a registry」);
   - the owner relations agency wrote to the account service: `relation_writes`, one row a tuple — its object,
     its subject and when it was written — so a removal takes back only what agency wrote
     (`docs/account-isolation.md`, 「Relations」);
   - the pipelines a job may run: `pipelines`, one row a name — its latest version and when it was removed, if it
     was —, and `pipeline_versions`, one row a version written — the definition of nodes and edges, who wrote it
     (`install` or a caller) and when — never changed once written (`docs/job-review.md`, 「Stages」);
+  - the checks run when a coder says the work is done: `work_checks`, one row a check — its name, label, the shell
+    command that runs in a checkout, the words handed back to the coder where it fails, the repositories it is
+    for (none is every one), whether it runs once a job, whether it is on, how many seconds it may run and when
+    it was last changed — and `work_check_seeded`, the name of every check the policy has given
+    (`docs/job-review.md`, 「The worker's word that the work is done」);
+  - the rest windows: `rest_windows`, one row a window — the account it is the own of (none for the platform's),
+    whether it is for every provider, the ISO weekdays it starts on (a JSON list), its start and end as `HH:MM`, its
+    IANA time zone and when it was last written —, `rest_window_providers`, the providers a window names, and
+    `account_rest_without_defaults`, the providers an account takes none of the platform's windows for;
+    `provider_peak_seeded` holds the name of every window the policy has given; an agent keeps `peak_rest` and
+    `peak_work_until`, a slot request `under_way` (`docs/peak-hours.md`);
   - the settings, below.
 - **The run records are the receiver's,** not this store's: what a send wrote down beside its run is
   kept by the receiver, beside the run it was written under (`docs/api.md`, 「Tables a consumer
@@ -286,7 +312,8 @@ seeds. The other crates and the server reach the store only through it.
     which paces the asks to one a minute (`docs/sessions.md`, 「A restart hands the session over」);
   - who holds a session and why its prefix last changed, `session_holder:*` by the session's id, as JSON;
   - a supervisor's session opened without the handoff it was owed, `handoff_lost:*` by the session's id, kept
-    with the moment, until a send begun after it has answered, and read back on its state as `handoffLost`;
+    with the moment, followed by `skipped` where it was skipped on purpose, until a send begun after it has answered,
+    and read back on its state as `handoffLost` and `handoffSkipped`;
   - a send in flight, `run_in_flight:*` by its run, as JSON: the session, the caller's
     key, the agent, the room, the send's run in the ledger, the job and when it began, kept while the send goes and read by the next server's start (`docs/sessions.md`, 「A restart hands the session over」);
   - the node a send in flight waits on, `run_node_wait:*` by its run, the node's name, kept while the send
@@ -316,10 +343,14 @@ seeds. The other crates and the server reach the store only through it.
   - the machine watch's notes: `herdr_leftovers_told`;
   - the logins watch's notes: `claude_node_token_gone:*` and its notice keys;
   - a job's road and its stop: `job_route_block:*`, `job_stop:*`;
+  - the browser mark of a job's send, `job_browser:*` by the job, as JSON
+    (`docs/live-claude-guard.md`, 「A job looks at a screen once, and once more after a mend」);
   - the queue's notices (`docs/agent-control.md`, 「A free seat asks for the top item of its place」,
-    「An idle agent with nothing to take is told to the owner」 and 「An item's change is told to its
-    orderer」): the moment a free agent was first seen with nothing it could take,
-    `queue_agent_unused:*` by the agent; the label values last published to the job service, `label_values:*`
+    「An idle agent with nothing to take is told to those it works for」 and 「An item's change is told to its
+    orderer」): the moment an item was first seen keeping a free agent of a role and
+    model from work, `queue_agent_unused:*`, and the mark that its receiver was told of it,
+    `queue_agent_unused_told:*`, both by the item, receiver, role and model (`<item>:<receiver>:<role>:<model>`); the label
+    values last published to the job service, `label_values:*`
     by the label (「A label agency does not hold is refused as it is set」); the marks of a notice owed once, by
     the item or the job it tells of, `queue_paused_told:*`, `queue_unlaunchable_told:*`, `queue_agent_told:*`
     (the item's refused `agent` label), `queue_role_told:*` (the item's unknown `role` label),
@@ -329,12 +360,11 @@ seeds. The other crates and the server reach the store only through it.
     sentence said of it and the moment it was kept, as one JSON record; let go when that road is worked for the
     item, or the item leaves the queue — never by a look that did not reach it: 「A take that cannot work an item
     says so」 in `docs/agent-control.md`),
-    `job_moved_told:*` and `job_close_mark:*`; the moment an agent was first seen idle with nothing to take,
-    `queue_agent_unused:*` by the agent; the last state told of each registration and each node,
+    `job_moved_told:*` and `job_close_mark:*` (the moment the item was found left leased, renewed while its commit waits for a deployment); the last state told of each registration and each node,
     `model_state:*` and `node_link:*`; the job service's event cursor,
     `job_events_after`, past which no event's notice is left unwritten; and the deployment watch's
     `deploy_watch`, as JSON, the unit last judged for each deploy root under `judged` and the units seen
-    running and not yet judged, each with its deploy root, under `running` (`docs/agent-control.md`, 「A
+    running and not yet judged, each with its deploy root, under `running`, and the items each carried when first seen, under `carried` (`docs/agent-control.md`, 「A
     deployment that did not go live is told」); and the deploy queue's flush's: `deploy_flush_last`, the epoch
     milliseconds of the last flush, and `deploy_stalls`, as JSON, the moment each waiting commit was first read waiting under
     `since`, keyed by its repository, item and commit, those told as waiting too long under `stale` with how many
@@ -343,7 +373,7 @@ seeds. The other crates and the server reach the store only through it.
     (`docs/agent-control.md`, 「The deploy queue is flushed every hour」);
   - the machine's room: its seven limits, `machine_limit:<name>`, the launcher's notice of launches held,
     `machine_launch_held`, its `at` and `held` as JSON, and the last state of the room told to the owner,
-    `machine_room_told`, `held` or `free`; and the job and item a job's run named while it
+    `machine_room_told`, `held`, `free` or `short:<epoch ms>`; and the job and item a job's run named while it
     goes, `worker_job:*` by the checkout, as JSON (`docs/agent-control.md`, 「Room on the machine」);
   - the rest: `rest_until`, `rest_until:*`, each a moment in epoch seconds, `rest_kind`, and `rest_told`, the
     kind of the silence told as it began, kept until its end is answered; and one model's rest on one login,
@@ -353,10 +383,9 @@ seeds. The other crates and the server reach the store only through it.
   - an account's unread mark, `usage_windows_unread:*` by the account, the moment its reader first found
     its token could not be read with (`docs/usage-windows.md`, 「The Claude account reader」);
   - an account's credits mark, `usage_credits_pay:*` by the account, the moment a reading last found its
-    usage credits paying (`docs/usage-windows.md`, 「What reads the windows」);
-  - the data move's mark, `users_moved_at`, carried with the rows of a store moved across; agency reads it and
-    never writes it, and a store without it reads as not moved. No setting names a platform administrator: that
-    standing is the account service's relation (`docs/account-isolation.md`, 「Relations」).
+    usage credits paying (`docs/usage-windows.md`, 「What reads the windows」).
+  No setting names a platform administrator: that standing is the account service's relation
+  (`docs/account-isolation.md`, 「Relations」).
 
 ## Its seeds
 
@@ -367,7 +396,7 @@ seeds. The other crates and the server reach the store only through it.
   directory of the machine the server runs on — `CLAUDE_CONFIG_DIR`, else `.claude` under the home
   folder; the catalogue entries `policy/seeds.toml` declares, of which the repository's own declares none,
   since a model file is a deployment's; the base prompts `policy/base-prompts.toml` declares, each with the
-  text of its seed file under the code tree's `prompts/base/`; and the roles `policy/roles.toml` declares,
+  text of its seed file under the code tree's `prompts/base/`; the checks `policy/work-checks.toml` declares, the peak hours `policy/peak-hours.toml` declares, and the roles `policy/roles.toml` declares,
   each with its prompt and its description as `docs/agent-roles.md`, 「The roles the policy seeds」, states
   them — a prompt file's text under the code tree's `prompts/roles/` and the declaration's description — its
   provider order and its compaction threshold, and each provider prompt the declaration names, its file's text
@@ -411,6 +440,12 @@ seeds. The other crates and the server reach the store only through it.
   stands without it, so a bundle the policy declares for a role a store already holds reaches that row once
   (`docs/agent-roles.md`, 「The bundles」). Every bundle a role held as the record's own migration ran counts as
   given, and one the owner takes off after stays off.
+- **The work checks:** each check `policy/work-checks.toml` declares is given once by its name and recorded as
+  given, so one the owner removed stays removed after a later settling and one the owner changed is left as it
+  is; a check of its name already held stands. They follow no release: a correction to a seeded command is carried by
+  a migration, which reaches only a row whose command still equals the old seed's.
+- **The peak hours:** each window `policy/peak-hours.toml` declares is given once by its name and recorded as
+  given, so one the owner removed or changed stays so.
 - **The base prompts:** each is given once by its name and recorded as given, a prompt of its name
   already kept left as it stands and one the owner removed left removed, its text marked as the release's where
   the row is written now; the agents its declaration
@@ -440,6 +475,3 @@ seeds. The other crates and the server reach the store only through it.
   pause until the server answers, however long its restart takes.
 - **Every number is bound at its widest,** a whole number as a 64-bit integer and a fraction as a
   double, so a statement prepared once takes every later value.
-- **The TypeScript side's transactions write one at a time:** each takes one transaction-scoped
-  advisory lock as it begins and holds it until it ends, whichever process of agency's opened it, so a
-  transaction reads what the one before it wrote.

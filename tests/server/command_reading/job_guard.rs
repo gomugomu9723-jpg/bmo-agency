@@ -5,11 +5,15 @@
 use std::sync::Mutex;
 
 use agency_server::command_reading::job_guard::JobGround;
+use agency_server::command_reading::reviewed::Review;
 use agency_server::command_reading::testbed::Classified;
 use agency_server::command_reading::writes::{Checkouts, DeployTree, ForeignCheckout, SealedTree};
+use agency_server::queue::job_browser::BrowserMark;
 use agency_server::verbs::agent_status::{CLOSED_INPUT, Refuses, shell_hook};
 use agency_server::verbs::job_guard::{through_trees, with_main_copies};
 use serde_json::{Value, json};
+
+use crate::support::git::{at, git};
 
 const HOME: &str = "/home/tester";
 
@@ -25,6 +29,8 @@ struct Stand {
   asked_dirs: Mutex<usize>,
   asked_checkouts: Mutex<usize>,
   recorded: Mutex<Vec<(i64, String)>>,
+  mark: Mutex<Option<BrowserMark>>,
+  review: Option<Review>,
 }
 
 impl JobGround for Stand {
@@ -50,6 +56,22 @@ impl JobGround for Stand {
     *self.asked_checkouts.lock().unwrap() += 1;
 
     self.checkouts.clone()
+  }
+
+  async fn review(&self) -> Option<Review> {
+    self.review.clone()
+  }
+
+  async fn browser_mark(&self) -> Option<BrowserMark> {
+    self.mark.lock().unwrap().clone()
+  }
+
+  async fn count_browser(&self, ran: &[String]) {
+    if let Some(mark) = self.mark.lock().unwrap().as_mut() {
+      for what in ran {
+        *mark.runs.entry(what.clone()).or_default() += 1;
+      }
+    }
   }
 
   async fn deploy_trees(&self) -> Vec<DeployTree> {
@@ -545,6 +567,24 @@ async fn a_supervisor_writes_into_no_deploy_tree() {
   );
 }
 
+// A supervisor's pane has nobody to press a confirmation either, so what would raise one is refused first.
+#[tokio::test]
+async fn a_supervisors_command_that_would_stop_on_a_confirmation_is_refused_with_the_rewrite() {
+  let stand = Stand::default();
+
+  for (command, rewrite) in
+    [("rm -f $S/*", "${S:?}"), ("for f in ${(f)x}; do echo $f; done", "while IFS= read -r")]
+  {
+    let why = refused(answered(command, SUPERVISOR, &stand).await);
+
+    assert!(why.contains(rewrite), "{why}");
+  }
+
+  for command in [r#"rm -f "${S:?}"/*.md"#, "cat notes.md | head -5"] {
+    assert!(matches!(answered(command, SUPERVISOR, &stand).await, Answered::Sent(_)), "{command}");
+  }
+}
+
 #[tokio::test]
 async fn a_supervisors_kill_or_install_runs() {
   let stand = Stand::default();
@@ -573,4 +613,340 @@ async fn a_command_that_would_print_a_saved_value_is_refused_without_asking_the_
     0,
     "and it is judged before the records are asked about"
   );
+}
+
+// A job working in one checkout of `web`, its send carrying out the given part.
+fn looking(part: Option<(u32, u32)>) -> Stand {
+  Stand {
+    checkouts: Checkouts {
+      own: vec!["/home/tester/repos/web".into()],
+      ..Checkouts::default()
+    },
+    mark: Mutex::new(Some(BrowserMark {
+      part,
+      ..BrowserMark::default()
+    })),
+    ..Stand::default()
+  }
+}
+
+// The guard's refusal of a shell command run from the client folder of that checkout, or nothing.
+async fn look(command: &str, stand: &Stand) -> Option<String> {
+  let call = json!({
+    "tool_name": "Bash",
+    "cwd": "/home/tester/repos/web/client",
+    "tool_input": { "command": command },
+  });
+  let answer = shell_hook(&call.to_string(), JOB, HOME, stand).await?;
+  let answer: Value = serde_json::from_str(&answer).unwrap();
+  let out = &answer["hookSpecificOutput"];
+
+  (out["permissionDecision"] == "deny")
+    .then(|| out["permissionDecisionReason"].as_str().unwrap().to_owned())
+}
+
+#[tokio::test]
+async fn the_runs_that_repeated_a_screen_are_refused() {
+  let script = tempfile::NamedTempFile::new().unwrap();
+
+  std::fs::write(
+    script.path(),
+    r#"set -u
+repo=/home/tester/repos/web
+cd "$repo" || exit 1
+git checkout -q 6d9c5ec4c -- client/apps client/tests || exit 1
+cd client
+bun tests/support/browser-console.ts > console.log 2>&1 &
+bmo-testbed run -- bun test tests/browser/organization-group.test.ts > baseline.log 2>&1
+"#,
+  )
+  .unwrap();
+
+  let baseline = format!("bash {}", script.path().display());
+
+  for (command, said) in [
+    (
+      "BMO_CONSOLE_TEST_URL=http://127.0.0.1:1/console /home/tester/bin/bmo-testbed run -- bun test tests/browser/{own-roles,provider-usage}.test.ts > rerun.log 2>&1",
+      "names no browser file",
+    ),
+    (
+      "for f in own-agents app-catalogue; do bmo-testbed run -- bun test tests/browser/$f.test.ts; done",
+      "names no browser file",
+    ),
+    ("bun test tests/browser", "names no browser file"),
+    (
+      "git checkout -q HEAD~1 -- client/apps/web/app client/apps/web/i18n && cd client && for f in settings; do bmo-testbed run -- bun test tests/browser/$f.test.ts; done",
+      "old code",
+    ),
+    (baseline.as_str(), "old code"),
+    ("git archive HEAD~1 client | tar -x -C /tmp/base", "old code"),
+    ("git worktree add /tmp/base HEAD~1", "old code"),
+    ("cd /tmp/base/client && bun tests/support/browser-console.ts", "old code"),
+    (
+      "cat > /tmp/absent/run.sh <<'END'\nbun test tests/browser/\nEND\nbash /tmp/absent/run.sh",
+      "names no browser file",
+    ),
+  ] {
+    let reason = look(command, &looking(None)).await.expect(command);
+
+    assert!(reason.contains(said), "{command}: {reason}");
+  }
+}
+
+#[tokio::test]
+async fn a_send_looks_once_and_once_more_after_a_mend() {
+  let stand = looking(Some((3, 3)));
+
+  for command in [
+    "bun tests/support/browser-console.ts > console.log 2>&1",
+    "bmo-testbed run -- bun test tests/browser/sign-in.test.ts",
+    "timeout -k 10 100 bun tests/browser/sign-in.test.ts",
+    "playwright-cli open http://127.0.0.1:1/console",
+    "playwright-cli click e3",
+    "playwright-cli click e4",
+    "playwright-cli screenshot",
+    "bun tests/support/browser-console.ts",
+    "git checkout -q HEAD -- tests/support/browser-console.ts",
+    "bmo check --checkout /home/tester/repos/web",
+  ] {
+    assert_eq!(look(command, &stand).await, None, "{command}");
+  }
+
+  for command in [
+    "bun test ./tests/browser/sign-in.test.ts",
+    "cd .. && bun test client/tests/browser/sign-in.test.ts",
+    "bash -c 'bun tests/support/browser-console.ts'",
+  ] {
+    let reason = look(command, &stand).await.expect(command);
+
+    assert!(reason.contains("already run 2 times"), "{command}: {reason}");
+  }
+
+  // A command refused for something else is no run of its file.
+  let heavy = Stand {
+    heavy: Some(Classified {
+      heavy: true,
+      ..Classified::default()
+    }),
+    ..looking(None)
+  };
+
+  assert!(look("bun test tests/browser/sign-in.test.ts", &heavy).await.is_some());
+  assert!(heavy.mark.lock().unwrap().as_ref().unwrap().runs.is_empty());
+}
+
+#[tokio::test]
+async fn a_middle_part_takes_no_look_and_a_job_with_no_mark_is_held_to_none() {
+  let middle = looking(Some((1, 3)));
+
+  for command in [
+    "bun test tests/browser/sign-in.test.ts",
+    "bun tests/support/browser-console.ts",
+    "playwright-cli open",
+    "bunx playwright test",
+    "bmo check --checkout /home/tester/repos/web",
+    "bmo-testbed check",
+  ] {
+    let reason = look(command, &middle).await.expect(command);
+
+    assert!(reason.contains("others follow"), "{command}: {reason}");
+  }
+
+  for command in [
+    "bun test tests/unit/words.test.ts",
+    "cat tests/browser/sign-in.test.ts",
+    "rg -n 'bun test tests/browser' docs",
+    "git add tests/browser/sign-in.test.ts && git commit -m 'Run tests/browser once'",
+    "bmo check --leave-browser --checkout /home/tester/repos/web",
+    "bmo check quick",
+  ] {
+    assert_eq!(look(command, &middle).await, None, "{command}");
+  }
+
+  let unmarked = Stand::default();
+
+  assert_eq!(look("bun test tests/browser", &unmarked).await, None);
+  assert_eq!(look("git archive HEAD~1 | tar -x -C /tmp/base", &unmarked).await, None);
+}
+
+#[tokio::test]
+async fn a_run_cannot_be_repeated_around_the_count() {
+  let repository = tempfile::tempdir().unwrap();
+  let root = repository.path().to_string_lossy().into_owned();
+  let client = format!("{root}/client");
+
+  std::fs::create_dir_all(format!("{client}/tests/browser")).unwrap();
+  std::fs::create_dir_all(format!("{root}/plain/tests")).unwrap();
+  std::fs::write(format!("{client}/tests/browser/sign-in.test.ts"), "").unwrap();
+
+  let answer = async |command: &str, at: &str, part: (u32, u32)| {
+    let stand = looking(Some(part));
+
+    let stand = Stand {
+      checkouts: Checkouts {
+        own: vec![root.clone()],
+        ..Checkouts::default()
+      },
+      ..stand
+    };
+    let call = json!({ "tool_name": "Bash", "cwd": at, "tool_input": { "command": command } });
+
+    shell_hook(&call.to_string(), JOB, HOME, &stand)
+      .await
+      .filter(|answer| answer.contains("\"deny\""))
+  };
+
+  for command in [
+    "for i in 1 2 3; do bun test tests/browser/sign-in.test.ts; done",
+    "until bun test tests/browser/sign-in.test.ts; do echo again; done",
+    "bun test",
+    "bun test tests",
+    "bun test sign-in",
+    "bunx playwright test e2e/*.spec.ts",
+  ] {
+    let refused = answer(command, &client, (3, 3)).await.expect(command);
+
+    assert!(refused.contains("names no browser file"), "{command}: {refused}");
+  }
+
+  for command in [
+    "bun run test tests/browser/sign-in.test.ts",
+    "npm test -- tests/browser/sign-in.test.ts",
+    "bunx playwright test e2e/login.spec.ts",
+    "bmo test suite sign-in",
+  ] {
+    assert!(answer(command, &client, (1, 3)).await.is_some(), "{command}");
+  }
+
+  let plain = format!("{root}/plain");
+
+  assert_eq!(answer("bun test", &plain, (1, 3)).await, None);
+  assert_eq!(answer("bun test tests/unit/words.test.ts", &client, (1, 3)).await, None);
+}
+
+#[tokio::test]
+async fn a_review_job_stands_the_reviewed_code_up_and_looks_at_it_there_and_no_other_job_does() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = at(folder.path());
+  let (checkout, beside) = (format!("{root}/web"), format!("{root}/reviewed"));
+  let run = |args: &[&str]| git(&[&["-C", checkout.as_str()], args].concat());
+  let commit = |subject: &str| {
+    run(&["commit", "--quiet", "--allow-empty", "-m", subject]);
+    run(&["rev-parse", "HEAD"])
+  };
+
+  git(&["init", "--quiet", "--initial-branch=main", &checkout]);
+  let main = commit("main");
+
+  run(&["update-ref", "refs/remotes/origin/main", &main]);
+  run(&["switch", "--quiet", "-c", "pull"]);
+  let head = commit("head");
+
+  run(&["switch", "--quiet", "main"]);
+  run(&["worktree", "add", "--quiet", "--detach", &beside, &head]);
+  std::fs::create_dir_all(format!("{beside}/tests/browser")).unwrap();
+  std::fs::write(format!("{beside}/tests/browser/sign-in.test.ts"), "").unwrap();
+
+  let job = |review: Option<Review>| Stand {
+    checkouts: Checkouts {
+      own: vec![checkout.clone()],
+      ..Checkouts::default()
+    },
+    review,
+    ..looking(None)
+  };
+  let refusal = async |command: &str, stand: &Stand| {
+    let call = json!({ "tool_name": "Bash", "cwd": checkout, "tool_input": { "command": command } });
+
+    shell_hook(&call.to_string(), JOB, HOME, stand)
+      .await
+      .filter(|answer| answer.contains("\"deny\""))
+  };
+  let review = Some(Review {
+    head: Some(head.clone()),
+  });
+
+  for command in [
+    format!("git worktree add --detach ../next {head}"),
+    format!("git -C {root} -C web worktree add -b look \"../next\" '{head}'"),
+    "cd ../reviewed && bun test tests/browser/sign-in.test.ts".to_owned(),
+  ] {
+    assert_eq!(refusal(&command, &job(review.clone())).await, None, "{command}");
+    let reason = refusal(&command, &job(None)).await.expect(&command);
+
+    assert!(reason.contains("old code"), "no review: {command}: {reason}");
+  }
+
+  for command in [
+    "git worktree add --detach ../next origin/main".to_owned(),
+    "git worktree add --detach ../next".to_owned(),
+    format!("git archive {head} | tar -x -C ../next"),
+    format!("git worktree add -fb {head} ../next origin/main"),
+    format!("git --git-dir=../other/.git worktree add --detach ../next {head}"),
+    format!("git -C $ELSEWHERE worktree add --detach ../next {head}"),
+    format!("git restore --source {head} -- . && bun test tests/unit/words.test.ts"),
+    "cd .. && bun test web/tests/browser/sign-in.test.ts && bun /tmp/tests/browser/sign-in.test.ts"
+      .to_owned(),
+  ] {
+    let reason = refusal(&command, &job(review.clone())).await.expect(&command);
+
+    assert!(reason.contains("old code"), "{command}: {reason}");
+  }
+}
+
+// A session's record holding these calls, each answered `ago` seconds before now after taking `took` seconds.
+fn record(folder: &std::path::Path, calls: &[(&str, i64, i64)]) -> String {
+  let stamp = |ago: i64| (chrono::Utc::now() - chrono::Duration::seconds(ago)).to_rfc3339();
+  let lines: String = calls
+    .iter()
+    .enumerate()
+    .map(|(at, (command, ago, took))| {
+      let used = json!({ "type": "tool_use", "id": format!("call-{at}"), "name": "Bash", "input": { "command": command } });
+      let result = json!({ "type": "tool_result", "tool_use_id": format!("call-{at}") });
+
+      format!(
+        "{}\n{}\n",
+        json!({ "type": "assistant", "timestamp": stamp(ago + took), "message": { "content": [used] } }),
+        json!({ "type": "user", "timestamp": stamp(*ago), "message": { "content": [result] } }),
+      )
+    })
+    .collect();
+  let path = folder.join("session.jsonl");
+
+  std::fs::write(&path, lines).unwrap();
+  path.to_string_lossy().into_owned()
+}
+
+#[tokio::test]
+async fn short_waits_repeated_are_refused_once_their_total_passes_the_limit() {
+  let folder = tempfile::tempdir().unwrap();
+  let stand = Stand::default();
+  let ask = async |calls: &[(&str, i64, i64)], subagent: bool| {
+    let mut input = json!({
+      "tool_name": "Bash",
+      "tool_input": { "command": "sleep 9" },
+      "transcript_path": record(folder.path(), calls),
+    });
+
+    if subagent {
+      input["agent_id"] = json!("a1");
+    }
+
+    let answer: Value =
+      serde_json::from_str(&shell_hook(&input.to_string(), JOB, HOME, &stand).await.unwrap()).unwrap();
+
+    answer["hookSpecificOutput"]["permissionDecisionReason"].as_str().map(str::to_owned)
+  };
+  let slept = ("sleep 9", 20, 9);
+  // A loop that may wait 30 s and ended after 1 s.
+  let early = ("for i in {1..10}; do test -f x && break; sleep 3; done", 20, 1);
+
+  assert_eq!(ask(&[slept; 5], false).await, None);
+
+  let reason = ask(&[slept; 6], false).await.expect("54 s waited and 9 s more");
+
+  assert!(reason.contains("waited about 54 s"), "{reason}");
+  assert_eq!(ask(&[("sleep 9", 400, 9); 6], false).await, None);
+  assert_eq!(ask(&[early; 20], false).await, None);
+  assert_eq!(ask(&[slept; 6], true).await, None);
 }

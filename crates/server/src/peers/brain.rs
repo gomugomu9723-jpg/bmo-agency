@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use bmo_brain_client::{
   Brain as BrainMember, BrainClient, BrainKind, BrainsQuery, ClientFailure, ConsolidationQuery,
-  Declaration, DeclaredMemory, HolderReach, MemoriesQuery, NewBrain, NewMemory, PersonaQuery,
-  SubjectsQuery,
+  Declaration, DeclaredMemory, HolderReach, MemoriesQuery, NewBrain, NewMemory, PersonaQuery, RecallHealth,
+  SubjectsQuery, Tending,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -89,6 +89,11 @@ pub trait Brain: Send + Sync {
   /// The agent's own brain made under its key, named as given, where the brain keeps none yet: filed under
   /// the id of the login account owning it, and refused where none is named.
   fn make<'a>(&'a self, agent: &'a str, name: &'a str, owner: Option<i64>) -> Asking<'a, Made>;
+  /// As `make`, the brain made left out of every list that names no agent's key; nothing where no brain is
+  /// deployed.
+  fn make_unlisted<'a>(&'a self, _agent: &'a str, _name: &'a str, _owner: Option<i64>) -> Asking<'a, Made> {
+    Box::pin(async { Ok(Made::Undeployed) })
+  }
   /// The agent's brain let go whole, once nothing writes there.
   fn forget<'a>(&'a self, agent: &'a str) -> Asking<'a, ()>;
   /// The agent's brain taken whole or, for a preview, found and counted with nothing taken.
@@ -97,6 +102,10 @@ pub trait Brain: Send + Sync {
   fn discipline(&self) -> Asking<'_, String>;
   /// The persona the agent's brain renders of the layers named, comma-separated.
   fn persona<'a>(&'a self, agent: &'a str, layers: &'a str) -> Asking<'a, Rendered>;
+  /// How the brain's recalls of the last quarter hour went; none where no brain is deployed or it does not say.
+  fn recall_health(&self) -> Asking<'_, Option<RecallHealth>> {
+    Box::pin(async { Ok(None) })
+  }
   /// What the agent's brain holds to sleep on; none where the agent has no brain.
   fn pending<'a>(&'a self, _agent: &'a str) -> Asking<'a, Option<Pending>> {
     Box::pin(async { Ok(None) })
@@ -104,6 +113,15 @@ pub trait Brain: Send + Sync {
   /// A sleep's summary written into the agent's brain: one reflection labelled with the day it slept for.
   fn slept<'a>(&'a self, _agent: &'a str, _date: &'a str, _summary: &'a str) -> Asking<'a, ()> {
     Box::pin(async { Ok(()) })
+  }
+  /// A tending of the agent's brain started, or gone on with where one was cut off, and how it stands; none where
+  /// the agent has no brain or the brain is not set up to tend.
+  fn tend<'a>(&'a self, _agent: &'a str) -> Asking<'a, Option<Tending>> {
+    Box::pin(async { Ok(None) })
+  }
+  /// How the latest tending of the agent's brain stands, starting none.
+  fn tending<'a>(&'a self, _agent: &'a str) -> Asking<'a, Option<Tending>> {
+    Box::pin(async { Ok(None) })
   }
   /// The active memories the agent's brain holds about an item, each by its id and text; none where the agent
   /// has no brain or the brain knows no such item.
@@ -179,7 +197,13 @@ impl PublishedBrain {
 
   /// The agent's brain made where none is kept under its key, filed under its owner's account: refused where
   /// it names none.
-  async fn made(&self, agent: &str, name: &str, owner: Option<i64>) -> Result<Made, PeerFault> {
+  async fn made(
+    &self,
+    agent: &str,
+    name: &str,
+    owner: Option<i64>,
+    listed: Option<bool>,
+  ) -> Result<Made, PeerFault> {
     if self.find(agent).await?.is_some() {
       return Ok(Made::Kept);
     }
@@ -196,6 +220,7 @@ impl PublishedBrain {
       agent_key: agent.to_owned(),
       kind: Some(BrainKind::Agent),
       name: Some(name.to_owned()).filter(|name| !name.is_empty()),
+      listed,
     };
 
     keyed_call!(self.client, client => client.brain_add(&asked)).await.map_err(fault)?;
@@ -285,6 +310,24 @@ impl PublishedBrain {
     }))
   }
 
+  /// The agent's brain tended or its tending read; a brain with no model to tend with is none.
+  async fn tending_of(&self, agent: &str, start: bool) -> Result<Option<Tending>, PeerFault> {
+    let Some(brain) = self.find(agent).await? else {
+      return Ok(None);
+    };
+    let answered = if start {
+      keyed_call!(self.client, client => client.tend(brain.id)).await
+    } else {
+      keyed_call!(self.client, client => client.tending(brain.id)).await
+    };
+
+    match answered.map_err(fault) {
+      Ok(tending) => Ok(Some(tending)),
+      Err(PeerFault::Failed { status: 409, .. }) => Ok(None),
+      Err(why) => Err(why),
+    }
+  }
+
   /// The active memories linked to the item's subject in the agent's brain, where it has both.
   async fn memories_of_item(&self, agent: &str, item: i64) -> Result<Vec<(i64, String)>, PeerFault> {
     let Some(brain) = self.find(agent).await? else {
@@ -363,6 +406,14 @@ fn fault(why: ClientFailure) -> PeerFault {
 }
 
 impl Brain for PublishedBrain {
+  fn recall_health(&self) -> Asking<'_, Option<RecallHealth>> {
+    Box::pin(async move {
+      let health = keyed_call!(self.client, client => client.health()).await.map_err(fault)?;
+
+      Ok(health.recall)
+    })
+  }
+
   fn hold<'a>(
     &'a self,
     holder: &'a str,
@@ -398,7 +449,11 @@ impl Brain for PublishedBrain {
   }
 
   fn make<'a>(&'a self, agent: &'a str, name: &'a str, owner: Option<i64>) -> Asking<'a, Made> {
-    Box::pin(async move { self.made(agent, name, owner).await })
+    Box::pin(async move { self.made(agent, name, owner, None).await })
+  }
+
+  fn make_unlisted<'a>(&'a self, agent: &'a str, name: &'a str, owner: Option<i64>) -> Asking<'a, Made> {
+    Box::pin(async move { self.made(agent, name, owner, Some(false)).await })
   }
 
   fn forget<'a>(&'a self, agent: &'a str) -> Asking<'a, ()> {
@@ -419,6 +474,14 @@ impl Brain for PublishedBrain {
 
   fn pending<'a>(&'a self, agent: &'a str) -> Asking<'a, Option<Pending>> {
     Box::pin(async move { self.pending_in(agent).await })
+  }
+
+  fn tend<'a>(&'a self, agent: &'a str) -> Asking<'a, Option<Tending>> {
+    Box::pin(async move { self.tending_of(agent, true).await })
+  }
+
+  fn tending<'a>(&'a self, agent: &'a str) -> Asking<'a, Option<Tending>> {
+    Box::pin(async move { self.tending_of(agent, false).await })
   }
 
   fn item_memories<'a>(&'a self, agent: &'a str, item: i64) -> Asking<'a, Vec<(i64, String)>> {

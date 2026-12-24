@@ -1,47 +1,18 @@
 //! The Codex reader: the app-server's answer and a rollout's token count read into windows as the parity
 //! cases record them, a rollout written within the last minute read without starting the program, the
 //! app-server asked otherwise, and a failed ask carrying what the program said and leaving the slot as it
-//! was. Every registered login is asked on its own home, and its windows kept under its own account.
+//! was.
 
-use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cache_siren::codex::{
-  CodexReader, Login as CodexLogin, Logins as CodexLogins, MODE, windows_of_answer, windows_of_rollout,
-};
-use cache_siren::{Keeping, Reader, Slot, Window};
+use cache_siren::codex::{CodexReader, SLOT, windows_of_answer, windows_of_rollout};
+use cache_siren::{Keeping, Reader, Window};
 use serde_json::{Value, json};
 
 use crate::support::scratch::Scratch;
-
-// The logins a test hands the reader, named as the store would.
-struct Held(Vec<CodexLogin>);
-
-impl CodexLogins for Held {
-  fn logins(&self) -> Pin<Box<dyn Future<Output = Result<Vec<CodexLogin>, String>> + Send + '_>> {
-    Box::pin(async move { Ok(self.0.clone()) })
-  }
-}
-
-// One login of an account under a home.
-fn one(account: &str, home: &Path) -> Arc<dyn CodexLogins> {
-  Arc::new(Held(vec![CodexLogin {
-    account: account.to_owned(),
-    home: home.to_path_buf(),
-  }]))
-}
-
-// The slot one account's windows stand in.
-fn slot(account: &str) -> Slot<'_> {
-  Slot {
-    mode: MODE,
-    account,
-  }
-}
 
 // The moment the rollout's token count was written, and every other moment from it, in epoch
 // milliseconds; nothing reads the real clock.
@@ -147,27 +118,19 @@ const ANSWERS: &str = r#"while IFS= read -r line; do
   esac
 done"#;
 
-#[test]
-fn a_reading_stands_six_one_minute_passes() {
-  let reader = CodexReader::new(one("spare", Path::new("/nowhere")), PathBuf::from("/nowhere"));
-
-  assert_eq!(reader.cadence(), Duration::from_secs(60));
-  assert_eq!(reader.fresh(), Duration::from_secs(360));
-}
-
 #[tokio::test]
 async fn a_rollout_written_within_the_minute_is_read_and_the_app_server_is_asked_otherwise() {
   let dir = tempfile::tempdir().unwrap();
-  let home = dir.path().join("home");
+  let sessions = dir.path().join("sessions");
 
-  rollout(&home.join("sessions"));
+  rollout(&sessions);
 
-  let reader = CodexReader::new(one("spare", &home), program(dir.path(), "codex", ANSWERS));
-  let recent = reader.current(&home, WRITTEN_MS + 60_000).await.unwrap();
+  let reader = CodexReader::new(sessions, program(dir.path(), "codex", ANSWERS));
+  let recent = reader.current(WRITTEN_MS + 60_000).await.unwrap();
 
   assert_eq!(recent[0].utilization, 0.12, "the rollout's reading, with no process started");
   assert_eq!(
-    reader.current(&home, WRITTEN_MS + 60_001).await.unwrap()[0].utilization,
+    reader.current(WRITTEN_MS + 60_001).await.unwrap()[0].utilization,
     0.4,
     "the app-server's"
   );
@@ -177,13 +140,13 @@ async fn a_rollout_written_within_the_minute_is_read_and_the_app_server_is_asked
 async fn a_pass_keeps_the_app_servers_windows_and_a_failed_one_carries_what_the_program_said() {
   let scratch = Scratch::new().await;
   let dir = tempfile::tempdir().unwrap();
-  let empty = dir.path().join("none");
-  let answering = Arc::new(CodexReader::new(one("spare", &empty), program(dir.path(), "codex", ANSWERS)));
+  let answering =
+    Arc::new(CodexReader::new(dir.path().join("none"), program(dir.path(), "codex", ANSWERS)));
   let keeping = Keeping::new(scratch.db().clone(), vec![answering.clone()]);
 
   answering.pass(&keeping, WRITTEN_MS).await;
 
-  let read = keeping.read(slot("spare")).await.unwrap();
+  let read = keeping.read(SLOT).await.unwrap();
 
   assert_eq!(read.windows.len(), 1);
   assert_eq!(read.windows[0].window.name, "codex:codex:primary");
@@ -191,20 +154,16 @@ async fn a_pass_keeps_the_app_servers_windows_and_a_failed_one_carries_what_the_
   assert_eq!(read.fresh, Duration::from_secs(360));
 
   let failing = CodexReader::new(
-    one("spare", &empty),
+    dir.path().join("none"),
     program(dir.path(), "failing", "echo 'not logged in' >&2\nexit 1"),
   );
 
   assert_eq!(
-    failing.current(&empty, WRITTEN_MS).await.unwrap_err(),
+    failing.current(WRITTEN_MS).await.unwrap_err(),
     "app-server closed before returning rate limits: not logged in"
   );
 
   failing.pass(&keeping, WRITTEN_MS + 60_000).await;
 
-  assert_eq!(
-    keeping.read(slot("spare")).await.unwrap(),
-    read,
-    "a failed pass leaves the slot as it was"
-  );
+  assert_eq!(keeping.read(SLOT).await.unwrap(), read, "a failed pass leaves the slot as it was");
 }

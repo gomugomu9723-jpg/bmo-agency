@@ -13,7 +13,7 @@ use policy::fill_marks;
 use policy::roles::ROLES;
 use policy::supervisors::SUPERVISORS;
 use regex::Regex;
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 use store::run;
@@ -23,6 +23,7 @@ use super::claude_accounts::Judging;
 use super::sessions::asked_by;
 use super::supervisor_removal::{Left, remove};
 use super::supervisor_reset::{reset_whole, rooms_named, to_its_end};
+use super::supervisor_settings::Settings;
 use super::{Call, Refused, Route, answer, set_setting, setting};
 use crate::access::Acting;
 use crate::conversational::Settings as Conversation;
@@ -60,6 +61,20 @@ fn not_found(name: &str) -> Refused {
   Refused::new(StatusCode::NOT_FOUND, format!("There is no supervisor {name}."))
 }
 
+/// Refused 409 `room-bound` for a supervisor of one room: what would lead from it to anywhere else.
+pub(super) fn refuse_bound(supervisor: &Supervisor) -> Result<(), Refused> {
+  match supervisor.bound_room {
+    None => Ok(()),
+    Some(_) => Err(
+      Refused::new(
+        StatusCode::CONFLICT,
+        format!("The supervisor {} answers its own room alone.", supervisor.name),
+      )
+      .with_code("room-bound"),
+    ),
+  }
+}
+
 /// The gates a supervisor's send passes, once each with the first part it stands in, with its own switch, on
 /// unless it holds off.
 async fn gates_view(db: &DatabaseConnection, name: &str) -> Result<Value, Refused> {
@@ -81,8 +96,9 @@ pub async fn view(ground: &Ground, supervisor: &Supervisor) -> Result<Value, Ref
   let sampling = agent_sampling::view(db, &supervisor.name).await.map(|view| view["values"].clone()).ok();
   let accounts = super::supervisor_accounts::accounts_of(db, &supervisor.name).await?;
   let road = supervisor.road.as_ref();
+  let settings = Settings::of(db, &supervisor.name).await?;
 
-  Ok(json!({
+  let mut view = json!({
     "name": supervisor.name,
     "label": supervisor.label,
     "ownerAccount": supervisor.owner_account,
@@ -110,16 +126,32 @@ pub async fn view(ground: &Ground, supervisor: &Supervisor) -> Result<Value, Ref
     "researchRoad": supervisor.research_road,
     "gates": gates_view(db, &supervisor.name).await?,
     "voice": supervisor.voice,
+    "liveOn": settings.live_on,
+    "messageLanguage": settings.message_language,
+    "voiceLanguage": settings.voice_language,
+    "briefingLanguage": settings.briefing_language,
+    "liveHearing": settings.live_hearing,
+    "liveVoice": settings.live_voice,
+    "liveSilenceMs": settings.silence_ms(),
+    "livePatienceMs": settings.patience_ms(),
     "sampling": sampling,
     "seeded": supervisor.builtin,
     "servesPlatform": supervisor.serves_platform,
     "resetPoint": crate::supervisor_run::overtaken::point(db, &supervisor.name).await,
-  }))
+    "boundRoom": supervisor.bound_room,
+  });
+
+  view["liveAnswer"] = json!(settings.answers_live());
+  view["liveRoad"] = json!(settings.live_road);
+  view["liveExchange"] = json!(settings.live_exchange());
+
+  Ok(view)
 }
 
 /// `GET /supervisors`: every supervisor the caller reaches. The platform's call, every one; a member's, the
 /// rows filed under their own account and those filed under the units they head, a head above heading the units
-/// below as the chain answers the unit's link (docs/api.md, 「Who a caller acts for」).
+/// below as the chain answers the unit's link (docs/api.md, 「Who a caller acts for」). A supervisor of one room is
+/// listed only where `bound=all` asks for it.
 pub struct SupervisorList;
 
 impl Route for SupervisorList {
@@ -137,11 +169,16 @@ impl Route for SupervisorList {
       call.query("ownerAccount").as_deref(),
       None,
       None,
+      None,
     )
     .await?;
+    let held = match call.query("bound").as_deref() {
+      Some("all") => supervisors::every(call.store()).await?,
+      _ => supervisors::unbound(call.store()).await?,
+    };
     let mut items = vec![];
 
-    for supervisor in supervisors::every(call.store()).await? {
+    for supervisor in held {
       if !reach.reaches_row(supervisor.owner_account, None).await? {
         continue;
       }
@@ -307,7 +344,11 @@ fn retired(body: &Value) -> Result<(), Refused> {
 // The road a body names over the one `held`, judged against the chat line: its provider and model, each kept
 // where the body names it not, and its effort, thinking, answer ceiling and advisor, kept only while the provider
 // and model stay; none where the body names no field of a road. An advisor refused is refused under its own field.
-async fn road_of(ground: &Ground, body: &Value, held: Option<&Entry>) -> Result<Option<Entry>, Refused> {
+pub(super) async fn road_of(
+  ground: &Ground,
+  body: &Value,
+  held: Option<&Entry>,
+) -> Result<Option<Entry>, Refused> {
   const FIELDS: [&str; 8] = [
     "provider",
     "account",
@@ -357,6 +398,24 @@ async fn road_of(ground: &Ground, body: &Value, held: Option<&Entry>) -> Result<
     })?;
 
   Ok(judged.entries.into_iter().next())
+}
+
+/// The road a save names for a supervisor's separate live talk session, judged as a supervisor's road is, its
+/// account against the supervisor's owner.
+pub(super) async fn live_road_judged(
+  ground: &Ground,
+  named: &Value,
+  owner: Option<i64>,
+) -> Result<(), Refused> {
+  let judged = async {
+    if let Some(road) = road_of(ground, named, None).await? {
+      super::role_agents::account_judged(ground, &road, owner, None).await?;
+    }
+
+    Ok(())
+  };
+
+  judged.await.map_err(|refused: Refused| refused.with_field("liveRoad"))
 }
 
 // The road the researches a supervisor asks go out on as a body names it (docs/supervisors.md, 「The road its
@@ -456,6 +515,73 @@ fn call_names_of(body: &Value) -> Result<Option<Option<String>>, Refused> {
   Ok(Some(supervisors::call_names_line(&names)))
 }
 
+/// The icon a body names: one icon name of the console's set, none for null or blank.
+pub(super) fn icon_of(named: &Value) -> Result<Option<String>, Refused> {
+  match named {
+    Value::Null => Ok(None),
+    Value::String(icon) if icon.trim().is_empty() => Ok(None),
+    Value::String(icon)
+      if icon.trim().chars().count() <= ICON_MOST && !icon.contains(char::is_whitespace) =>
+    {
+      Ok(Some(icon.trim().to_owned()))
+    }
+    _ => Err(bad("icon", format!("An icon is one icon name of at most {ICON_MOST} characters."))),
+  }
+}
+
+/// A supervisor added on its one road, as one added on the console is.
+pub(super) struct Added<'a> {
+  pub(super) name: &'a str,
+  pub(super) label: &'a str,
+  pub(super) owner: Option<i64>,
+  pub(super) icon: &'a str,
+  pub(super) repository: Option<String>,
+  pub(super) road: &'a Entry,
+  /// Its compaction threshold, none for its road's provider's default.
+  pub(super) fold_ratio: Option<f64>,
+  /// The one room it is of, none for a supervisor of any.
+  pub(super) bound_room: Option<i64>,
+}
+
+pub(super) async fn insert<C: ConnectionTrait>(db: &C, added: Added<'_>) -> Result<(), Refused> {
+  let Added { name, road, .. } = added;
+  let conversation = Conversation::console_added();
+  let warming: BTreeMap<&str, bool> = BTreeMap::from([(road.provider.as_str(), true)]);
+  let fold_ratio = added.fold_ratio.unwrap_or_else(|| default_fold_ratio(road));
+
+  run(
+    db,
+    r#"INSERT INTO "supervisors" ("name", "label", "owner_account", "icon", "brain_folder", "session_scope",
+         "prompt_shape", "repository", "provider", "model", "effort", "thinking", "answer_tokens", "warming",
+         "fold_ratio", "created_at", "updated_at", "advisor", "thinking_budget", "bound_room_id")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17, $18, $19)"#,
+    vec![
+      name.into(),
+      added.label.into(),
+      added.owner.into(),
+      added.icon.into(),
+      format!("agents/{name}").into(),
+      conversation.scope.word().into(),
+      conversation.shape.word().into(),
+      added.repository.into(),
+      road.provider.clone().into(),
+      road.model.clone().into(),
+      road.effort.clone().into(),
+      road.thinking.clone().into(),
+      road.answer_tokens.into(),
+      serde_json::to_string(&warming).map_err(Refused::failed)?.into(),
+      fold_ratio.into(),
+      now_ms().into(),
+      road.advisor.clone().into(),
+      road.thinking_budget.into(),
+      added.bound_room.into(),
+    ],
+  )
+  .await?;
+
+  Ok(())
+}
+
 // The compaction threshold a supervisor added on a road is given where it names none: its provider's declared
 // default, the policy's general share where it declares none (docs/supervisors.md, 「What a provider declares for a conversation」).
 fn default_fold_ratio(road: &Entry) -> f64 {
@@ -531,41 +657,25 @@ impl Route for SupervisorCreate {
       .await?
       .ok_or_else(|| bad("provider", "A supervisor's road names its provider and its model."))?;
     let repository = repository_of(call.store(), &body).await?.flatten();
-    let fold_ratio = fold_ratio_of(&body)?.unwrap_or_else(|| default_fold_ratio(&road));
-    let conversation = Conversation::console_added();
-    let warming: BTreeMap<&str, bool> = BTreeMap::from([(road.provider.as_str(), true)]);
-    let now = now_ms();
+    let fold_ratio = fold_ratio_of(&body)?;
 
-    run(
+    insert(
       call.store(),
-      r#"INSERT INTO "supervisors" ("name", "label", "owner_account", "icon", "brain_folder", "session_scope",
-           "prompt_shape", "repository", "provider", "model", "effort", "thinking", "answer_tokens", "warming",
-           "fold_ratio", "created_at", "updated_at", "advisor", "thinking_budget")
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17, $18)"#,
-      vec![
-        name.clone().into(),
-        label.clone().into(),
-        owner.into(),
-        SUPERVISORS.added_icon.clone().into(),
-        format!("agents/{name}").into(),
-        conversation.scope.word().into(),
-        conversation.shape.word().into(),
-        repository.into(),
-        road.provider.clone().into(),
-        road.model.clone().into(),
-        road.effort.clone().into(),
-        road.thinking.clone().into(),
-        road.answer_tokens.into(),
-        serde_json::to_string(&warming).map_err(Refused::failed)?.into(),
-        fold_ratio.into(),
-        now.into(),
-        road.advisor.clone().into(),
-        road.thinking_budget.into(),
-      ],
+      Added {
+        name: &name,
+        label: &label,
+        owner,
+        icon: &SUPERVISORS.added_icon,
+        repository,
+        road: &road,
+        fold_ratio,
+        bound_room: None,
+      },
     )
     .await?;
 
-    let brain = born(call.ground().peers.brain.as_ref(), &name, &label, owner).await;
+    let supervisor = supervisors::named(call.store(), &name).await?.ok_or_else(|| not_found(&name))?;
+    let brain = born(call.ground().peers.brain.as_ref(), &supervisor, &label).await;
 
     // An account's first agent brain holds none of its copies' memory packs, the brain refusing a holder whose
     // reach takes in no brain yet, so its copies are kept again to stand them there (docs/person-nodes.md,
@@ -573,7 +683,6 @@ impl Route for SupervisorCreate {
     if let Some(account) = crate::catalogue::kept_on_birth(brain, owner) {
       crate::catalogue::spawn_keep(&call.shared_ground(), vec![account]);
     }
-    let supervisor = supervisors::named(call.store(), &name).await?.ok_or_else(|| not_found(&name))?;
 
     eprintln!("agency: the supervisor {name} was registered");
 
@@ -588,7 +697,8 @@ crate::moved!(SupervisorCreate);
 
 /// The registered supervisor's own brain asked of the brain, under its name, with its label, filed under its
 /// owner. The supervisor stands whatever the brain answers, so what it could not do is logged.
-async fn born(brain: &dyn Brain, name: &str, label: &str, owner: Option<i64>) -> BrainBirth {
+async fn born(brain: &dyn Brain, supervisor: &Supervisor, label: &str) -> BrainBirth {
+  let (name, owner) = (supervisor.name.as_str(), supervisor.owner_account);
   match brain.make(name, label, owner).await {
     Ok(Made::Made) => BrainBirth::Made,
     Ok(Made::Kept) => BrainBirth::Kept,
@@ -654,6 +764,10 @@ impl Route for SupervisorChange {
       );
     }
 
+    if serves_platform == Some(true) {
+      refuse_bound(&held)?;
+    }
+
     let road = road_of(call.ground(), &body, held.road.as_ref()).await?.or(held.road.clone());
 
     if let Some(road) = &road {
@@ -700,16 +814,7 @@ impl Route for SupervisorChange {
     // Its own icon, an icon name of the console's set; null or blank takes it back to the role's.
     let icon = match body.get("icon") {
       None => held.icon.clone(),
-      Some(Value::Null) => None,
-      Some(Value::String(icon)) if icon.trim().is_empty() => None,
-      Some(Value::String(icon))
-        if icon.trim().chars().count() <= ICON_MOST && !icon.contains(char::is_whitespace) =>
-      {
-        Some(icon.trim().to_owned())
-      }
-      Some(_) => {
-        return Err(bad("icon", format!("An icon is one icon name of at most {ICON_MOST} characters.")));
-      }
+      Some(named) => icon_of(named)?,
     };
     let warming = match body.get("warming") {
       None => held.warming.clone(),

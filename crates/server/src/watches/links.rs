@@ -198,8 +198,6 @@ pub struct Roots {
   pub config_dir: PathBuf,
   /// The search path the units are handed.
   pub path: String,
-  /// The Bun runtime the TypeScript scripts this machine starts run on.
-  pub bun: PathBuf,
 }
 
 impl Roots {
@@ -224,7 +222,6 @@ impl Roots {
       jake_hub: machine.var(crate::config::JAKE_HUB).map(PathBuf::from),
       config_dir: machine.var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
       path: machine.var("PATH").unwrap_or("/usr/bin:/bin").to_owned(),
-      bun: machine.program("bun").unwrap_or_else(|| PathBuf::from("bun")),
       home: home.to_path_buf(),
     }
   }
@@ -887,24 +884,10 @@ pub fn write_spec(roots: &Roots, spec: &Spec) -> Result<bool, String> {
 
 /// A file written whole beside itself and moved into place, readable by this account alone.
 fn write_whole(path: &Path, body: &str) -> Result<(), String> {
-  use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-
   let shown = |why: std::io::Error| format!("{}: {why}", path.display());
-  let parent = path.parent().unwrap_or(Path::new("/"));
-  let temporary = path.with_extension(format!("json.{}", std::process::id()));
 
-  std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(shown)?;
-
-  let mut file = std::fs::OpenOptions::new()
-    .write(true)
-    .create(true)
-    .truncate(true)
-    .mode(0o600)
-    .open(&temporary)
-    .map_err(shown)?;
-
-  std::io::Write::write_all(&mut file, body.as_bytes()).map_err(shown)?;
-  std::fs::rename(&temporary, path).map_err(shown)
+  agent_host::disk::private_dir(path.parent().unwrap_or(Path::new("/"))).map_err(shown)?;
+  agent_host::disk::publish_bytes(path, body.as_bytes()).map_err(shown)
 }
 
 /// The node a place stands on, or none for a place here.

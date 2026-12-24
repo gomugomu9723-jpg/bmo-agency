@@ -8,7 +8,8 @@ with the amount the owner names, and again only on his new word, whatever it ans
 ## Arguments
 
 - `amount`: a number above zero, in the currency DeepSeek keeps the balance in; a call without it is refused. One
-  call pays at most the cap the tool holds for that currency.
+  call pays at most the cap the tool holds for that currency. An amount named in another currency is converted to
+  the balance's and confirmed with the person who named it before the call.
 
 ```
 bmo use bmo/deepseek_top_up --json '{"amount": <amount>}'
@@ -46,5 +47,5 @@ An answer with `isError: true` is a refusal; its text says why. Nothing was paid
 | `... over the single top-up cap ...`, `No single top-up cap is held for <currency>` | Tell the owner; a larger top-up, or one in that currency, is his own on DeepSeek's platform. |
 | `the owner's Firefox is open on this machine` | Call again once the owner has closed Firefox. |
 | `another DeepSeek top-up is under way` | Call again once that call has answered. |
-| `the browser ... could not be started`, `stopped answering`, `did not show <what> within <n> seconds` | Tell the owner what the sentence says; call again only on his word. |
+| `the browser ... could not be started`, `failed at <step>`, `did not show <what> within <n> seconds` | Tell the owner what the sentence says; call again only on his word. |
 | `Agency's settings could not be read ...`, `The DeepSeek balance could not be read from agency ...` | Agency did not answer; call again once it does. |

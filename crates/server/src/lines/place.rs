@@ -20,6 +20,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use super::fault;
 use crate::Refusal;
 use crate::command_reading::job_guard::FILE_WRITERS;
+use crate::notice_settings;
 use crate::watches::links::place_node;
 
 /// The variable a resident program names its place in.
@@ -53,9 +54,14 @@ const HOLD_TASKS: &str = "--hold-tasks";
 const HOLD_TEXT_TOOL_CALL: &str = "--hold-text-tool-call";
 const HOLD_WORDING: &str = "--hold-wording";
 const COMPOSE_TYPED: &str = "--compose-typed";
+// The word the start hook is started with where its line's words are lines of the chat page's own.
+const CHAT_LINE: &str = "--chat-line";
 /// The word the stop and submit hooks are started with where the line carries its program's background work
 /// apart (docs/agent-control.md, 「Background work on a line that carries it apart」).
 pub const CARRY_BACKGROUND: &str = "--carry-background";
+// The word the submit, recall and tool hooks are started with in a live talk's place, whose reads they do not
+// wait for (docs/agent-control.md, 「A live talk's hooks wait for no read」).
+const LIVE_TALK: &str = "--live-talk";
 // The word the shell hook is started with where its line guards its shell: it refuses a command that
 // starts Claude Code.
 const REFUSE_CLAUDE: &str = "--refuse-claude";
@@ -186,6 +192,8 @@ pub struct Holds {
   pub text_tool_call: bool,
   pub wording: bool,
   pub compose_typed: bool,
+  /// Whether the start hook words a compaction as the chat page's line.
+  pub chat_line: bool,
   /// Whether a shell command that starts Claude Code is refused before it runs (docs/agents.md, 「No print
   /// mode」). Every shell command is read before it runs either way, to close its standard input.
   pub shell_guard: bool,
@@ -195,6 +203,8 @@ pub struct Holds {
   /// Whether the stop and submit hooks write the program's background work into the place's background
   /// record, the line carrying that work apart.
   pub carry_background: bool,
+  /// How many subagents a job's program may run at once; read where the line guards a job's shell.
+  pub max_subagents: u64,
 }
 
 impl Holds {
@@ -209,9 +219,11 @@ impl Holds {
       text_tool_call: stops,
       wording: stops,
       compose_typed: RUN_LINES.composes_typed_lines(line),
+      chat_line: line == crate::lines::chat::LINE,
       shell_guard: false,
       job_guard: RUN_LINES.guards_job_shell(line),
       carry_background: RUN_LINES.background_apart(line),
+      max_subagents: notice_settings::default_max_subagents(),
     }
   }
 }
@@ -274,13 +286,24 @@ pub fn write_place_settings(
     stop_flags.push(HOLD_WORDING);
   }
 
-  let mut submit_flags = vec![];
+  let live: &[&str] = if place
+    .file_name()
+    .and_then(|name| name.to_str())
+    .and_then(crate::supervisor_run::own_rooms::live_place_room)
+    .is_some()
+  {
+    &[LIVE_TALK]
+  } else {
+    &[]
+  };
+  let mut submit_flags = live.to_vec();
 
   if holds.carry_background {
     stop_flags.push(CARRY_BACKGROUND);
     submit_flags.push(CARRY_BACKGROUND);
   }
 
+  let start_flags: &[&str] = if holds.chat_line { &[CHAT_LINE] } else { &[] };
   let submit = if holds.compose_typed {
     submit_flags.push(COMPOSE_TYPED);
     json!({ "type": "command", "command": call("submit", &submit_flags), "timeout": TYPED_HOOK_SECONDS })
@@ -301,7 +324,7 @@ pub fn write_place_settings(
     ("UserPromptSubmit", json!({ "hooks": [submit] })),
     (
       "SessionStart",
-      json!({ "hooks": [{ "type": "command", "command": call("start", &[]) }] }),
+      json!({ "hooks": [{ "type": "command", "command": call("start", start_flags) }] }),
     ),
   ];
 
@@ -317,11 +340,11 @@ pub fn write_place_settings(
   };
 
   own.push(shell_hook(&shell_calls, call(SHELL_KIND, &shell_flags)));
-  own.push(shell_hook(MCP_CALLS, call(TOOL_KIND, &[])));
+  own.push(shell_hook(MCP_CALLS, call(TOOL_KIND, live)));
 
   // A call that failed fires its own event in place of the one after a call.
   for event in ["PostToolUse", "PostToolUseFailure"] {
-    let recall = json!({ "type": "command", "command": call(RECALL_KIND, &[]) });
+    let recall = json!({ "type": "command", "command": call(RECALL_KIND, live) });
 
     own.push((event, json!({ "matcher": EVERY_CALL, "hooks": [recall] })));
   }
@@ -341,6 +364,15 @@ pub fn write_place_settings(
 
   settings.insert("enabledPlugins".to_owned(), Value::Object(plugins));
 
+  // Nobody presses a confirmation for a supervisor's program, so it refuses what it would ask about.
+  if holds.shell_guard {
+    let mut permissions =
+      settings.get("permissions").and_then(Value::as_object).cloned().unwrap_or_default();
+
+    permissions.insert("denyInsteadOfPrompting".to_owned(), Value::Bool(true));
+    settings.insert("permissions".to_owned(), Value::Object(permissions));
+  }
+
   // A job's limits stand over any value the given settings hold for them.
   if holds.job_guard {
     let mut env = settings.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -348,6 +380,11 @@ pub fn write_place_settings(
     for (name, value) in &policy::providers::claude_code::CLAUDE_CODE.launch.job_variables {
       env.insert(name.clone(), Value::String(value.clone()));
     }
+
+    env.insert(
+      notice_settings::CONCURRENT_SUBAGENTS_VARIABLE.to_owned(),
+      Value::String(holds.max_subagents.to_string()),
+    );
 
     settings.insert("env".to_owned(), Value::Object(env));
   }
@@ -420,7 +457,8 @@ pub fn is_run_variable(name: &str) -> bool {
 /// and the status command the settings file it is handed names now, with every guard the place's own verb
 /// stands before a tool call and the env that file sets, in a fixed order. Two commands with one digest start
 /// the same program; a program keeps the status line, hooks and env it started with, so one whose settings
-/// came to call another command, to guard its tools otherwise, or to set another env, is another program.
+/// came to call another command, to guard its tools otherwise, to set another env, or to deny what it would
+/// have asked about, is another program.
 pub fn command_digest(command: &ResidentCommand) -> String {
   #[derive(Serialize)]
   struct Hashed<'a> {
@@ -450,8 +488,16 @@ pub fn command_digest(command: &ResidentCommand) -> String {
             .filter(|command| command.contains(STATUS_VERB));
 
           let env = settings.get("env").map(Value::to_string);
+          let denies = settings.pointer("/permissions/denyInsteadOfPrompting").map(Value::to_string);
 
-          Some(std::iter::once(status).chain(guards).chain(env).collect::<Vec<_>>().join("\n"))
+          Some(
+            std::iter::once(status)
+              .chain(guards)
+              .chain(env)
+              .chain(denies)
+              .collect::<Vec<_>>()
+              .join("\n"),
+          )
         })
         .unwrap_or_default()
     })
@@ -483,10 +529,24 @@ impl Program {
   /// Whether the program stands on the session named: its restart, the form that resumes the session it
   /// stands on, names it.
   pub fn resumes(&self, session: &str) -> bool {
-    self.restart.as_ref().is_some_and(|restart| {
-      restart.args.windows(2).any(|pair| pair[0] == "--resume" && pair[1] == session)
-    })
+    self.resumed() == Some(session)
   }
+
+  /// The session the program stands on, as its restart names it.
+  pub fn resumed(&self) -> Option<&str> {
+    let args = &self.restart.as_ref()?.args;
+
+    args.windows(2).find(|pair| pair[0] == "--resume").map(|pair| pair[1].as_str())
+  }
+}
+
+/// The session a send in `folder` stood its place's program on: that of the program standing now, where it
+/// stands in the folder and on another session than the one standing before the send.
+pub fn stood_by(before: Option<&Program>, now: Option<&Program>, folder: &str) -> Option<String> {
+  let now = now.filter(|program| program.command.cwd == Path::new(folder))?;
+  let session = now.resumed()?;
+
+  (before.and_then(Program::resumed) != Some(session)).then(|| session.to_owned())
 }
 
 /// A command that opens a session under a name it chose, as the command that resumes that session.

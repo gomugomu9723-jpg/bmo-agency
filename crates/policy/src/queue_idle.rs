@@ -10,23 +10,23 @@ pub struct QueueIdle {
   pub check_seconds: u64,
   /// What the supervisor is told of a draft awaiting approval: `{item}`, `{raised_by}` and `{repository}`.
   pub draft_order: String,
-  /// How long a free agent that can be used stays with nothing to take before the owner is told, in seconds.
+  /// How long an item keeps the free agents of a role and model from work before their receiver is told, in seconds.
   pub unused_seconds: i64,
-  /// What the owner is told of the agents with nothing to take: `{agents}`, each as `agents_unused_agent` gives it,
-  /// and `{shared}`, `agents_unused_shared` or nothing.
+  /// What a receiver is told of its agents kept from work: `{agents}`, each as `agents_unused_agent` gives it, and
+  /// `{items}`, each as `agents_unused_item` gives it.
   pub agents_unused_order: String,
-  /// One agent with nothing to take: `{agent}` and `{minutes}`.
+  /// The agents of one role and model: `{count}`, `{role}` and `{model}`.
   pub agents_unused_agent: String,
-  /// The reason every waiting item an orderer could move shares: `{why}`.
-  pub agents_unused_shared: String,
-  /// What the owner is told of a take that cannot work its items, or of a look that has stood stopped: `{items}`,
+  /// One item they cannot take: `{item}` and `{minutes}`.
+  pub agents_unused_item: String,
+  /// What is told of a take that cannot work its items, or of a look that has stood stopped: `{items}`,
   /// each as `take_failed_item` or `take_failed_look` gives it.
   pub take_failed_order: String,
   /// One item the take could not work: `{item}` and `{why}`.
   pub take_failed_item: String,
   /// The look that could not run whole at all: `{why}`, the sentence of the cause.
   pub take_failed_look: String,
-  /// How long the ordered take's look must have stood stopped before the owner is told of it, in seconds: one
+  /// How long the ordered take's look must have stood stopped before the platform owner is told of it, in seconds: one
   /// restart of what the queue reads stops a look or two and tells nobody (docs/agent-control.md, 「A take that
   /// cannot work an item says so」).
   pub take_stall_seconds: i64,
@@ -51,8 +51,12 @@ pub struct QueueIdle {
   /// and `{asked}`.
   pub ask_stage_order: String,
   /// The question a stage waiting for a seat puts to the supervisor: `{agent}`, `{role}`, `{provider}`, `{model}`,
-  /// `{place}`, `{item}`, `{key}` and `{asked}`.
+  /// `{place}`, `{item}`, `{key}`, `{asked}` and `{goes}`.
   pub ask_stage_question: String,
+  /// `{goes}` of a stage that names no agent.
+  pub ask_stage_held: String,
+  /// `{goes}` of a stage that waits for its busy agent: `{busy}`.
+  pub ask_stage_busy: String,
   /// The question an ask puts to the supervisor: `{agent}`, `{role}`, `{provider}`, `{model}`, `{place}`, `{item}`,
   /// `{title}`, `{priority}`, `{position}`, `{orderer}`, `{repository}`, `{running}`, `{limit}`, `{waiting}`,
   /// `{road}`, the road the seat's run would go out on now as `ask_road_open` or `ask_road_closed` gives it,

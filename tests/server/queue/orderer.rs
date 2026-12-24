@@ -3,11 +3,16 @@
 //! private room, where the chain reaches no room, a parent the job service no longer holds, an item already
 //! passed or the policy's depth, with the supervisor whose voice a notice of it takes.
 
-use agency_server::queue::orderer::{JobService, Orderer, ordered_by_of, parent_of, room_of};
+use agency_server::outbox::Receiver;
+use agency_server::queue::orderer::{
+  JobService, Orderer, ordered_by_of, orderer_of_job, parent_of, room_of,
+};
 use policy::job_notices::JOB_NOTICES;
 use serde_json::json;
+use tool_call::account_service::{AccountService, Mode};
 
 use crate::support::peers::{item, stand};
+use crate::support::rows::supervisor;
 
 #[test]
 fn the_field_names_the_parent_before_the_label() {
@@ -88,6 +93,7 @@ async fn the_orderer_is_found_up_the_chain_or_is_the_owner_s_private_room() {
       room: Some(-100),
       requester: Some("agent-a".to_owned()),
       ordered_by: Some("supervisor-a".to_owned()),
+      scope_room: false,
     },
     "its parent's room, its requester and the supervisor that ordered it"
   );
@@ -100,6 +106,7 @@ async fn the_orderer_is_found_up_the_chain_or_is_the_owner_s_private_room() {
       room: None,
       requester: Some("agent-b".to_owned()),
       ordered_by: Some("supervisor-b".to_owned()),
+      scope_room: false,
     },
     "a parent the job service answers 404 for: the item's own requester and ordering supervisor"
   );
@@ -108,6 +115,112 @@ async fn the_orderer_is_found_up_the_chain_or_is_the_owner_s_private_room() {
   let (missing, orderer) = service.orderer_of_id(99).await.unwrap();
 
   assert_eq!((missing, orderer), (None, Orderer::default()), "an item the service no longer holds");
+}
+
+#[tokio::test]
+async fn a_room_bound_to_the_item_s_scope_is_marked_as_such() {
+  let (peers, vars) = stand().await;
+  let service = JobService::of(&vars).unwrap();
+  let bound = json!({ "scope": "project:x", "roomId": -200 });
+
+  peers.lock().unwrap().items.insert(1, item(1, "done", bound));
+
+  let own = service
+    .orderer_of(&json!({ "id": 10, "scope": "project:x", "roomId": -200 }))
+    .await
+    .unwrap();
+  let parent = service.orderer_of(&json!({ "id": 11, "raisedBy": 1 })).await.unwrap();
+  let numbered = service.orderer_of(&json!({ "id": 12, "scope": "-50" })).await.unwrap();
+  let job = orderer_of_job(&vars, &json!({ "id": 5, "itemId": 1, "roomId": -300 })).await;
+  let launched = orderer_of_job(&vars, &json!({ "id": 6, "itemId": 99, "roomId": -300 })).await;
+
+  assert_eq!((own.room, own.scope_room), (Some(-200), true), "its own bound room");
+  assert_eq!((parent.room, parent.scope_room), (Some(-200), true), "its parent's bound room");
+  assert_eq!(
+    (numbered.room, numbered.scope_room),
+    (Some(-50), false),
+    "a scope that is a room number"
+  );
+  assert_eq!(
+    (job.room, job.scope_room),
+    (Some(-200), true),
+    "a job's item's bound room over its launch"
+  );
+  assert_eq!(
+    (launched.room, launched.scope_room),
+    (Some(-300), false),
+    "the room a job was launched for"
+  );
+}
+
+#[tokio::test]
+async fn a_job_whose_item_was_not_read_keeps_the_supervisor_that_ordered_it() {
+  let (peers, vars) = stand().await;
+  let job = json!({ "id": 5, "itemId": 1, "roomId": -300, "orderedBy": "supervisor-a" });
+
+  let missing = orderer_of_job(&vars, &job).await;
+
+  peers.lock().unwrap().failing.insert("/items/1".to_owned());
+
+  let unread = orderer_of_job(&vars, &job).await;
+
+  for orderer in [missing, unread] {
+    assert_eq!((orderer.room, orderer.ordered_by.as_deref()), (Some(-300), Some("supervisor-a")));
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_is_told_in_its_private_room_by_its_first_supervisor() {
+  let scratch = crate::support::scratch::Scratch::new().await;
+  let (peers, vars) = stand().await;
+  let receiver = Receiver::of(&vars).unwrap();
+  let db = scratch.db();
+
+  supervisor(db, "beta", &[("owner_account", 7i64.into())]).await;
+  supervisor(db, "alpha", &[("owner_account", 7i64.into())]).await;
+  // First by name, but of one room: never the account's voice.
+  supervisor(db, "aaa", &[("owner_account", 7i64.into()), ("bound_room_id", (-5i64).into())]).await;
+  peers.lock().unwrap().private_rooms.extend([(7, -700), (8, -800)]);
+
+  let seven = Orderer::of_account(db, &receiver, 7).await.unwrap().unwrap();
+
+  assert_eq!((seven.room, seven.ordered_by.as_deref()), (Some(-700), Some("alpha")));
+  assert_eq!(Orderer::of_account(db, &receiver, 8).await, Ok(None), "no supervisor");
+  assert_eq!(Orderer::of_account(db, &receiver, 9).await, Ok(None), "no private room");
+}
+
+#[tokio::test]
+async fn a_project_is_told_in_its_room_by_that_room_s_voice() {
+  let (peers, vars) = stand().await;
+  let receiver = Receiver::of(&vars).unwrap();
+  let service = AccountService {
+    address: vars["BMO_RECEIVER_URL"].clone(),
+    token: "web-token".to_owned(),
+    key: None,
+    mode: Mode::Console,
+  };
+  let told = async |place| Orderer::of_project(&service, &receiver, place, 7).await;
+
+  {
+    let mut held = peers.lock().unwrap();
+
+    held.owners.insert("project:3".to_owned(), json!({ "room": "-300", "archived": false }));
+    held.owners.insert("project:4".to_owned(), json!({ "room": "-400", "archived": true }));
+    held.voices.insert(-300, "project-voice".to_owned());
+  }
+
+  let open = told("project-3").await.unwrap().unwrap();
+
+  assert_eq!(
+    (open.room, open.ordered_by.as_deref(), open.scope_room),
+    (Some(-300), Some("project-voice"), true)
+  );
+  assert_eq!(told("project-4").await, Ok(None), "an archived project");
+  assert_eq!(told("project-5").await, Ok(None), "a project with no record");
+
+  peers.lock().unwrap().failing.insert("/owners/project:3".to_owned());
+
+  assert!(told("project-3").await.is_err(), "the account service was not read");
 }
 
 #[tokio::test]
@@ -142,4 +255,42 @@ async fn a_chain_deeper_than_the_policy_s_depth_ends_in_the_owner_s_private_room
     .count();
 
   assert_eq!(reads as i64, depth + depth, "the deeper chain stops after the depth's reads");
+}
+
+#[tokio::test]
+async fn every_page_of_a_list_is_gathered_in_order() {
+  use axum::extract::Query;
+  use std::collections::HashMap;
+
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = format!("http://{}", listener.local_addr().unwrap());
+  let app = axum::Router::new().route(
+    "/items",
+    axum::routing::get(|Query(query): Query<HashMap<String, String>>| async move {
+      let after: i64 = query.get("after").and_then(|after| after.parse().ok()).unwrap_or(0);
+      let upto = (after + 2).min(5);
+      let items: Vec<_> = (after + 1..=upto).map(|id| json!({ "id": id })).collect();
+
+      axum::Json(json!({ "items": items, "more": upto < 5 }))
+    }),
+  );
+
+  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+  let vars = [
+    ("BMO_JOB_URL".to_owned(), address),
+    ("BMO_JOB_TOKEN".to_owned(), "job-token".to_owned()),
+    ("BMO_JOB_CHAT_TOKEN".to_owned(), "supervisors-token".to_owned()),
+  ]
+  .into();
+  let service = JobService::of(&vars).unwrap();
+  let ids: Vec<i64> = service
+    .every_page("/items", &[])
+    .await
+    .unwrap()
+    .iter()
+    .map(|item| item["id"].as_i64().unwrap())
+    .collect();
+
+  assert_eq!(ids, vec![1, 2, 3, 4, 5]);
 }

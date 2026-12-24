@@ -4,6 +4,9 @@
 //! withheld it named; and a seat laid on another road no longer standing as supplied until it is put back.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use agency_server::control::{Front, router};
 
 use agency_server::organisation::own_agents;
 use agency_server::organisation::own_agents::Supplied;
@@ -12,6 +15,7 @@ use agency_server::role_agents::RoleAgent;
 use axum::extract::{Path as Route, Query};
 use serde_json::{Value, json};
 
+use crate::support::agents::role_agent;
 use crate::support::grounds::ground_with;
 use crate::support::scratch::Scratch;
 
@@ -49,42 +53,10 @@ async fn account_service() -> (String, tokio::task::JoinHandle<()>) {
 
 fn template(role: &str) -> RoleAgent {
   RoleAgent {
-    account: None,
-    name: format!("{role}-01"),
-    label: None,
-    role: role.to_owned(),
-    provider: None,
-    model: None,
-    effort: None,
-    thinking: None,
-    thinking_budget: None,
-    answer_tokens: None,
-    advisor: None,
-    enabled: true,
-    keeps_cache: false,
-    place: Some("todo".to_owned()),
-    rest: false,
-    project_use: true,
     declared: true,
-    editable: true,
-    fixed: Vec::new(),
-    locked: false,
-    withdrawn: false,
-    mcp_off: Vec::new(),
-    declared_from: None,
-    declared_by: None,
-    copied_from: None,
-    sessions: policy::roles::Sessions::default(),
-    fold_ratio: None,
     prompt: Some(format!("The {role} template's own words.")),
-    bundles: None,
-    skills: None,
     added_at: 1,
-    owner_account: None,
-    owner_unit: None,
-    home_node: None,
-    follows_asker: None,
-    fallbacks: Vec::new(),
+    ..role_agent(&format!("{role}-01"), role)
   }
 }
 
@@ -176,7 +148,7 @@ async fn the_supplied_set_is_the_declarations_with_each_seat_s_origin_and_the_pe
 
   let making = supply.iter().find(|role| role.role.name == "making").unwrap();
   let seat = &making.supplied[0];
-  let mut agent = own_agents::seat_of(&ground, seat, PERSON, seat.road.as_ref()).await.unwrap();
+  let mut agent = own_agents::seat_of(&ground, seat, PERSON).await.unwrap();
 
   assert_eq!(agent.owner_account, Some(7));
   assert_eq!(agent.declared_from.as_deref(), Some("making-01"));
@@ -192,6 +164,11 @@ async fn the_supplied_set_is_the_declarations_with_each_seat_s_origin_and_the_pe
   );
   assert_eq!(agent.prompt.as_deref(), Some("The making template's own words."));
   assert!(own_agents::as_supplied(&agent, seat));
+  assert_eq!(
+    (agent.peak_rest, agent.peak_work_until),
+    (false, None),
+    "a supplied seat starts not resting at peak"
+  );
 
   agent.enabled = false;
   assert!(!own_agents::as_supplied(&agent, seat), "a seat switched off is the person's own change");
@@ -252,4 +229,74 @@ fn an_agent_added_with_no_name_is_numbered_among_its_owner_s_own() {
   assert_eq!(role_agents::free_name("worker", Some(65), &held), "worker-u65");
   assert_eq!(role_agents::free_name("worker", Some(67), &held), "worker-u67-2");
   assert_eq!(role_agents::free_name("worker", None, &held), "worker-03");
+}
+
+// Putting a seat back lays every group of its declaration, so the person's settings on it are gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_seat_put_back_stands_as_its_declaration_in_every_group() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (address, serving) = account_service().await;
+  let vars =
+    BTreeMap::from([("WEB_ADDRESS".to_owned(), address), ("WEB_TOKEN".to_owned(), "chain".to_owned())]);
+  let ground = ground_with(scratch.db().clone(), home.path(), &vars);
+
+  scratch
+    .run(
+      r#"INSERT INTO "roles" ("name", "label", "bundles", "max_concurrent", "position", "created_at", "updated_at",
+           "line", "provider_order", "fold_ratio")
+         VALUES ('making', 'Making', '[]', 1, 0, 1, 1, 'worker', '[]', 0.5)"#,
+      vec![],
+    )
+    .await;
+  role_agents::write(
+    scratch.db(),
+    &RoleAgent {
+      locked: true,
+      provider: Some("claude-code".to_owned()),
+      model: Some("claude-opus-5".to_owned()),
+      thinking: Some("on".to_owned()),
+      ..template("making")
+    },
+  )
+  .await
+  .unwrap();
+
+  let supply = own_agents::supply(&ground, PERSON).await.unwrap();
+  let seat = &supply.iter().find(|role| role.role.name == "making").unwrap().supplied[0];
+  let mut agent = own_agents::seat_of(&ground, seat, PERSON).await.unwrap();
+
+  assert_eq!(
+    agent.thinking.as_deref(),
+    Some("on"),
+    "a seat made carries its declaration's road whole"
+  );
+  assert!(own_agents::as_supplied(&agent, seat));
+
+  agent.prompt = Some("Mine.".to_owned());
+  agent.skills = Some(Vec::new());
+  assert!(!own_agents::as_supplied(&agent, seat));
+  role_agents::write(scratch.db(), &agent).await.unwrap();
+
+  let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+  let port = listener.local_addr().unwrap().port();
+  let app = router(Arc::new(Front::new("secret".to_owned(), Arc::new(ground)).unwrap()));
+
+  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+  let answer = reqwest::Client::new()
+    .post(format!("http://127.0.0.1:{port}/own-agents/{PERSON}/making-u7/back"))
+    .bearer_auth("secret")
+    .send()
+    .await
+    .unwrap();
+
+  assert_eq!(answer.status().as_u16(), 200);
+  assert_eq!(answer.json::<Value>().await.unwrap()["changed"], json!(false));
+
+  let back = role_agents::named(scratch.db(), "making-u7").await.unwrap().unwrap();
+
+  assert_eq!(back.prompt.as_deref(), Some("The making template's own words."));
+  assert_eq!(back.skills, None);
+  serving.abort();
 }

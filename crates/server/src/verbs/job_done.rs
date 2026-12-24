@@ -22,7 +22,9 @@ fn refused(why: impl std::fmt::Display) -> VerbError {
 pub async fn run(
   live_checks: Vec<String>,
   parts: Vec<String>,
+  part_repositories: Vec<String>,
   blocked: Option<String>,
+  did_part: Option<i64>,
 ) -> Result<Vec<String>, VerbError> {
   // A standing program keeps no run's own variables: the run standing in its place names the job's.
   let Some(run_name) = super::run_variable("BMO_RUN_NAME") else {
@@ -35,7 +37,9 @@ pub async fn run(
     run_name,
     live_checks,
     parts,
+    part_repositories,
     blocked,
+    did_part,
   };
   let body = serde_json::to_value(&ask).map_err(refused)?;
   let (status, answered) = control_call(&token, Method::POST, "/work-done", Some(&body))
@@ -53,8 +57,8 @@ pub async fn run(
     .ok_or_else(|| refused(format!("agency's server answered {status} with no word kept")))?;
   let mut lines = vec![match &said.blocked {
     Some(why) => format!(
-      "done: job {} said its work cannot pass by any change to its code; it goes to the supervisor as this send \
-       ends, not back to its implementation: {why}",
+      "done: job {} said its work is blocked on what only the supervisor can settle; the question goes to the \
+       supervisor as this send ends, and the job waits for the answer: {why}",
       said.job_id
     ),
     None => format!(

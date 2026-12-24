@@ -183,9 +183,12 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
   never on a road the agent does not hold: the first of its roads that can take it, a later one only where those
   above cannot answer for a clear reason (`docs/role-agents.md`, 「An agent's roads」). Its slot ask belongs to
   that agent's account (`docs/role-slots.md`, 「Accounts」) and its run stands on that agent's home node
-  (`docs/role-agents.md`, 「What an agent is」). Where the named agent leaves the register, moves to another role
+  (`docs/role-agents.md`, 「What an agent is」). Where the named agent moves to another role
   or to an account the ask cannot belong to, the job is ended failed at once with that reason in its report, and
-  never left waiting in `starting` on a seat that can never open.
+  never left waiting in `starting` on a seat that can never open. Where it leaves the register or is switched off
+  once the job is under way, the stage that names it moves to a free seat of its role, or waits for its
+  supervisor to give it one where none is free, and the job goes on (`docs/job-review.md`, 「A stage moved to
+  another seat」); a launch naming an agent the register does not hold is refused 422 `unknown-agent` before any job starts.
 - **Each stage runs as its role, and may name its own agent and model.** The labels `agent-<stage>` and
   `model-<stage>`, the stage's `key` in `policy/job-review.toml`, name that stage's seat (only a node that holds
   a seat has them: not a `review`, `tool` or `join` node): an agent over a model,
@@ -210,7 +213,7 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
 - **A model an item names is taken at the launch.** The `model` label names the model as an agent's road names
   it, `claude-opus-5`, or with its provider before it, `claude-code/claude-opus-5`; the role is the first stage's
   role. The launch takes the first agent by name of that role, switched on, of the account the item is for — its
-  `account` label's, else its ordering supervisor's owner's — whose road runs that model, and free; the choice and the
+  `account` label's, else its `account` field's, else its ordering supervisor's owner's — whose road runs that model, and free; the choice and the
   job's writing are one step, so two launches at once take two different agents (`docs/role-agents.md`,
   「Which agent a run takes」). The agent taken is the job's as if the item had named it: nothing about its agent,
   role or road changes after the launch, except where the owner moves a stage of the running job with a
@@ -258,12 +261,15 @@ preamble, the workbench, the dev server — is `docs/worker-bench.md`.
   stands on.
 - **A launch whose item names neither an agent nor a model takes a free agent of the first stage's role.** The
   first stage runs as the scout, so an item naming nothing starts on a free scout agent; where no free agent of
-  that role stands that the launch may take, it is refused 422 `agent-unnamed`, an `agent` or a `model` label
-  that is `auto` or empty alike, with the agents of the role and the item's orderer told once
+  that role stands that the launch may take, an item of the global queue `todo` is refused 422 `agent-unnamed`, an
+  `agent` or a `model` label that is `auto` or empty alike, with the agents of the role and the item's orderer told once
   (`docs/agent-control.md`, 「An item's change is told to its orderer」). An agent that names no road of its own
   follows the road of the supervisor that ordered the job; where that supervisor names no road, the launch is
   refused 422 `agent-names-no-road` with the agent's name. An agent the agency does not register refuses the
   launch 422 `unknown-agent` with the label's text.
+- **A project's item takes its project's seats alone** (`docs/role-agents.md`, 「The place a seat belongs to」).
+  Where the project's queue holds no seat of the role, a launch whose item names neither an agent nor a model is
+  refused 422 `no-seat-in-place`, and the item's orderer is told.
 - **A role an item names** with its label `role=<name>` must be a role the store holds, and one it does not
   hold refuses the launch 422 `unknown-role` with the label's text. The label no longer chooses a stage's role,
   which the plan's stages give; it is checked alone.

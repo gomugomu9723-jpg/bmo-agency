@@ -20,6 +20,10 @@ pub struct JobHandoff {
   pub actor: String,
   /// The `kind` label value that marks a handoff note.
   pub kind: String,
+  /// The most answer tokens the handoff ask holds room for on its road.
+  pub answer_tokens: i64,
+  /// The most new sessions one send opens as the model refuses it for its context's size.
+  pub full_sessions_most: usize,
   /// Why a session could not be asked.
   pub why: Why,
 }
@@ -75,6 +79,15 @@ pub struct Log {
   pub commits_more: String,
   pub files_line: String,
   pub files_more: String,
+  /// The kept shells named, and the characters of each one's command.
+  pub kept_runs: usize,
+  pub kept_command_chars: usize,
+  /// The section on the shells the job left running past its end, with `{runs}`, and its lines: one with
+  /// `{command}`, `{pid}`, `{output}` and `{log}`, the last filled from `kept_log` with its own `{log}` where
+  /// the command's log is known, else with nothing.
+  pub kept: String,
+  pub kept_run: String,
+  pub kept_log: String,
   /// The section on the job's last report, with `{report}`.
   pub report: String,
   /// The section on what its plan settled, with `{finding}`.
@@ -94,6 +107,8 @@ pub struct Why {
   pub stopped_idle: String,
   pub failed: String,
   pub record_gone: String,
+  pub no_session: String,
+  pub context_full: String,
 }
 
 crate::part!(pub JOB_HANDOFF: JobHandoff = "job-handoff.toml");

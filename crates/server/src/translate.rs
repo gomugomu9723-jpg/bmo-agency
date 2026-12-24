@@ -152,7 +152,7 @@ const REVIEW_PROMPT: &str = "prompts/platform/app-review.md";
 /// first of theirs by name, else the research supervisor in force for them; none where neither stands.
 pub async fn reviewer(ground: &Ground, maker: Option<i64>) -> Result<String, String> {
   if let Some(maker) = maker {
-    let mut own: Vec<String> = crate::supervisors::every(&ground.db)
+    let mut own: Vec<String> = crate::supervisors::unbound(&ground.db)
       .await
       .map_err(|why| why.detail)?
       .into_iter()
@@ -601,6 +601,7 @@ impl Attempt<String> for OnLogin<'_> {
         mcp_config: None,
         tools_shown: "",
         tools_allowed: "",
+        tools_denied: "",
         host_commands: policy::run_lines::RUN_LINES.carries(LINE).slash_commands,
         advisor: self.advisor.as_deref(),
       },

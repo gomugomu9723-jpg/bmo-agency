@@ -23,6 +23,8 @@ pub struct BackgroundWork {
   pub output_all_lines: usize,
   /// How many bytes back from the end of its file a read of a task's output goes at most.
   pub output_bytes: u64,
+  /// How many bytes back from the end of a subagent's record a read of its log lines goes at most.
+  pub lines_bytes: u64,
   /// How much of what a subagent's call names its output line keeps, in characters.
   pub output_call_chars: usize,
   pub words: BackgroundWords,
@@ -33,6 +35,8 @@ pub struct BackgroundWork {
 pub struct BackgroundWords {
   /// The wake once the work ended; `{id}`, `{status}`, `{description}`, `{output}` and `{cuts}` are filled.
   pub ended: String,
+  /// The same for a task whose notice names no output file.
+  pub ended_unfiled: String,
   /// The wake once the work was lost; `{kind}`, `{description}`, `{why}` and `{cuts}` are filled.
   pub lost: String,
   /// Why it was lost where its program ended or was stood afresh.
@@ -43,6 +47,8 @@ pub struct BackgroundWords {
   pub shell: String,
   /// What a background subagent is called.
   pub subagent: String,
+  /// What an MCP tool moved to the background is called.
+  pub mcp_task: String,
   /// One line for each call the clock cut; `{call}`, `{minutes}` and `{why}` are filled.
   pub cut: String,
   /// Why a call was cut for its stall: its processes burned no processor time, began no process and wrote

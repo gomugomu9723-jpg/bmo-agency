@@ -1,10 +1,14 @@
 //! The step recall (docs/agent-control.md, 「The step recall」): at each submitted prompt and after each tool call a
 //! hook reads the situation the step stands in and asks the brain for what it calls up that the session was not
-//! handed yet; it hands the program nothing where nothing new comes or the brain cannot be asked in time.
+//! handed yet; it hands the program nothing where nothing new comes or the brain cannot be asked in time. In a
+//! live talk's place no hook waits for that ask: it is read behind, and waited on only for the rules of a room
+//! or a person the session is first told of.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -12,13 +16,27 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use super::agent_status::CLOSED_INPUT;
-use super::tool_brief::{printed, session_name, situation_of, tool_named, used};
+use super::behind::{self, Read, session_of};
+use super::session_key::{self, stand};
+use super::tool_brief::{READ_SECONDS, printed, session_name, situation_of, tool_named};
 use crate::command_reading::shell::{program_of, split, unquoted};
+use crate::door::record::{is_notice, read_at};
+use crate::door::talk_times::{self, HookTime};
 use crate::lines::token::TOKEN_VARIABLE;
 use crate::places::{file_variable, token_or_file};
+use crate::supervisor_run::own_rooms::live_place_room;
 
 /// The line the memories a step calls up are handed under.
 pub const HEAD: &str = "Memories this step calls up:";
+
+const READ_BOUND: Duration = Duration::from_secs(READ_SECONDS);
+
+/// A read cut by its bound, or failed.
+#[derive(Debug)]
+pub(super) struct Cut;
+
+/// How long a read nobody waits for may take before it is given up and counted as cut.
+pub const BEHIND_SECONDS: u64 = 30;
 
 // The most characters of a step's words the brain is asked by.
 const WORDS_CHARS: usize = 4_000;
@@ -28,9 +46,29 @@ const PREPARING: [&str; 5] = ["cd", "exec", "export", "set", "source"];
 
 const NOTICE_CONCEPT: &str = "background work finished";
 
+/// The file under the data root a line is added to for each step recall that was cut or failed.
+pub const CUT_FILE: &str = "agency/recall-cuts";
+
+// What a refusal says of a run that has nothing to ask, which is no failure of the recall: the tool host's for a
+// session that does not hold the tool, and the brain's tool's for a run with no brain to recall from.
+const NOTHING_TO_ASK: [&str; 4] = [
+  "Tool bmo/brain_recall not found",
+  "has no brain",
+  "works for no chat agent",
+  "the call names no agent",
+];
+
 static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bitem #(\d+)").expect("an item pattern"));
 static CHECKOUT: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"checkout of `([^`\s]+)`").expect("a checkout pattern"));
+// A chat line's head (the receiver's docs/messages.md, 「The line grammar」).
+static CHAT_LINE: LazyLock<Regex> = LazyLock::new(|| {
+  Regex::new(r"(?m)^\[chat:([^\]\s]+)\](?:\[voice\])?\[user:([^\]\s]+)\]").expect("a chat line pattern")
+});
+
+// A chat line's whole head, every bracket run up to its words.
+static LINE_HEAD: LazyLock<Regex> =
+  LazyLock::new(|| Regex::new(r"(?m)^\[chat:[^\]\s]+\](?:\[[^\]\n]*\])*: ?").expect("a line head pattern"));
 
 /// What a step is about, as a subject of the brain.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -40,11 +78,22 @@ pub struct Subject {
   pub key: String,
 }
 
-// What a session keeps between its steps: what its prompts named, and the words it last asked by.
+// What a session keeps between its steps: what its words named, the words it last asked by and how far its
+// record was read for queued words.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct Kept {
   subjects: Vec<Subject>,
   words: String,
+  record_at: Option<u64>,
+  #[serde(default)]
+  ruled: Ruled,
+}
+
+// The rooms and people whose rules a live talk's session was handed, under the key it held them by.
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct Ruled {
+  key: String,
+  subjects: Vec<Subject>,
 }
 
 fn kept_file(place: &Path, payload: &Value) -> PathBuf {
@@ -71,6 +120,60 @@ fn add(subjects: &mut Vec<Subject>, kind: &str, key: &str) {
   }
 }
 
+// Keeps what the words name, each kind in place of what was kept of it.
+fn keep_named(subjects: &mut Vec<Subject>, words: &str) {
+  for (kind, pattern, group) in [
+    ("item", &*ITEM, 1),
+    ("repository", &*CHECKOUT, 1),
+    ("room", &*CHAT_LINE, 1),
+    ("person", &*CHAT_LINE, 2),
+  ] {
+    let keys: Vec<&str> = pattern
+      .captures_iter(words)
+      .filter_map(|found| found.get(group))
+      .map(|key| key.as_str())
+      .collect();
+
+    if !keys.is_empty() {
+      subjects.retain(|subject| subject.kind != kind);
+
+      for key in keys {
+        add(subjects, kind, key);
+      }
+    }
+  }
+}
+
+fn record_of(payload: &Value) -> Option<&Path> {
+  payload.get("transcript_path").and_then(Value::as_str).map(Path::new)
+}
+
+// The words queued into the session record since it was last read, none of them a task's notice. A working
+// program takes them in with no submit hook, so only its record says they came.
+fn queued_words(kept: &mut Kept, payload: &Value) -> Option<String> {
+  let mut record = std::fs::File::open(record_of(payload)?).ok()?;
+  let length = record.metadata().ok()?.len();
+  let Some(from) = kept.record_at else {
+    kept.record_at = Some(length);
+    return None;
+  };
+  let bytes = read_at(&mut record, from, length.saturating_sub(from));
+  // A line still being written waits for the next read.
+  let whole = bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
+
+  kept.record_at = Some(from + whole as u64);
+
+  let words: Vec<String> = bytes[..whole]
+    .split(|byte| *byte == b'\n')
+    .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+    .filter(|line| line["type"] == "queue-operation" && line["operation"] == "enqueue")
+    .filter_map(|line| line["content"].as_str().map(str::to_owned))
+    .filter(|content| !is_notice(content))
+    .collect();
+
+  (!words.is_empty()).then(|| words.join("\n"))
+}
+
 // The words as the brain is handed them: no value shaped as a secret, and no more than the bound.
 fn bounded(words: &str) -> String {
   bmo_secret_shapes::redact_shapes(words, "[redacted]", |_| true)
@@ -81,44 +184,81 @@ fn bounded(words: &str) -> String {
     .collect()
 }
 
-// The brain's ask for a step, its words kept as the last asked; none where it has no words or those of the last.
-fn asked(file: &Path, mut kept: Kept, words: String, concepts: Vec<String>) -> Option<Value> {
-  let fresh = !words.is_empty() && words != kept.words;
-
-  if fresh {
-    kept.words.clone_from(&words);
-  }
-
-  if let (Some(folder), Ok(text)) = (file.parent(), serde_json::to_string(&kept)) {
+fn keep(file: &Path, kept: &Kept) {
+  if let (Some(folder), Ok(text)) = (file.parent(), serde_json::to_string(kept)) {
     let _ = std::fs::create_dir_all(folder);
     let _ = std::fs::write(file, text);
   }
-
-  fresh.then(|| json!({ "words": words, "subjects": kept.subjects, "concepts": concepts, "step": true }))
 }
 
-/// The brain's ask for a submitted prompt. The items and the checkouts it names are kept for the session, each
-/// kind in place of what was kept of it; where no repository is named or kept, `origin`, the working directory's,
-/// is taken.
+// Whether the session's words name a room or a person whose rules it was not handed, each marked as handed.
+fn newly_ruled(place: &Path, payload: &Value) -> bool {
+  let file = kept_file(place, payload);
+  let mut kept = kept(&file);
+  let key = session_key::current(place, session_of(payload));
+
+  if kept.ruled.key != key {
+    kept.ruled = Ruled {
+      key,
+      subjects: Vec::new(),
+    };
+  }
+
+  let new: Vec<Subject> = kept
+    .subjects
+    .iter()
+    .filter(|subject| matches!(subject.kind.as_str(), "room" | "person"))
+    .filter(|subject| !kept.ruled.subjects.contains(subject))
+    .cloned()
+    .collect();
+
+  if new.is_empty() {
+    return false;
+  }
+
+  kept.ruled.subjects.extend(new);
+  keep(&file, &kept);
+
+  true
+}
+
+// The brain's ask for a step, its words kept as the last asked; none where it has no words or those of the last. A
+// chat line is asked by what it says alone, as a message; the kept words hold its head, so the same words of another
+// message are asked anew.
+fn asked(file: &Path, mut kept: Kept, words: &str, concepts: Vec<String>) -> Option<Value> {
+  let moment = if LINE_HEAD.is_match(words) { "message" } else { "step" };
+  let said = bounded(&LINE_HEAD.replace_all(words, ""));
+  let whole = bounded(words);
+  let fresh = !said.is_empty() && whole != kept.words;
+
+  if fresh {
+    kept.words = whole;
+  }
+
+  keep(file, &kept);
+
+  fresh.then(|| {
+    json!({
+      "words": said, "subjects": kept.subjects, "concepts": concepts, "step": true, "moment": moment,
+    })
+  })
+}
+
+/// The brain's ask for a submitted prompt. The items, the checkouts and the chat lines' rooms and senders it
+/// names are kept for the session, each kind in place of what was kept of it; where no repository is named or
+/// kept, `origin`, the working directory's, is taken. The record as it stands is marked read.
 pub fn asked_at_prompt(place: &Path, payload: &Value, origin: Option<&str>) -> Option<Value> {
   let prompt = payload.get("prompt").and_then(Value::as_str)?;
   let file = kept_file(place, payload);
   let mut kept = kept(&file);
 
-  for (kind, named) in [("item", &*ITEM), ("repository", &*CHECKOUT)] {
-    let keys: Vec<&str> = named
-      .captures_iter(prompt)
-      .filter_map(|found| found.get(1))
-      .map(|key| key.as_str())
-      .collect();
+  keep_named(&mut kept.subjects, prompt);
 
-    if !keys.is_empty() {
-      kept.subjects.retain(|subject| subject.kind != kind);
-
-      for key in keys {
-        add(&mut kept.subjects, kind, key);
-      }
-    }
+  // A live talk's own room, which its opening words do not name.
+  if let Some(room) = place.file_name().and_then(|name| name.to_str()).and_then(live_place_room)
+    && !kept.subjects.iter().any(|subject| subject.kind == "room")
+  {
+    add(&mut kept.subjects, "room", room);
   }
 
   if let Some(origin) = origin
@@ -127,9 +267,13 @@ pub fn asked_at_prompt(place: &Path, payload: &Value, origin: Option<&str>) -> O
     add(&mut kept.subjects, "repository", origin);
   }
 
-  let concepts = crate::door::record::is_notice(prompt).then(|| NOTICE_CONCEPT.to_owned());
+  kept.record_at = record_of(payload)
+    .and_then(|record| std::fs::metadata(record).ok())
+    .map(|record| record.len());
 
-  asked(&file, kept, bounded(prompt), concepts.into_iter().collect())
+  let concepts = is_notice(prompt).then(|| NOTICE_CONCEPT.to_owned());
+
+  asked(&file, kept, prompt, concepts.into_iter().collect())
 }
 
 // The program and the first word it is given, of the first command of a shell line that does its work.
@@ -178,13 +322,23 @@ fn error_line(error: &str) -> Option<&str> {
   }
 }
 
-/// The brain's ask after a tool call: the tool and its short input values, a shell command's first two words, a
-/// file's folders and a failure's first line, about what the session's prompts named. None for a subagent's call,
-/// whose context is its own, or for an interrupted one.
+/// The brain's ask after a tool call: the words queued into the session record since it was last read, with what
+/// they name; where none came, the tool and its short input values, a shell command's first two words, a file's
+/// folders and a failure's first line, about what the session's words named. None for a subagent's call, whose
+/// context is its own, or for an interrupted one.
 pub fn asked_after_call(place: &Path, payload: &Value) -> Option<Value> {
   if payload.get("agent_id").is_some() || payload.get("is_interrupt").and_then(Value::as_bool) == Some(true)
   {
     return None;
+  }
+
+  let file = kept_file(place, payload);
+  let mut kept = kept(&file);
+
+  if let Some(queued) = queued_words(&mut kept, payload) {
+    keep_named(&mut kept.subjects, &queued);
+
+    return asked(&file, kept, &queued, Vec::new());
   }
 
   let tool =
@@ -209,9 +363,7 @@ pub fn asked_after_call(place: &Path, payload: &Value) -> Option<Value> {
   words.extend(folders);
   words.extend(text("/error").and_then(error_line).map(str::to_owned));
 
-  let file = kept_file(place, &payload);
-
-  asked(&file, kept(&file), bounded(&words.join(" ")), command.into_iter().collect())
+  asked(&file, kept, &words.join(" "), command.into_iter().collect())
 }
 
 /// The memories a `bmo/brain_recall` answer hands, under their line; none where its block is empty or it reads as
@@ -237,31 +389,163 @@ fn holds_token(env: &BTreeMap<String, String>) -> bool {
     .is_some()
 }
 
-async fn recalled(ask: Value) -> Option<String> {
-  memories_in(&used(&["bmo/brain_recall", "--json", &ask.to_string()]).await?)
-}
+// Leaves the time and the cause alone, never the words asked by or what `bmo` printed.
+fn left_cut(env: &BTreeMap<String, String>, cause: &str) {
+  let Ok(root) = super::data_root_in(|name| env.get(name).map(std::ffi::OsString::from)) else {
+    return;
+  };
+  let file = root.join(CUT_FILE);
 
-/// The memories a submitted prompt calls up, under their line.
-pub async fn at_prompt(place: &Path, payload: &Value, env: &BTreeMap<String, String>) -> Option<String> {
-  if !holds_token(env) {
-    return None;
+  if let Some(folder) = file.parent() {
+    let _ = std::fs::create_dir_all(folder);
   }
 
-  let origin = match payload.get("cwd").and_then(Value::as_str) {
-    Some(cwd) => origin_of(cwd).await,
-    None => None,
+  if let Ok(mut kept) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+    let _ = kept.write_all(format!("{} {cause}\n", crate::now_ms()).as_bytes());
+  }
+}
+
+// The brain is asked in the hook's own environment, its `bmo` and its token among it. An ask cut by its bound or
+// failed is counted and answered as an error; a session with nothing to ask holds no memories.
+pub(super) async fn recalled(
+  ask: Value,
+  env: &BTreeMap<String, String>,
+  bound: Duration,
+) -> Result<Option<String>, Cut> {
+  let mut call = Command::new("bmo");
+
+  call
+    .args(["use", "bmo/brain_recall", "--json", &ask.to_string()])
+    .env_clear()
+    .envs(env)
+    .kill_on_drop(true);
+
+  let cause = match tokio::time::timeout(bound, call.output()).await {
+    Err(_) => "timeout".to_owned(),
+    Ok(Err(_)) => "unrun".to_owned(),
+    Ok(Ok(output)) if output.status.success() => {
+      return Ok(memories_in(&String::from_utf8_lossy(&output.stdout)));
+    }
+    Ok(Ok(output)) => {
+      let said = String::from_utf8_lossy(&output.stderr);
+
+      if NOTHING_TO_ASK.iter().any(|words| said.contains(words)) {
+        return Ok(None);
+      }
+
+      output.status.to_string()
+    }
   };
 
-  recalled(asked_at_prompt(place, payload, origin.as_deref())?).await
+  left_cut(env, &cause);
+
+  Err(Cut)
 }
 
-/// The hook's JSON answer after a tool call, holding the memories the call calls up.
-pub async fn after_call(place: &Path, payload: &Value, env: &BTreeMap<String, String>) -> Option<String> {
-  if !holds_token(env) {
+fn ask_at_prompt(place: &Path, payload: &Value, origin: Option<&str>) -> Option<Value> {
+  let ask = asked_at_prompt(place, payload, origin)?;
+
+  stand(place, payload);
+
+  Some(ask)
+}
+
+async fn origin_at(payload: &Value) -> Option<String> {
+  match payload.get("cwd").and_then(Value::as_str) {
+    Some(cwd) => origin_of(cwd).await,
+    None => None,
+  }
+}
+
+/// The memories a submitted prompt calls up, under their line. In a live talk's place, `behind` naming the
+/// binary its reads go on in, the prompt waits only for the rules of a room or a person the session is first
+/// told of, and is handed beside them what earlier reads left.
+pub async fn at_prompt(
+  place: &Path,
+  payload: &Value,
+  env: &BTreeMap<String, String>,
+  behind: Option<&Path>,
+) -> Option<String> {
+  let began = crate::now_ms();
+  let mut memories = behind.map(|_| behind::collect(place, payload)).unwrap_or_default();
+
+  if holds_token(env) {
+    let origin = origin_at(payload).await;
+    let git_ms = crate::now_ms() - began;
+    let mut recall_ms = None;
+
+    if let Some(mut ask) = ask_at_prompt(place, payload, origin.as_deref()) {
+      match behind {
+        None => memories.extend(recalled(ask, env, READ_BOUND).await.unwrap_or_default()),
+        Some(binary) if newly_ruled(place, payload) => {
+          // Not a step's ask, so the rules of who is new come with it.
+          ask["step"] = Value::Bool(false);
+
+          let asked_at = crate::now_ms();
+
+          match recalled(ask.clone(), env, READ_BOUND).await {
+            Ok(read) => memories.extend(read),
+            // Left to be read behind, so a slow brain holds one prompt and not every one.
+            Err(Cut) => behind::spawn(binary, place, env, session_of(payload), Read::Recall(ask)),
+          }
+
+          recall_ms = Some(crate::now_ms() - asked_at);
+        }
+        Some(binary) => behind::spawn(binary, place, env, session_of(payload), Read::Recall(ask)),
+      }
+    }
+
+    if behind.is_some() {
+      let time = HookTime {
+        git_ms: Some(git_ms),
+        recall_ms,
+        ..HookTime::new(talk_times::SUBMIT, began)
+      };
+
+      talk_times::note(place, &time);
+    }
+  }
+
+  (!memories.is_empty()).then(|| memories.join("\n\n"))
+}
+
+/// The hook's JSON answer after a tool call, holding the memories the call calls up; in a live talk's place, the
+/// ones earlier reads left, this call's being read behind it.
+pub async fn after_call(
+  place: &Path,
+  payload: &Value,
+  env: &BTreeMap<String, String>,
+  behind: Option<&Path>,
+) -> Option<String> {
+  // What is left in the place is the session's own, which neither of these calls hands on.
+  if payload.get("agent_id").is_some() || payload.get("is_interrupt").and_then(Value::as_bool) == Some(true)
+  {
     return None;
   }
 
-  let context = recalled(asked_after_call(place, payload)?).await?;
+  let began = crate::now_ms();
+  let mut memories = behind.map(|_| behind::collect(place, payload)).unwrap_or_default();
+
+  if holds_token(env) {
+    if let Some(ask) = asked_after_call(place, payload) {
+      stand(place, payload);
+
+      match behind {
+        None => memories.extend(recalled(ask, env, READ_BOUND).await.unwrap_or_default()),
+        Some(binary) => behind::spawn(binary, place, env, session_of(payload), Read::Recall(ask)),
+      }
+    }
+
+    if behind.is_some() {
+      talk_times::note(place, &HookTime::new(talk_times::CALL, began));
+    }
+  }
+
+  if memories.is_empty() {
+    return None;
+  }
+
+  let context = memories.join("\n\n");
   let event = payload.get("hook_event_name").and_then(Value::as_str).unwrap_or("PostToolUse");
 
   Some(

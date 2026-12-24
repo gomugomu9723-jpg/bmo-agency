@@ -16,8 +16,8 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   change anywhere else.
 - **A bundle is a capability of the tool host** (`mcp-host.md`, 「Namespaces and capabilities」): a named set
   of tools a session is shown once its record holds it, and the right the tools' own refusals read.
-- **The workers, the coder, the scout, the verifier, the producer, the voyager, the seeker, the translator,
-  the transliterator and the note assistant are roles alike.** Nothing tells one role from another
+- **The workers, the coder, the scout, the verifier, the producer, the voyager, the seeker, the translator
+  and the note assistant are roles alike.** Nothing tells one role from another
   but what its row says.
 
 ## What a role row holds
@@ -63,8 +63,7 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
 
 ## The bundles
 
-- **The policy keeps what is not a role's own,** `policy/roles.toml`, read by the bun side and the Rust side
-  alike: the bundles a role may give, `[[bundles]]`, each with its label; the supervisor bundles every
+- **The policy keeps what is not a role's own,** `policy/roles.toml`, read by the server: the bundles a role may give, `[[bundles]]`, each with its label; the supervisor bundles every
   supervisor holds (`docs/supervisors.md`, 「The bundles a supervisor holds」); the role a job runs as where
   its item names none, `worker`; the bundle that opens
   sending; and the shape of a role's name.
@@ -146,7 +145,6 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   | `voyager` | Voyager | search | `web.read`, `web.sites`, `web.branches`, `web.rulebooks` | 4 | none | none | policy | fresh |
   | `seeker` | Seeker | browse | `web.read`, `web.sites`, `web.branches`, `web.rulebooks` | 4 | none | none | policy | fresh |
   | `translator` | Translator | translate | none | 1 | `translator.md` | none | policy | fresh |
-  | `transliterator` | Transliterator | search | none | 1 | none | none | policy | fresh |
   | `note-assistant` | Note assistant | plain | none | 1 | none | none | policy | fresh |
 
   A prompt and a provider prompt named by file are files under `prompts/roles/`. A `policy` description is
@@ -179,7 +177,8 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   no other way (`prompts/rules/own-node.md`). The site tools are the
   voyager's and the seeker's alone. Beside them every run of the worker line, whatever its role, holds the line's
   own `review.code`, bmo-review's code review a pull request's review job uses (`docs/pull-request-reviews.md`,
-  「Its reach」).
+  「Its reach」), and `node.exec`, which opens `bmo/node_exec` on the nodes the run's account owns, as the tool
+  checks for each node.
 - **A job's stages run as the plan's roles,** the scout, the coder and the verifier, and each holds its role's
   prompt and bundles, on one of that role's agents, in the same repository's checkout. An item may name another
   agent or model for a stage, and that stage runs as the named agent's role (`docs/repositories.md`, 「A job」).
@@ -197,10 +196,16 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   `bmo-code-clean` third and last, `bmo-code-test-writing` before a test is written or changed,
   `bmo-docs-git` and `bmo-docs-conventions` for the documents and the commit, and `bmo-ux-design-rules`
   for a screen. Its prompt names them; the worker's run carries the `worker` bundle, which holds none of
-  them.
+  them, and its plugin is handed `bmo-code-clean` and `bmo-code-test-writing` singly, since the worker's
+  change rules name them.
 - **Its plugin holds the worker bundle's skills as well,** the ones every job needs whatever its work —
   closing a job, asking the owner, reaching beyond the checkout — placed beside its own, so a coder's job
-  ends the way any job does. The producer's plugin holds them the same way.
+  ends the way any job does. The producer's plugin holds all of them; the coder's holds five, `bmo-asking`,
+  `bmo-beyond-the-checkout`, `bmo-closing-a-job`, `bmo-docs-plain-writing` and
+  `bmo-tools-researching-and-benching`. The scout's plugin holds those five and the verifier's four,
+  `bmo-closing-a-job`, `bmo-code-clean`, `bmo-code-test-writing` and `bmo-docs-plain-writing`, placed from the
+  worker bundle's manifest, so their listings carry no skill of research, investment or restaurants; the rest
+  stay readable as files under the worker plugin.
 - **Its bundles are the worker's:** `queue.read`, `web.read`, `brain.lessons` and `node.run`.
 - **Its agents are seeded on no road,** so a run of it a supervisor asks goes out on that supervisor's own
   provider, model and effort until the owner sets an agent a road of its own.
@@ -220,7 +225,9 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
 - **The scout settles the plan.** Seeded from `prompts/roles/scout.md`, it settles where and how the work is done
   — a fault traced to its cause, something new placed and shaped as the code around it is — reading until that is
   settled and no further, and leaves the to-do list the coder carries out: each step naming what changes, where,
-  and the test that shows it holds. Each step names its ground — the file and line, or the document and its
+  and, for behaviour whose break would hurt, the test that shows it holds: a fast one, or a browser test only for a
+  flow whose break does serious harm (login, rights, secrets, sending, saving, deleting). A step that only changes
+  a screen's looks names none. Each step names its ground — the file and line, or the document and its
   section. What shapes the change — the approach, the place, what moves with it, the structure it follows — is
   decided in the plan or put to the supervisor, never left open; a value, a wording or a test's scaffolding is the
   coder's. A job goes live as one, so the work is the list's steps within it, checked once by the verifier after
@@ -231,12 +238,18 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   line, and its bundles are the worker's: `queue.read`, `web.read` and `brain.lessons`.
 - **The verifier checks the work against the plan and rules on it.** Seeded from `prompts/roles/verifier.md`, it
   reads the plan the investigation left, handed to it with the coder's report, against the diff (in the instruction, or as files it reads to their last line where the change is large), and confirms each
-  step was carried out as written with the test it names, and each check the report names passed in its record.
+  step was carried out as written with the test it owes.
   It runs, writes and investigates nothing: the tests are the coder's, and a test the plan names that is missing
-  or a check with no passing record is a fail. It runs every job's verification stage, once over the whole work
+  is a fail, except a browser test of a screen outside the serious-harm flows and a test that only pins looks,
+  wording or inner structure or repeats another; for a screen step the coder's look at both widths is the proof.
+  The results of the configured checks are handed to it and taken as they stand, never searched for. It rules on every step of the plan, so the verdict alone lets the next
+  verification of that work check only what the verdict left and what changed after it (`docs/job-review.md`,
+  「Stages」). It runs every job's verification stage, once over the whole work
   after the last part where the investigation divided it, unless the item names another agent or model for it;
   its pass hands the close over, and its fail hands the last implementation the work again. It changes nothing and
-  commits nothing. Its line and bundles are the scout's.
+  commits nothing: its rules for changing things are its own short file,
+  `prompts/agents/verifier/change-rules.md`, which keeps only the close the review hands over in its session and when to read
+  the coding skills. Its line and bundles are the scout's.
 - **Each is seeded with one agent, on no road,** so a run of it a supervisor asks goes out on that supervisor's
   own provider, model and effort until the owner sets the agent a road (「A role whose agents name no road
   follows the supervisor that asks it」). A job's stage is asked by the supervisor that ordered it, so a stage
@@ -276,24 +289,12 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   line's session record names that supervisor as the send the brain tools run for, so a run writes what it
   establishes into the same brain the supervisor reads, while the run itself stays the role's.
 
-## The translator and the transliterator roles
+## The translator role
 
 - **The translator is asked on demand** — a document's part, a text a job reads, a record the owner reads
   — and goes out on the translate line (`docs/launch-lines.md`, 「Translate runner」). Its prompt, seeded
   from `prompts/roles/translator.md`, stands before the instructions of the purpose it is asked for. It holds
   no bundle: no web, no tool.
-- **The transliterator is the voice unit's,** asked for a slot under its name with the search line, and
-  holds no bundle (the voice's `docs/boundary-api.md`). It carries no seeded prompt: the voice unit hands
-  every session its own instructions, and the search line reads no role prompt. It is seeded `fresh`: one
-  line's transliteration is never carried on another's conversation, so every run of it opens a session no
-  later run resumes (「A role's sessions」).
-- **The transliterator never follows its asker,** as its declaration seeds it: a slot asked for a supervisor's
-  narration goes out on its agent's own road whether it names that supervisor as `askedBy` or not, so a
-  transliteration never takes a run of the engine the supervisor stands on, nor counts against that
-  registration's most runs at once (`docs/own-llm.md`, 「What a registration holds」). Its agents' roads are
-  their own, seeded from its declaration's order, and every store holds the role apart from its asker,
-  whenever it was seeded. The owner may still set it, or one of its agents, following its asker
-  (`docs/role-agents.md`, 「An agent that follows its asker」).
 
 ## The note-assistant role
 
@@ -324,12 +325,13 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
 
 - **A role may give its runs a text beside its prompt by the provider their program stands on:** a run of
   the role whose program is that provider's carries the text after the role's prompt (or the agent's own
-  prompt where it lays one over the role's), on every line that composes the role's prompt into the run's
+  prompt where it lays one over the role's, and an agent's own text for that provider in place of the role's,
+  `docs/role-agents.md`, 「What an agent row holds」), on every line that composes the role's prompt into the run's
   system prompt; a run on any other provider carries none of it. It is how one provider's way of working is
-  told to the runs on that provider alone: the coder's Claude Code runs are told how the program's own
-  subagents are used, which a run on another provider has no use for, and the Codex runs of the worker and
-  the coder that their shell is reached inside the `exec` tool (`docs/launch-lines.md`, 「How a run reaches
-  the shell is Codex's, not the line's」).
+  told to the runs on that provider alone: the coder's Claude Code runs are told when and how the program's
+  own subagents are used and when they are not, which a run on another provider has no use for, and the Codex
+  runs of the worker and the coder that their shell is reached inside the `exec` tool (`docs/launch-lines.md`,
+  「How a run reaches the shell is Codex's, not the line's」).
 - **Kept by the role and the provider,** the `role_provider_prompts` table (`docs/store.md`), each read at the
   run's start, so a change holds from the next run; set and taken away through `PATCH /roles/{roleName}`'s
   `providerPrompts`, a provider of this build each, and taken away with the role.
@@ -345,7 +347,7 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
 - **A run's program may open subagents of its own,** a provider's own facility such as Claude Code's agent
   tool: they stand inside the run, on its road, and are no role's runs. Agency hands no subagent definition,
   takes no slot for one and holds no record of one beyond what the run's own log says; whether and how a run
-  opens them is the run's own judgement about reaching its work's goal.
+  opens them is the run's own judgement about reaching its work's goal, within what the role's prompt sets.
 
 ## A role's sessions
 
@@ -365,7 +367,7 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   an item whose work changes a repository's code names `coder` (「The coder role」).
 - **A worker ask:** `worker` (`docs/tools.md`, 「The worker ask」).
 - **A session a caller starts:** the role the start names (`docs/api.md`, 「sessions」): the research unit
-  names `voyager` or `seeker`, the voice unit `transliterator`, a translation's caller `translator`, the
+  names `voyager` or `seeker`, a translation's caller `translator`, the
   note unit `note-assistant`.
 - **A shared app's review** holds no role: it goes out as a supervisor (`docs/launch-lines.md`, 「The app review」).
 - **A run standing for no one's work** holds no role: the usage reader's renewal send and the gate's batch run go
@@ -403,6 +405,27 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   `DELETE /roles?declaredBy=<unit>`. That removes every role the unit declared, with its agents, as a role's own
   removal does, and is refused 409 while a run of any of them goes or waits, nothing removed. A role no unit
   declared is never taken this way.
+
+## A person's own roles
+
+- **A person makes roles of their own, and lays their own changes over the platform's.** A role of theirs is a row
+  of `roles` with `owner_account`, its key the name they gave it marked `-u<account>`, so two people may use one
+  name; it comes with one agent of it that follows its asker, and only its owner's agents take its runs. A person
+  holds at most the policy's number of them (`policy/organisation.toml`, `[own_roles]`).
+- **A change over a role of the platform's is a layer,** one row of `role_layers` a role and an account: its prompt,
+  description, bundles and skills, and whether it is off. A field left out of the layer follows the role, whatever
+  the platform later makes it. A run reads the agent's own value, then its owner's layer, then the role's
+  (「Where the role is read」).
+- **A role a person switched off takes none of their runs** and no new agent of theirs. The seats the declarations
+  supply stay theirs, so switching it on again finds them. The role a job runs as where its item names none, and
+  each role a stage of the job pipeline names, is not switched off.
+- **Whether they may is one setting of the delegation chain,** `agency.own-roles`, a flag, `nearest`, allowed by
+  default. Putting a role back as it stands on the platform, and removing a role of their own, is open whatever it
+  says.
+- **An organisation's hold on a role holds against its people:** a role a declaration above them locks takes no
+  change of theirs, and a field of a group a standing declaration holds fixed, its instructions or its extensions,
+  takes none. Both are judged as a change is asked; a layer already written stays.
+- **The routes** are `docs/api.md`, 「own-roles」.
 
 ## Changing the roles
 

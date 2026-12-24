@@ -6,9 +6,8 @@
 //! is settled before a waiting send goes out, so the send stands the road the row names now.
 
 use std::collections::HashMap;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -16,30 +15,36 @@ use axum::extract::Request;
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 use agency_server::Service;
 use agency_server::config::Config;
-use agency_server::door::endpoint::session_named;
-use agency_server::herdr_backend::{HerdrSessions, id_of, scope_of};
+use agency_server::control::{Front, router};
+use agency_server::herdr_backend::{HerdrSessions, SessionChanged, id_of, scope_of};
+use agency_server::lines::chat::{ChatLaunch, RoomContext, chat_run};
 use agency_server::lines::place::{Place, Program};
 use agency_server::now_ms;
+use agency_server::personal_apps::POCKET_VARIABLE;
 use agency_server::places::locks::{agent_lock_path, try_hold};
 use agency_server::places::{Ground, Places};
+use agency_server::supervisor_run::handoff::Why;
 use agency_server::supervisor_run::own_rooms::{
-  Lane, held_rooms, mark, moved_to, place_key, place_named, places_of, room_place, supervisor_of,
+  Lane, held_rooms, live_place_key, mark, moved_to, place_key, place_named, places_of, room_place,
+  supervisor_of,
 };
 use agency_server::supervisor_run::replacement;
-use agency_server::supervisor_run::sessions::open_generation;
-use agent_host::identity::ProcessIdentity;
+use agency_server::supervisor_run::room_settings::{supervisor_at, supply_name};
+use agency_server::supervisor_run::sessions::{self, open_generation};
+use agency_server::supply::chosen_for;
 use agent_host::place::ResidentCommand;
-use agent_session::{Outcome, RoomBlock, Scope, Send, SendContext, SessionId, Sessions};
-use harness_providers::Machine;
+use agent_session::{FaultKind, Outcome, RoomBlock, Scope, Send, SendContext, SessionId, Sessions};
 use harness_providers::claude_code::ClaudeCode;
 
-use crate::support::common;
+use crate::support::access;
 use crate::support::common::herdr::HerdrModel;
-use crate::support::grounds::{seeded, signed_in};
-use crate::support::rows::supervisor;
+use crate::support::grounds::{empty_registry, seeded, signed_in};
+use crate::support::resident::{ground_over_herdr, read_working, record_of, stood, written};
+use crate::support::rows::{own_key, room_settings, supervisor};
 use crate::support::scratch::Scratch;
 
 fn ground(scratch: &Scratch, data: &std::path::Path) -> Ground {
@@ -81,6 +86,40 @@ fn a_rooms_own_place_names_its_supervisor_and_room_and_no_other_name_reads_as_on
   for other in ["supervisor-a", "own-7", "checkout_own-7_a", "own-x_supervisor-a"] {
     assert_eq!(place_named(other), None, "{other}");
   }
+}
+
+#[test]
+fn a_live_talk_s_session_and_place_read_back_as_its_own_and_not_as_a_room_s() {
+  let live = id_of("supervisor-a", &Scope::LiveTalk("-1001".into())).unwrap();
+
+  assert_eq!(live, SessionId("supervisor-a@live--1001".into()));
+  assert_eq!(scope_of(&live), ("supervisor-a".to_owned(), Scope::LiveTalk("-1001".into())));
+
+  let key = live_place_key("supervisor-a", "-1001");
+
+  assert_eq!(key, "live--1001_supervisor-a");
+  assert_eq!(place_named(&key), Some(("supervisor-a", "-1001")));
+  assert_eq!(supervisor_of(&key), "supervisor-a");
+}
+
+#[tokio::test]
+async fn a_live_lane_keeps_its_session_apart_from_the_room_s_and_is_no_room_with_a_program_of_its_own() {
+  let scratch = Scratch::new().await;
+  let db = scratch.db();
+  let live = Lane::Live {
+    agent: "supervisor-a",
+    chat_id: 7,
+  };
+  let own = Lane::Own {
+    agent: "supervisor-a",
+    chat_id: 7,
+  };
+
+  live.keep(db, Some(("harness-live", 7))).await.unwrap();
+
+  assert_eq!(live.held(db).await.unwrap().as_deref(), Some("harness-live"));
+  assert_eq!(own.held(db).await.unwrap(), None);
+  assert!(held_rooms(db, "supervisor-a").await.is_empty());
 }
 
 // Two programs of one supervisor stand at once: the room's own place keeps a lock of its own, so a send holding
@@ -153,8 +192,14 @@ async fn a_rooms_own_lane_keeps_its_session_and_its_road_apart_from_another_room
   assert_eq!(eight.held(db).await.unwrap(), None);
   assert_eq!(held_rooms(db, "supervisor-a").await, vec![7]);
 
+  let answered = seven.answered_at(db).await.unwrap().expect("the kept session answered");
+
+  sessions::touch_answered(db, "harness-7").await.unwrap();
+  assert!(seven.answered_at(db).await.unwrap().is_some_and(|at| at >= answered));
+
   // Letting the session go keeps the row's road but holds no session any more.
   seven.keep(db, None).await.unwrap();
+  assert_eq!(seven.answered_at(db).await.unwrap(), None);
   assert_eq!(seven.held(db).await.unwrap(), None);
   assert!(held_rooms(db, "supervisor-a").await.is_empty());
 }
@@ -168,24 +213,25 @@ async fn a_rooms_own_lane_keeps_its_session_and_its_road_apart_from_another_room
 // that finds its lane owing a replacement must settle it before going out, so it stands the road the row
 // names now rather than resuming the session that just went (docs/sessions.md, 「Session replacement」).
 
-const AGENT: &str = "own-room-supervisor";
-const CHAT: i64 = 7;
+pub const AGENT: &str = "own-room-supervisor";
+pub const CHAT: i64 = 7;
 // The harness session the room held on the road its supervisor's row moved off.
 const OLD_SESSION: &str = "harness-old";
 
 // A deployment of the test's own: a supervisor of the agent scope whose room keeps a program of its own, a
 // herdr of the test's own, and a tool host issuing the program its session token. Where `receiver` names a
 // port, the handoff asks go there.
-struct Stand {
-  scratch: Scratch,
-  _home: tempfile::TempDir,
-  ground: Arc<Ground>,
-  sessions: Arc<HerdrSessions>,
-  herdr: HerdrModel,
-  pane: String,
+pub struct Stand {
+  pub scratch: Scratch,
+  pub _home: tempfile::TempDir,
+  pub ground: Arc<Ground>,
+  pub sessions: Arc<HerdrSessions>,
+  pub places: Places,
+  pub herdr: HerdrModel,
+  pub pane: String,
 }
 
-async fn stand(receiver: Option<u16>) -> Stand {
+pub async fn stand(receiver: Option<u16>) -> Stand {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
 
@@ -211,78 +257,55 @@ async fn stand(receiver: Option<u16>) -> Stand {
   open_generation(scratch.db(), AGENT, CHAT).await.unwrap();
   mark(scratch.db(), AGENT, CHAT, true).await.unwrap();
 
-  let config = home.path().join("config");
-
-  std::fs::create_dir_all(config.join("herdr")).unwrap();
-
-  let herdr = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
-  let at = |path: &Path| path.to_string_lossy().into_owned();
-  let tools = home.path().join("tools.sock");
-
-  tool_host(&tools);
-
-  let mut env = vec![
-    ("HOME".to_owned(), at(home.path())),
-    ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-    ("XDG_CONFIG_HOME".to_owned(), at(&config)),
-    ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
-    ("BMO_MCP_HOST_SOCKET".to_owned(), at(&tools)),
-    ("BMO_MCP_HOST_ISSUER_TOKEN".to_owned(), "issuer".to_owned()),
-  ];
+  let mut extra = vec![(POCKET_VARIABLE.to_owned(), empty_registry(home.path()))];
 
   if let Some(port) = receiver {
-    env.push(("BMO_RECEIVER_URL".to_owned(), format!("http://127.0.0.1:{port}")));
-    env.push(("BMO_RECEIVER_TOKEN".to_owned(), "receiver-token".to_owned()));
+    extra.push(("BMO_RECEIVER_URL".to_owned(), format!("http://127.0.0.1:{port}")));
+    extra.push(("BMO_RECEIVER_TOKEN".to_owned(), "receiver-token".to_owned()));
   }
 
-  let machine = Machine::with_env(env, home.path().join("data"));
-  let service = common::service(&scratch, &[("AGENCY_SOURCE_DIR", at(&home.path().join("source")))]);
-  let ground = Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr.socket.clone())));
+  let (herdr, ground) = ground_over_herdr(&scratch, home.path(), AGENT, extra);
   let (_, pane) = herdr.workspace("own", Value::Null, None);
 
   herdr.agent_status(&pane, "idle");
 
   let places = Places::new(ground, Arc::default());
   let ground = places.ground.clone();
-  let sessions = Arc::new(HerdrSessions::new(places));
+  let sessions = Arc::new(HerdrSessions::new(places.clone()));
 
   Stand {
     scratch,
     _home: home,
     ground,
     sessions,
+    places,
     herdr,
     pane,
   }
 }
 
-// A tool host that issues a program its session token.
-fn tool_host(socket: &Path) {
-  let listener = tokio::net::UnixListener::bind(socket).unwrap();
-  let app = axum::Router::new().route(
-    "/tool-sessions",
-    axum::routing::post(|| async {
-      (
-        axum::http::StatusCode::CREATED,
-        axum::Json(json!({
-          "token": "a tool token", "holderName": AGENT, "namespaces": [], "capabilities": [], "grants": [],
-          "shown": [], "variables": {}, "variablesFile": null, "labels": {}, "expiresAt": null, "createdAt": 1,
-        })),
-      )
-    }),
-  );
-
-  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-}
-
 // A receiver of the test's own: each handoff ask it hears is kept, and answered with a written note.
 async fn receiver() -> (Arc<Mutex<Vec<String>>>, u16) {
-  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let port = listener.local_addr().unwrap().port();
   let heard: Arc<Mutex<Vec<String>>> = Arc::default();
   let kept = heard.clone();
+  let port = receiver_doing(move |agent| {
+    kept.lock().unwrap().push(agent);
+    std::future::ready(())
+  })
+  .await;
+
+  (heard, port)
+}
+
+// A receiver that does `asked` with the session it is asked about before it answers with a written note.
+async fn receiver_doing<F>(asked: impl Fn(String) -> F + Clone + std::marker::Send + Sync + 'static) -> u16
+where
+  F: Future<Output = ()> + std::marker::Send + 'static,
+{
+  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let port = listener.local_addr().unwrap().port();
   let app = Router::new().fallback(move |request: Request| {
-    let kept = kept.clone();
+    let asked = asked.clone();
 
     async move {
       if request.uri().path() == "/owner" {
@@ -291,43 +314,24 @@ async fn receiver() -> (Arc<Mutex<Vec<String>>>, u16) {
 
       let agent = request.uri().path().rsplit('/').next().unwrap_or_default().to_owned();
 
-      kept.lock().unwrap().push(agent);
+      asked(agent).await;
       axum::Json(json!({ "path": "/handoffs/agent.md", "bytes": 12 })).into_response()
     }
   });
 
   tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-  (heard, port)
-}
-
-// The record of the session the program stands on.
-fn record_of(place: &Place) -> Option<PathBuf> {
-  let program = place.program()?;
-  let session = session_named(&program.command.args)?.to_owned();
-  let home = PathBuf::from(program.command.env.get("CLAUDE_CONFIG_DIR")?.as_str());
-
-  Some(ClaudeCode::records_under(&home, &program.command.cwd, &session).swap_remove(0))
-}
-
-fn written(path: &Path, lines: &[Value]) {
-  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-
-  let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-
-  for line in lines {
-    writeln!(file, "{line}").unwrap();
-  }
+  port
 }
 
 // The room's own program, played as Claude Code stands: it reads the settings its launch names and writes its
 // status line's calls and its stop hook where those commands are told to write, as the `bmo agent status` and
 // hook verbs do with their `--place`. Where the composition named the supervisor's main place instead, the
 // door reading the room's own place never sees the program drawn, and its prompt goes unsubmitted.
-struct OwnProgram {
-  herdr: HerdrModel,
-  place: Place,
-  pane: String,
+pub struct OwnProgram {
+  pub herdr: HerdrModel,
+  pub place: Place,
+  pub pane: String,
 }
 
 impl OwnProgram {
@@ -365,29 +369,8 @@ impl OwnProgram {
       return;
     }
 
-    if self.place.program_alive().is_some_and(|running| running.identity == program.identity) {
-      return;
-    }
+    let Some(at) = stood(&self.place, &self.pane) else { return };
 
-    // The stand-in outlives its test, so it holds none of the test run's streams.
-    let mut process = std::process::Command::new("sleep")
-      .arg("600")
-      .stdin(std::process::Stdio::null())
-      .stdout(std::process::Stdio::null())
-      .stderr(std::process::Stdio::null())
-      .spawn()
-      .unwrap();
-    let identity = ProcessIdentity::of(process.id() as i32).unwrap();
-    let at = now_ms();
-
-    std::thread::spawn(move || process.wait());
-    std::fs::write(
-      self.place.path.join("running.json"),
-      json!({ "identity": program.identity, "pid": identity.pid, "birth": identity.birth, "loop": identity,
-              "starts": 1, "startedAt": at, "paneId": self.pane, "recent": [] })
-      .to_string(),
-    )
-    .unwrap();
     // The call as the program draws itself, which says it is up — where its own settings tell it to.
     let status = self.written_to(&self.settings(), "status");
 
@@ -397,7 +380,7 @@ impl OwnProgram {
   async fn answers(&self, record: &Path, words: &str) {
     self.herdr.agent_status(&self.pane, "working");
     written(record, &[json!({ "type": "user", "message": { "role": "user", "content": words } })]);
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    read_working(&self.herdr).await;
 
     let session = record.file_stem().unwrap().to_string_lossy().into_owned();
 
@@ -429,7 +412,7 @@ impl OwnProgram {
     self.herdr.agent_status(&self.pane, "idle");
   }
 
-  async fn run(self) {
+  pub async fn run(self) {
     let mut seen = 0;
 
     loop {
@@ -633,4 +616,777 @@ async fn a_send_on_a_lane_owing_its_replacement_settles_it_before_going_out() {
     Some(OLD_SESSION),
     "the lane holds the session the send opened, not the one that went"
   );
+}
+
+fn handoff_send(prompt: &str) -> Send {
+  let mut send = send(prompt);
+
+  send.context.handoff = true;
+  send
+}
+
+// The room's lane holding the old road's session, its program standing and its record where a resume finds it.
+async fn held_on_the_old_road(stand: &Stand, lane: Lane<'_>) {
+  let own = Place::of(&stand.ground.roots.data, &lane.place());
+
+  lane.keep(stand.scratch.db(), Some((OLD_SESSION, CHAT))).await.unwrap();
+  std::fs::create_dir_all(&own.path).unwrap();
+  std::fs::write(
+    own.path.join("program.json"),
+    serde_json::to_vec(&old_program(stand._home.path())).unwrap(),
+  )
+  .unwrap();
+
+  let folder = harness_machine::supervisor_prompt::folder(
+    &harness_machine::supervisor_prompt::Roots {
+      assets: stand.ground.code_root(),
+      data: stand.ground.roots.data.clone(),
+    },
+    AGENT,
+  );
+  let record =
+    ClaudeCode::records_under(&stand._home.path().join("logins/main"), &folder, OLD_SESSION).swap_remove(0);
+
+  std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+  std::fs::write(&record, "").unwrap();
+}
+
+// A message arriving after the handoff's send ended, while the ask still stands, is no send of the handoff: it
+// waits for the replacement and goes to the new session, while the handoff's further sends are still let in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_overlapping_a_replacement_waits_for_it_and_goes_to_the_new_session() {
+  let asked_of: Arc<OnceLock<Arc<HerdrSessions>>> = Arc::default();
+  let handed = Arc::new(Notify::new());
+  let release = Arc::new(Notify::new());
+  let port = {
+    let (asked_of, handed, release) = (asked_of.clone(), handed.clone(), release.clone());
+
+    receiver_doing(move |_| {
+      let (sessions, handed, release) = (asked_of.get().unwrap().clone(), handed.clone(), release.clone());
+
+      async move {
+        let ended = sessions.send(handoff_send("HANDOFF ASK.")).await.unwrap();
+
+        assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+        handed.notify_one();
+        release.notified().await;
+      }
+    })
+    .await
+  };
+  let stand = stand(Some(port)).await;
+  let lane = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  };
+  let own = Place::of(&stand.ground.roots.data, &lane.place());
+
+  assert!(asked_of.set(stand.sessions.clone()).is_ok());
+  held_on_the_old_road(&stand, lane).await;
+  replacement::owe(stand.scratch.db(), &lane.session(), &policy::handoff::HANDOFF.reasons.road)
+    .await
+    .unwrap();
+
+  let program = tokio::spawn(
+    OwnProgram {
+      herdr: stand.herdr.clone(),
+      place: Place::of(&stand.ground.roots.data, &lane.place()),
+      pane: stand.pane.clone(),
+    }
+    .run(),
+  );
+  let sessions = stand.sessions.clone();
+  let replacing = tokio::spawn(async move {
+    sessions
+      .settle_owed_on(
+        Lane::Own {
+          agent: AGENT,
+          chat_id: CHAT,
+        },
+        None,
+      )
+      .await
+  });
+  let bound = Duration::from_secs(90);
+
+  tokio::time::timeout(bound, handed.notified()).await.expect("the handoff's send ends");
+
+  let mut changes = stand.ground.events.subscribe::<SessionChanged>();
+  let sessions = stand.sessions.clone();
+  let message = tokio::spawn(async move { sessions.send(send("the overlapping message")).await });
+
+  tokio::time::timeout(bound, changes.next())
+    .await
+    .expect("the message is let in")
+    .unwrap();
+
+  let second = stand.sessions.send(send("another message")).await;
+
+  assert_eq!(second.unwrap_err().kind, FaultKind::Busy);
+
+  let further = tokio::time::timeout(bound, stand.sessions.send(handoff_send("THE NOTE OWED.")))
+    .await
+    .expect("the further send ends")
+    .unwrap();
+
+  assert_eq!(further.outcome, Outcome::Answered, "{further:?}");
+  assert!(!message.is_finished(), "the message waits while the ask stands");
+  assert!(
+    !stand.herdr.prompts().iter().any(|(_, words)| words.contains("the overlapping message")),
+    "the message reached the program that is closing"
+  );
+  release.notify_one();
+
+  assert!(tokio::time::timeout(bound, replacing).await.expect("the replacement ends").unwrap());
+
+  let ended = tokio::time::timeout(bound, message).await.expect("the message ends").unwrap().unwrap();
+
+  assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+
+  let written = stand.sessions.output(&SessionId(lane.session())).await.unwrap();
+
+  assert_eq!(written.run, ended.run, "the session's output is the message's own");
+
+  let standing = own.program().expect("the message stands its program");
+
+  for command in std::iter::once(&standing.command).chain(standing.restart.as_ref()) {
+    assert!(!command.args.iter().any(|arg| arg == OLD_SESSION), "{:?}", command.args);
+  }
+  assert_ne!(lane.held(stand.scratch.db()).await.unwrap().as_deref(), Some(OLD_SESSION));
+  program.abort();
+}
+
+// A road move writes every session's debt before it asks for the first handoff, so a message arriving in a room
+// meanwhile finds its own session owed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_road_move_owes_every_session_before_it_replaces_the_first() {
+  let scratch_db: Arc<OnceLock<sea_orm::DatabaseConnection>> = Arc::default();
+  let seen: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
+  let own_session = format!("{AGENT}@own-{CHAT}");
+  let port = {
+    let (scratch_db, seen, own_session) = (scratch_db.clone(), seen.clone(), own_session.clone());
+
+    receiver_doing(move |asked| {
+      let (db, seen, own) = (scratch_db.get().unwrap().clone(), seen.clone(), own_session.clone());
+
+      async move {
+        let owed = replacement::owed(&db, &own).await.unwrap().is_some();
+
+        seen.lock().unwrap().push((asked, owed));
+      }
+    })
+    .await
+  };
+  let stand = stand(Some(port)).await;
+
+  assert!(scratch_db.set(stand.scratch.db().clone()).is_ok());
+  Lane::Main(AGENT).keep(stand.scratch.db(), Some(("harness-main", CHAT))).await.unwrap();
+  Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  }
+  .keep(stand.scratch.db(), Some((OLD_SESSION, CHAT)))
+  .await
+  .unwrap();
+
+  tokio::time::timeout(Duration::from_secs(90), stand.sessions.replaced_road(AGENT))
+    .await
+    .expect("the replacements end");
+
+  let seen = seen.lock().unwrap().clone();
+
+  assert_eq!(seen.first(), Some(&(AGENT.to_owned(), true)), "{seen:?}");
+}
+
+// One save moves the road and asks a reset of a cold session: neither wakes it, the reset finding the session gone
+// asks nothing, and the send that carries it out was composed on the record, so its answer lets the word go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cold_lane_owing_a_road_move_and_a_saved_reset_is_never_asked() {
+  let (heard, port) = receiver().await;
+  let stand = stand(Some(port)).await;
+  let lane = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  };
+
+  held_on_the_old_road(&stand, lane).await;
+  lane
+    .note_answer(stand.scratch.db(), "claude-code", Some("claude-sonnet-5"), None)
+    .await
+    .unwrap();
+  stand.scratch.run(r#"UPDATE "own_room_sessions" SET "answered_at" = 1"#, vec![]).await;
+  stand
+    .scratch
+    .run(
+      r#"INSERT INTO "session_resets" ("agent", "chat_id", "asked_by", "asked_at", "reason")
+         VALUES ($1, $2, '7', 1, $3)"#,
+      vec![
+        AGENT.into(),
+        CHAT.into(),
+        policy::control_words::CONTROL_WORDS.supervisors.reset_reason.clone().into(),
+      ],
+    )
+    .await;
+  replacement::owe(stand.scratch.db(), &lane.session(), &policy::handoff::HANDOFF.reasons.road)
+    .await
+    .unwrap();
+
+  let program = tokio::spawn(
+    OwnProgram {
+      herdr: stand.herdr.clone(),
+      place: Place::of(&stand.ground.roots.data, &lane.place()),
+      pane: stand.pane.clone(),
+    }
+    .run(),
+  );
+  let ended = tokio::time::timeout(Duration::from_secs(90), stand.sessions.send(send("hello")))
+    .await
+    .expect("the send ends")
+    .unwrap();
+
+  assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+  assert_eq!(
+    heard.lock().unwrap().as_slice(),
+    [lane.session()],
+    "the room is told once, with no ask after"
+  );
+  assert!(
+    !replacement::lost(stand.scratch.db(), &lane.session()).await.unwrap(),
+    "told and answered"
+  );
+  assert!(lane.answered_at(stand.scratch.db()).await.unwrap().is_some_and(|at| at > 1));
+  program.abort();
+}
+
+// A clean reset waiting for a lane whose session already went still reaches the receiver, which opens on nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clean_reset_of_a_lane_holding_no_session_is_still_told_to_the_receiver() {
+  let (heard, port) = receiver().await;
+  let stand = stand(Some(port)).await;
+  let lane = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  };
+
+  stand
+    .scratch
+    .run(
+      r#"INSERT INTO "session_resets" ("agent", "chat_id", "asked_by", "asked_at", "reason", "clean")
+         VALUES ($1, $2, '7', 1, 'the owner asked', true)"#,
+      vec![AGENT.into(), CHAT.into()],
+    )
+    .await;
+
+  let program = tokio::spawn(
+    OwnProgram {
+      herdr: stand.herdr.clone(),
+      place: Place::of(&stand.ground.roots.data, &lane.place()),
+      pane: stand.pane.clone(),
+    }
+    .run(),
+  );
+  let ended = tokio::time::timeout(Duration::from_secs(90), stand.sessions.send(send("hello")))
+    .await
+    .expect("the send ends")
+    .unwrap();
+
+  assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+  assert_eq!(heard.lock().unwrap().as_slice(), [lane.session()], "the clean reset was told");
+  program.abort();
+}
+
+// --- What a room keeps over its supervisor's settings (docs/supervisors.md, 「A room's own settings」).
+
+#[tokio::test]
+async fn a_rooms_model_and_effort_lie_over_its_supervisors_in_that_rooms_places_alone() {
+  let scratch = Scratch::new().await;
+  let data = tempfile::tempdir().unwrap();
+  let ground = ground(&scratch, data.path());
+  let db = scratch.db();
+  let later = r#"[{"provider":"claude-code","model":"claude-haiku-4-5"}]"#;
+  let in_use = r#"{"provider":"claude-code","model":"claude-haiku-4-5","account":null}"#;
+
+  supervisor(
+    db,
+    "supervisor-a",
+    &[("effort", "high".into()), ("fallbacks", later.into()), ("road_in_use", in_use.into())],
+  )
+  .await;
+  room_settings(
+    db,
+    "supervisor-a",
+    7,
+    &[("provider", "claude-code".into()), ("model", "claude-sonnet-5".into())],
+  )
+  .await;
+
+  let roads = async |place: &str| {
+    let held = supervisor_at(&ground, "supervisor-a", place).await.unwrap().unwrap();
+
+    held.roads().into_iter().map(|road| (road.model, road.effort)).collect::<Vec<_>>()
+  };
+  let road = |model: &str, effort: Option<&str>| (model.to_owned(), effort.map(str::to_owned));
+  let own = place_key("supervisor-a", "7");
+  let row = vec![road("claude-haiku-4-5", None), road("claude-opus-5", Some("high"))];
+
+  // The model goes first, the supervisor's roads behind it as they are walked, the one in use leading them.
+  let laid = [vec![road("claude-sonnet-5", None)], row.clone()].concat();
+
+  assert_eq!(roads(&own).await, laid);
+  assert_eq!(roads(&live_place_key("supervisor-a", "7")).await, laid);
+  assert_eq!(roads("supervisor-a").await, row);
+  assert_eq!(roads(&place_key("supervisor-a", "8")).await, row);
+  assert_eq!(supply_name(db, "supervisor-a", &own).await.unwrap(), own);
+  assert_eq!(supply_name(db, "supervisor-a", "supervisor-a").await.unwrap(), "supervisor-a");
+
+  let changed =
+    async |set: &str| scratch.run(&format!(r#"UPDATE "room_session_settings" SET {set}"#), vec![]).await;
+
+  // An effort alone changes the first road walked and leaves the supply under the supervisor's name.
+  changed(r#""provider" = NULL, "model" = NULL, "effort" = 'low'"#).await;
+  assert_eq!(
+    roads(&own).await,
+    [vec![road("claude-haiku-4-5", Some("low"))], row[1..].to_vec()].concat()
+  );
+  assert_eq!(supply_name(db, "supervisor-a", &own).await.unwrap(), "supervisor-a");
+
+  // A level the model does not take is left to the model's default.
+  changed(r#""effort" = 'no-such-level'"#).await;
+  assert_eq!(roads(&own).await[0], road("claude-haiku-4-5", None));
+
+  changed(r#""effort" = NULL"#).await;
+  assert_eq!(roads(&own).await, row);
+}
+
+// A room's send goes out on the model and effort its room keeps, its supply kept under the room's place, while
+// the supervisor's main program composes on the row's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_in_a_room_with_a_model_of_its_own_goes_out_on_it_and_leaves_the_main_one_as_it_was() {
+  let stand = stand(None).await;
+  let lane = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  };
+  let own = Place::of(&stand.ground.roots.data, &lane.place());
+
+  room_settings(
+    stand.scratch.db(),
+    AGENT,
+    CHAT,
+    &[
+      ("provider", "claude-code".into()),
+      ("model", "claude-sonnet-5".into()),
+      ("effort", "low".into()),
+    ],
+  )
+  .await;
+  tokio::spawn(
+    OwnProgram {
+      herdr: stand.herdr.clone(),
+      place: Place::of(&stand.ground.roots.data, &lane.place()),
+      pane: stand.pane.clone(),
+    }
+    .run(),
+  );
+
+  let ended = tokio::time::timeout(Duration::from_secs(90), stand.sessions.send(send("hello")))
+    .await
+    .expect("the send ends")
+    .unwrap();
+
+  assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+
+  let args = own.program().expect("the room's program stands").command.args;
+
+  assert!(args.windows(2).any(|pair| pair == ["--model", "claude-sonnet-5"]), "{args:?}");
+  assert!(args.windows(2).any(|pair| pair == ["--effort", "low"]), "{args:?}");
+  assert!(chosen_for(&stand.ground.roots.data, &lane.place()).is_some());
+  assert!(chosen_for(&stand.ground.roots.data, AGENT).is_none());
+
+  // The main program composes on the row's model, the room's place on its own. A model the caller names, as a
+  // live talk's send does, takes its road's effort in the room alone.
+  let composed = async |place: &str, model: Option<&str>| {
+    let launch = ChatLaunch {
+      agent: AGENT,
+      place,
+      session: AGENT,
+      chat_id: CHAT,
+      room: RoomContext {
+        chat_id: CHAT,
+        text: String::new(),
+        mark: String::new(),
+      },
+      via: None,
+      resume: None,
+      ping: false,
+      base_persona: None,
+      model,
+      cwd: None,
+    };
+    chat_run(&stand.ground, &stand.ground.machine(), &launch, "", false).await.unwrap()
+  };
+  let launched = async |place: &str, model: Option<&str>| {
+    let run = composed(place, model).await;
+
+    (run.model, run.effort)
+  };
+  let went = |model: &str, effort: &str| (model.to_owned(), effort.to_owned());
+
+  assert_eq!(launched(AGENT, None).await, went("claude-opus-5", ""));
+  assert_eq!(launched(&lane.place(), None).await, went("claude-sonnet-5", "low"));
+  assert_eq!(launched(&lane.place(), Some("claude-sonnet-5")).await.1, "low");
+  assert_eq!(launched(AGENT, Some("claude-sonnet-5")).await.1, "");
+
+  // Instructions the room adds move its own prompt and leave the main program's as it was.
+  let main = composed(AGENT, None).await.system_hash;
+  let room = composed(&lane.place(), None).await.system_hash;
+
+  stand
+    .scratch
+    .run(r#"UPDATE "room_session_settings" SET "instructions" = 'Speak of the release.'"#, vec![])
+    .await;
+
+  let own = composed(&lane.place(), None).await;
+
+  assert_eq!(composed(AGENT, None).await.system_hash, main);
+  assert_ne!(own.system_hash, room);
+  assert!(std::fs::read_to_string(&own.system_path).unwrap().contains("Speak of the release."));
+}
+
+// A room's model that cannot answer now is walked past: Claude Code is launched on the supervisor's model.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_in_a_room_whose_model_cannot_answer_goes_out_on_the_supervisors() {
+  let stand = stand(None).await;
+  let lane = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  };
+  let own = Place::of(&stand.ground.roots.data, &lane.place());
+
+  // The owner holds a source of the model's provider, so the send gets as far as walking its roads.
+  own_key(stand.scratch.db(), crate::support::grounds::SEED_OWNER, "codex").await;
+  room_settings(
+    stand.scratch.db(),
+    AGENT,
+    CHAT,
+    &[("provider", "codex".into()), ("model", "gpt-5.6-sol".into())],
+  )
+  .await;
+  tokio::spawn(
+    OwnProgram {
+      herdr: stand.herdr.clone(),
+      place: Place::of(&stand.ground.roots.data, &lane.place()),
+      pane: stand.pane.clone(),
+    }
+    .run(),
+  );
+
+  let ended = tokio::time::timeout(Duration::from_secs(90), stand.sessions.send(send("hello")))
+    .await
+    .expect("the send ends")
+    .unwrap();
+
+  assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+
+  let args = own.program().expect("the room's program stands").command.args;
+
+  assert!(args.windows(2).any(|pair| pair == ["--model", "claude-opus-5"]), "{args:?}");
+}
+
+// A room with skills of its own starts its program on a plugin of its place, and stands it again on the same
+// session where they change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_s_changed_skills_stand_its_program_again_on_the_same_session() {
+  let stand = stand(None).await;
+  let lane = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  };
+  let own = Place::of(&stand.ground.roots.data, &lane.place());
+  let account = crate::support::grounds::SEED_OWNER.to_string();
+  let skill = agency_server::skills::folder_of(&stand.ground.roots.data, &account).join("tidy");
+
+  std::fs::create_dir_all(&skill).unwrap();
+  std::fs::write(skill.join("SKILL.md"), "---\nname: tidy\ndescription: Tidies.\n---\nTidy.\n").unwrap();
+  std::fs::write(skill.join(".version"), "1-aaaaaa").unwrap();
+  room_settings(
+    stand.scratch.db(),
+    AGENT,
+    CHAT,
+    &[("extensions", r#"{"skills":{"added":[{"name":"tidy","builtIn":false}]}}"#.into())],
+  )
+  .await;
+  tokio::spawn(
+    OwnProgram {
+      herdr: stand.herdr.clone(),
+      place: Place::of(&stand.ground.roots.data, &lane.place()),
+      pane: stand.pane.clone(),
+    }
+    .run(),
+  );
+
+  // The skills the program was started on, by the variable that names them and the plugin folder it was handed.
+  let standing = async || {
+    let ended = tokio::time::timeout(Duration::from_secs(90), stand.sessions.send(send("hello")))
+      .await
+      .expect("the send ends")
+      .unwrap();
+
+    assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+
+    let command = own.program().expect("the room's program stands").command;
+    let skills = command.env.get("BMO_ROOM_SKILLS").cloned().expect("the program names its skills");
+    let folder = format!("room-skills/{}/plugin", lane.place());
+
+    assert!(command.args.iter().any(|word| word.ends_with(&folder)));
+
+    (skills, lane.held(stand.scratch.db()).await.unwrap().expect("the session is kept"))
+  };
+  let (skills, session) = standing().await;
+
+  assert_eq!(standing().await, (skills.clone(), session.clone()));
+  stand
+    .scratch
+    .run(
+      r#"UPDATE "room_session_settings"
+           SET "extensions" = '{"skills":{"removed":[{"name":"bmo-agency","builtIn":true}]}, "mcp":{}}'"#,
+      vec![],
+    )
+    .await;
+  stand
+    .scratch
+    .run(
+      r#"INSERT INTO "agent_attachments" ("account", "holder_kind", "holder", "item_kind", "item", "attached_at")
+           VALUES ($1, 'supervisor', $2, 'skill', 'tidy', 1)"#,
+      vec![account.clone().into(), AGENT.into()],
+    )
+    .await;
+  stand
+    .scratch
+    .run(
+      r#"INSERT INTO "agent_attachments" ("account", "holder_kind", "holder", "item_kind", "item", "attached_at")
+           VALUES ($1, 'supervisor', $2, 'skill', 'sweep', 1)"#,
+      vec![account.clone().into(), AGENT.into()],
+    )
+    .await;
+
+  let sweep = agency_server::skills::folder_of(&stand.ground.roots.data, &account).join("sweep");
+
+  std::fs::create_dir_all(&sweep).unwrap();
+  std::fs::write(sweep.join("SKILL.md"), "---\nname: sweep\ndescription: Sweeps.\n---\nSweep.\n").unwrap();
+
+  let (changed, kept) = standing().await;
+
+  assert_ne!(changed, skills);
+  assert_eq!(kept, session);
+}
+
+// The program's next prompt past `seen`, standing it meanwhile, so the test says when it is answered.
+async fn prompted(program: &OwnProgram, seen: usize) -> String {
+  tokio::time::timeout(Duration::from_secs(90), async {
+    loop {
+      program.stood();
+
+      if let Some((_, words)) = program.herdr.prompts().get(seen) {
+        return words.clone();
+      }
+
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+  })
+  .await
+  .expect("the prompt reaches the program")
+}
+
+// A room's model changed while it carries a send: the send ends on the model it went out on, the next one goes
+// out on the new model in a new session, and no other session of the supervisor's owes anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_s_changed_model_takes_its_next_send_and_no_other_session() {
+  let (heard, port) = receiver().await;
+  let stand = stand(Some(port)).await;
+  let lane = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  };
+  let other = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT + 1,
+  };
+  let own = Place::of(&stand.ground.roots.data, &lane.place());
+  let program = OwnProgram {
+    herdr: stand.herdr.clone(),
+    place: Place::of(&stand.ground.roots.data, &lane.place()),
+    pane: stand.pane.clone(),
+  };
+  let model = || {
+    let args = own.program().expect("the room's program stands").command.args;
+    let at = args.iter().position(|arg| arg == "--model").expect("the launch names its model");
+
+    args[at + 1].clone()
+  };
+  let sending = |words: &'static str| {
+    let sessions = stand.sessions.clone();
+
+    tokio::spawn(async move { sessions.send(send(words)).await.unwrap() })
+  };
+  Lane::Main(AGENT).keep(stand.scratch.db(), Some(("harness-main", CHAT))).await.unwrap();
+  other.keep(stand.scratch.db(), Some(("harness-other", CHAT + 1))).await.unwrap();
+
+  let running = sending("first");
+  let words = prompted(&program, 0).await;
+  let went_out_on = model();
+  let session = record_of(&program.place).unwrap();
+
+  room_settings(
+    stand.scratch.db(),
+    AGENT,
+    CHAT,
+    &[("provider", "claude-code".into()), ("model", "claude-sonnet-5".into())],
+  )
+  .await;
+
+  let sessions = stand.sessions.clone();
+  let changed = tokio::spawn(async move { sessions.room_changed(AGENT, CHAT, Why::Road).await });
+
+  tokio::time::timeout(Duration::from_secs(30), async {
+    while replacement::owed(stand.scratch.db(), &lane.session()).await.unwrap().is_none() {
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+  })
+  .await
+  .expect("the room's session owes its replacement");
+
+  for untouched in [Lane::Main(AGENT), other] {
+    assert!(replacement::owed(stand.scratch.db(), &untouched.session()).await.unwrap().is_none());
+  }
+
+  assert_eq!(model(), went_out_on, "the running send keeps its program");
+  assert!(heard.lock().unwrap().is_empty(), "no handoff is asked while the send runs");
+  program.answers(&session, &words).await;
+
+  let ended = tokio::time::timeout(Duration::from_secs(90), running)
+    .await
+    .expect("the send ends")
+    .unwrap();
+
+  assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+  tokio::time::timeout(Duration::from_secs(90), changed)
+    .await
+    .expect("the change is applied")
+    .unwrap();
+
+  let running = sending("second");
+  let words = prompted(&program, 1).await;
+
+  program.answers(&record_of(&program.place).unwrap(), &words).await;
+
+  let ended = tokio::time::timeout(Duration::from_secs(90), running)
+    .await
+    .expect("the send ends")
+    .unwrap();
+
+  assert_eq!(ended.outcome, Outcome::Answered, "{ended:?}");
+
+  assert!(went_out_on.starts_with("claude-opus-5"), "{went_out_on}");
+  assert!(model().starts_with("claude-sonnet-5"), "{}", model());
+  assert_ne!(record_of(&program.place).unwrap(), session, "a new session");
+  assert_eq!(heard.lock().unwrap().as_slice(), [lane.session()], "the room alone is handed over");
+}
+
+// The session a handoff was asked of, with the debt it stood under.
+type Asked = (String, Option<String>);
+
+// A change saved through the front hands the room's session over for what moved, the road or the prompt, and a
+// change of its skills alone asks nothing; the supervisor's main session is left as it stands.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_change_hands_the_room_s_session_over_for_what_moved() {
+  let scratch_db: Arc<OnceLock<sea_orm::DatabaseConnection>> = Arc::default();
+  let asked: Arc<Mutex<Vec<Asked>>> = Arc::default();
+  let session = format!("{AGENT}@own-{CHAT}");
+  let port = {
+    let (scratch_db, asked, session) = (scratch_db.clone(), asked.clone(), session.clone());
+
+    receiver_doing(move |of| {
+      let (db, asked, session) = (scratch_db.get().unwrap().clone(), asked.clone(), session.clone());
+
+      async move {
+        let why = replacement::owed(&db, &session).await.unwrap();
+
+        asked.lock().unwrap().push((of, why));
+      }
+    })
+    .await
+  };
+  let stand = stand(Some(port)).await;
+  let lane = Lane::Own {
+    agent: AGENT,
+    chat_id: CHAT,
+  };
+  let db = stand.scratch.db();
+  let person = crate::support::grounds::SEED_OWNER;
+
+  assert!(scratch_db.set(db.clone()).is_ok());
+  own_key(db, person, "deepseek").await;
+  held_on_the_old_road(&stand, lane).await;
+  Lane::Main(AGENT).keep(db, Some(("harness-main", CHAT))).await.unwrap();
+
+  // With the places, as the server stands its front, so a change reaches the sessions.
+  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let front = listener.local_addr().unwrap().port();
+  let app = Front::new(access::TOKEN.to_owned(), stand.ground.clone())
+    .unwrap()
+    .with_places(stand.places.clone(), None);
+
+  // Two handovers of one session follow each other here, with none of the policy's pause between them.
+  app.sessions().expect("the front holds sessions").pace_handoffs(Duration::ZERO);
+
+  let app = router(Arc::new(app));
+
+  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+  let key = person.to_string();
+  let path = format!("/own-room-settings/{CHAT}/{AGENT}");
+  let change = async |body: Value| {
+    let (status, answered) =
+      access::send(front, reqwest::Method::PATCH, &path, Some(&key), Some("member"), body).await;
+
+    assert_eq!(status, 200, "{answered}");
+  };
+  let handed_over = async |times: usize| {
+    tokio::time::timeout(Duration::from_secs(90), async {
+      while asked.lock().unwrap().len() < times
+        || lane.held(db).await.unwrap().is_some()
+        || replacement::owed(db, &session).await.unwrap().is_some()
+      {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+      }
+    })
+    .await
+    .expect("the room's session is handed over");
+
+    asked.lock().unwrap().last().cloned().unwrap()
+  };
+  let (status, offered) =
+    access::call(front, reqwest::Method::GET, &format!("{path}/models"), Some(&key), Some("member")).await;
+  let model = offered["providers"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|provider| provider["provider"] == "deepseek")
+    .and_then(|provider| provider["models"][0]["id"].as_str())
+    .unwrap_or_else(|| panic!("a DeepSeek model is offered: {status} {offered}"));
+
+  change(json!({ "provider": "deepseek", "model": model })).await;
+  assert_eq!(handed_over(1).await, (session.clone(), Some(Why::Road.reason().to_owned())));
+
+  lane.keep(db, Some(("harness-second", CHAT))).await.unwrap();
+  change(json!({ "instructions": "Answer briefly." })).await;
+  assert_eq!(handed_over(2).await, (session.clone(), Some(Why::Documents.reason().to_owned())));
+
+  lane.keep(db, Some(("harness-third", CHAT))).await.unwrap();
+  change(json!({ "skills": { "removed": [{ "name": "bmo-agency", "builtIn": true }] } })).await;
+  assert!(replacement::owed(db, &session).await.unwrap().is_none());
+  assert_eq!(lane.held(db).await.unwrap().as_deref(), Some("harness-third"));
+  assert_eq!(asked.lock().unwrap().len(), 2);
+  assert_eq!(Lane::Main(AGENT).held(db).await.unwrap().as_deref(), Some("harness-main"));
 }

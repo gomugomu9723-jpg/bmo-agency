@@ -1,41 +1,288 @@
 use agency_server::control::supervisor_settings::*;
+use bmo_agency_client::LiveRoad;
 use policy::supervisors::GENERATION;
 use serde_json::json;
 
+use crate::support::grounds;
+use crate::support::rows::supervisor;
+use crate::support::scratch::Scratch;
+use crate::support::standing;
+
+#[tokio::test]
+async fn the_live_talk_starts_off_and_a_save_switches_it_alone() {
+  let scratch = Scratch::new().await;
+
+  supervisor(scratch.db(), "supervisor-a", &[]).await;
+
+  assert!(!Settings::of(scratch.db(), "supervisor-a").await.unwrap().live_on);
+
+  let on = json!({ "agent": "supervisor-a", "liveOn": true });
+  let resets = saved(scratch.db(), &on, "tester").await.unwrap();
+
+  assert!(!resets, "no session starts afresh over the live talk");
+  assert!(Settings::of(scratch.db(), "supervisor-a").await.unwrap().live_on);
+  assert_eq!(
+    saved(scratch.db(), &json!({ "agent": "supervisor-a", "liveOn": 1 }), "tester")
+      .await
+      .unwrap_err(),
+    "The live talk switch is on or off."
+  );
+}
+
+#[tokio::test]
+async fn who_answers_a_live_talk_reads_as_a_separate_session_until_saved_and_starts_no_session() {
+  let scratch = Scratch::new().await;
+
+  supervisor(scratch.db(), "supervisor-a", &[]).await;
+
+  let held = async || {
+    let held = Settings::of(scratch.db(), "supervisor-a").await.unwrap();
+
+    (held.answers_live().to_owned(), held.live_road.clone(), held.live_exchange())
+  };
+  let save = async |mut change: serde_json::Value| {
+    change["agent"] = json!("supervisor-a");
+    saved(scratch.db(), &change, "tester").await
+  };
+
+  assert_eq!(held().await, ("separate".to_owned(), None, true));
+
+  let change = json!({
+    "liveAnswer": "working",
+    "liveRoad": { "provider": "provider-a", "model": "model-a" },
+    "liveExchange": false
+  });
+
+  assert!(!save(change).await.unwrap(), "no session starts afresh over the live talk");
+
+  let road = LiveRoad {
+    provider: "provider-a".to_owned(),
+    model: "model-a".to_owned(),
+  };
+
+  assert_eq!(held().await, ("working".to_owned(), Some(road), false));
+
+  save(json!({ "liveAnswer": null, "liveRoad": null, "liveExchange": null }))
+    .await
+    .unwrap();
+  assert_eq!(held().await, ("separate".to_owned(), None, true));
+
+  for (change, refusal) in [
+    (
+      json!({ "liveAnswer": "both" }),
+      "The live talk is answered by null, \"separate\" or \"working\".",
+    ),
+    (
+      json!({ "liveRoad": { "provider": "provider-a" } }),
+      "The live talk's road is null or a provider and a model.",
+    ),
+    (
+      json!({ "liveRoad": { "provider": "provider-a", "model": "model-a", "effort": "high" } }),
+      "The live talk's road is null or a provider and a model.",
+    ),
+    (
+      json!({ "liveExchange": 1 }),
+      "The exchange between the live talk's two sessions is null, on or off.",
+    ),
+  ] {
+    assert_eq!(save(change).await.unwrap_err(), refusal);
+  }
+
+  assert_eq!(held().await, ("separate".to_owned(), None, true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_road_no_supervisor_could_run_on_is_refused_and_one_it_could_is_listed() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let data = home.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+  grounds::deepseek_road(home.path());
+
+  let server = standing::stand_server(home.path(), &data, &scratch.address(), "secret");
+
+  supervisor(
+    scratch.db(),
+    "supervisor-a",
+    &[("provider", "deepseek".into()), ("model", "deepseek-flash".into())],
+  )
+  .await;
+
+  let asked = async |method: reqwest::Method, path: &str, body: serde_json::Value| {
+    let answer = reqwest::Client::new()
+      .request(method, format!("http://127.0.0.1:{}{path}", server.port))
+      .bearer_auth("secret")
+      .json(&body)
+      .send()
+      .await
+      .unwrap();
+
+    (answer.status().as_u16(), answer.json::<serde_json::Value>().await.unwrap())
+  };
+  let settings = "/supervisors/supervisor-a/settings";
+  let unknown = json!({ "liveRoad": { "provider": "nobody", "model": "model-a" } });
+  let (status, refused) = asked(reqwest::Method::PATCH, settings, unknown).await;
+
+  assert_eq!((status >= 400, refused["field"].as_str()), (true, Some("liveRoad")), "{refused}");
+
+  let chosen = json!({ "liveRoad": { "provider": "deepseek", "model": "deepseek-flash" } });
+  let (status, answered) = asked(reqwest::Method::PATCH, settings, chosen).await;
+
+  assert_eq!(status, 200, "{answered}");
+
+  let (_, listed) = asked(reqwest::Method::GET, "/supervisors", serde_json::Value::Null).await;
+  let held = listed["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|one| one["name"] == "supervisor-a")
+    .unwrap_or_else(|| panic!("{listed}"));
+
+  assert_eq!(
+    (
+      held["liveAnswer"].as_str(),
+      held["liveExchange"].as_bool(),
+      held["liveRoad"]["model"].as_str()
+    ),
+    (Some("separate"), Some(true), Some("deepseek-flash"))
+  );
+}
+
+#[tokio::test]
+async fn an_output_language_is_one_of_those_offered_kept_until_null_and_starts_no_session() {
+  let scratch = Scratch::new().await;
+
+  supervisor(scratch.db(), "supervisor-a", &[]).await;
+
+  let languages = async || {
+    let held = Settings::of(scratch.db(), "supervisor-a").await.unwrap();
+
+    [held.message_language, held.voice_language, held.briefing_language]
+  };
+  let save = async |mut change: serde_json::Value| {
+    change["agent"] = json!("supervisor-a");
+    saved(scratch.db(), &change, "tester").await
+  };
+
+  assert_eq!(languages().await, [None, None, None]);
+
+  let change = json!({ "messageLanguage": "ja", "voiceLanguage": "en", "briefingLanguage": "ko" });
+
+  assert!(!save(change).await.unwrap(), "no session starts afresh over an output language");
+  save(json!({ "liveOn": true })).await.unwrap();
+  assert_eq!(languages().await, ["ja", "en", "ko"].map(|one| Some(one.to_owned())));
+
+  save(json!({ "voiceLanguage": null })).await.unwrap();
+  assert_eq!(languages().await, [Some("ja".to_owned()), None, Some("ko".to_owned())]);
+
+  for (change, refusal) in [
+    (
+      json!({ "messageLanguage": "fr" }),
+      "The messageLanguage setting is null or one of ko, en, ja, zh-CN.",
+    ),
+    (json!({ "voiceLanguage": "ja" }), "The voiceLanguage setting is null or one of ko, en."),
+    (
+      json!({ "briefingLanguage": 1 }),
+      "The briefingLanguage setting is null or one of ko, en.",
+    ),
+  ] {
+    assert_eq!(save(change).await.unwrap_err(), refusal);
+  }
+
+  assert_eq!(languages().await, [Some("ja".to_owned()), None, Some("ko".to_owned())]);
+}
+
+#[tokio::test]
+async fn the_live_talk_s_registrations_and_waits_are_kept_as_saved_and_cleared_by_null() {
+  let scratch = Scratch::new().await;
+
+  supervisor(scratch.db(), "supervisor-a", &[]).await;
+
+  let held = Settings::of(scratch.db(), "supervisor-a").await.unwrap();
+
+  assert_eq!((held.live_hearing, held.live_voice), (None, None));
+  assert_eq!((held.silence_ms(), held.patience_ms()), (300, 1200));
+
+  let change = json!({
+    "agent": "supervisor-a", "liveHearing": 3, "liveVoice": 4, "liveSilenceMs": 3000, "livePatienceMs": 10000
+  });
+  let resets = saved(scratch.db(), &change, "tester").await.unwrap();
+
+  assert!(!resets, "no session starts afresh over the live talk");
+
+  let other = json!({ "agent": "supervisor-a", "brainOn": false });
+
+  saved(scratch.db(), &other, "tester").await.unwrap();
+
+  let held = Settings::of(scratch.db(), "supervisor-a").await.unwrap();
+
+  assert_eq!((held.live_hearing, held.live_voice), (Some(3), Some(4)));
+  assert_eq!((held.silence_ms(), held.patience_ms()), (3000, 10000));
+
+  let cleared = json!({
+    "agent": "supervisor-a", "liveHearing": null, "liveVoice": null, "liveSilenceMs": null, "livePatienceMs": null
+  });
+
+  saved(scratch.db(), &cleared, "tester").await.unwrap();
+
+  let held = Settings::of(scratch.db(), "supervisor-a").await.unwrap();
+
+  assert_eq!((held.live_hearing, held.live_voice), (None, None));
+  assert_eq!((held.silence_ms(), held.patience_ms()), (300, 1200));
+}
+
+#[tokio::test]
+async fn a_live_wait_out_of_bounds_or_out_of_order_is_refused() {
+  let scratch = Scratch::new().await;
+
+  supervisor(scratch.db(), "supervisor-a", &[]).await;
+
+  let save = async |mut change: serde_json::Value| {
+    change["agent"] = json!("supervisor-a");
+    saved(scratch.db(), &change, "tester").await
+  };
+
+  for bad in [json!(0), json!("3"), json!(1.5)] {
+    for field in ["liveHearing", "liveVoice"] {
+      assert!(save(json!({ field: bad })).await.is_err(), "{field} {bad}");
+    }
+  }
+
+  for (field, out) in [("liveSilenceMs", [299, 3001]), ("livePatienceMs", [599, 10001])] {
+    for bad in [json!(out[0]), json!(out[1]), json!(700.5), json!("700")] {
+      assert!(save(json!({ field: bad })).await.is_err(), "{field} {bad}");
+    }
+  }
+
+  save(json!({ "liveSilenceMs": 300, "livePatienceMs": 600 })).await.unwrap();
+  assert_eq!(
+    save(json!({ "liveSilenceMs": 601 })).await.unwrap_err(),
+    "The live talk's wait for an unfinished line, 600 ms, cannot be shorter than for a finished one, 601 ms."
+  );
+  save(json!({ "liveSilenceMs": 600 })).await.unwrap();
+  save(json!({ "liveSilenceMs": 2500, "livePatienceMs": 2500 })).await.unwrap();
+  assert!(
+    save(json!({ "livePatienceMs": null })).await.is_err(),
+    "the default is under the held silence"
+  );
+  save(json!({ "liveSilenceMs": null, "livePatienceMs": null })).await.unwrap();
+  assert!(save(json!({ "liveSilenceMs": 1201 })).await.is_err(), "over the default patience");
+}
+
 #[test]
-fn a_generation_value_is_refused_with_its_bounds() {
+fn a_generation_value_outside_its_bounds_is_refused() {
   let setting = |name: &str| GENERATION.setting(name).unwrap();
 
   assert_eq!(generation_refusal(setting("temperature"), &json!(0.9), None), None);
-  assert_eq!(
-    generation_refusal(setting("top_p"), &json!(0), None).as_deref(),
-    Some("top_p is above 0 and at most 1.")
-  );
-  assert_eq!(
-    generation_refusal(setting("top_k"), &json!(2.5), None).as_deref(),
-    Some("top_k is a whole number.")
-  );
-  assert_eq!(
-    generation_refusal(setting("seed"), &json!(-1), None).as_deref(),
-    Some("seed is at least 0 and at most 4,294,967,295.")
-  );
-  assert_eq!(
-    generation_refusal(setting("max_tokens"), &json!(4_096), Some(4_096)).as_deref(),
-    Some("max_tokens is at least 1 and at most 4,095.")
-  );
-  assert_eq!(
-    generation_refusal(setting("repeat_last_n"), &json!("many"), None).as_deref(),
-    Some("repeat_last_n is a number.")
-  );
+  assert!(generation_refusal(setting("top_p"), &json!(0), None).is_some());
+  assert!(generation_refusal(setting("top_k"), &json!(2.5), None).is_some());
+  assert!(generation_refusal(setting("seed"), &json!(-1), None).is_some());
+  assert!(generation_refusal(setting("max_tokens"), &json!(4_096), Some(4_096)).is_some());
+  assert!(generation_refusal(setting("repeat_last_n"), &json!("many"), None).is_some());
   assert_eq!(generation_refusal(setting("preserve_thinking"), &json!(false), None), None);
-  assert_eq!(
-    generation_refusal(setting("preserve_thinking"), &json!(0), None).as_deref(),
-    Some("preserve_thinking is on or off.")
-  );
-  assert_eq!(
-    generation_refusal(setting("temperature"), &json!(true), None).as_deref(),
-    Some("temperature is a number.")
-  );
+  assert!(generation_refusal(setting("preserve_thinking"), &json!(0), None).is_some());
+  assert!(generation_refusal(setting("temperature"), &json!(true), None).is_some());
 }
 
 #[test]

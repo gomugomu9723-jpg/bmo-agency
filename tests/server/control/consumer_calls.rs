@@ -6,55 +6,10 @@
 
 use serde_json::{Value, json};
 
+use crate::support::requests::{delete, get, patch, post};
 use crate::support::rows::{repository, supervisor};
 use crate::support::scratch::Scratch;
 use crate::support::standing;
-
-async fn get(port: u16, token: &str, path: &str) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .get(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
-async fn patch(port: u16, token: &str, path: &str, body: Value) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .patch(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .json(&body)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
-async fn delete(port: u16, token: &str, path: &str) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .delete(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
-async fn post(port: u16, token: &str, path: &str, body: Value) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .post(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .json(&body)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_server_answers_the_calls_a_room_holder_makes_beside_its_sends() {
@@ -184,6 +139,26 @@ async fn a_running_server_answers_the_calls_a_room_holder_makes_beside_its_sends
 
   assert_eq!(switches["deployFlushMinutes"], policy);
 
+  // The subagent cap: three at first, the owner's once set, anything but a positive whole number refused by its
+  // field, and null returning to the default.
+  assert_eq!(get(port, token, "/settings").await.1["maxSubagents"], 3);
+
+  let (status, switches) = patch(port, token, "/settings", json!({ "maxSubagents": 2 })).await;
+
+  assert_eq!((status, &switches["maxSubagents"]), (200, &json!(2)), "{switches}");
+
+  for wrong in [json!(0), json!(-1), json!(1.5), json!("2")] {
+    let (status, refused) = patch(port, token, "/settings", json!({ "maxSubagents": wrong })).await;
+
+    assert_eq!((status, refused["field"].as_str()), (400, Some("maxSubagents")), "{wrong}: {refused}");
+  }
+
+  assert_eq!(get(port, token, "/settings").await.1["maxSubagents"], 2);
+
+  let (_, switches) = patch(port, token, "/settings", json!({ "maxSubagents": null })).await;
+
+  assert_eq!(switches["maxSubagents"], 3);
+
   // The queue notices' spans and sizes: each its default at first; the owner's once set,
   // anything but a whole number at least its least refused by its field, and null returning to its default.
   let notices = &policy::job_notices::JOB_NOTICES;
@@ -261,6 +236,38 @@ async fn a_running_server_answers_the_calls_a_room_holder_makes_beside_its_sends
     "unknown-session"
   );
 
+  // What the program has not read is asked of the run the words would go into, and refused as they are.
+  assert_eq!(
+    get(port, token, "/sessions/supervisor-a@-7/words").await,
+    (409, json!({ "code": "no-run", "error": "no run is going in supervisor-a@-7" }))
+  );
+  assert_eq!(get(port, token, "/sessions/nobody@-7/words").await.1["code"], "unknown-session");
+
+  // The room messages the words carry are read as a list of numbers, and a body that names a different thing
+  // is refused by that field.
+  assert_eq!(
+    post(
+      port,
+      token,
+      "/sessions/supervisor-a@-7/words",
+      json!({ "words": "more", "answers": [41, 42] })
+    )
+    .await,
+    (409, json!({ "code": "no-run", "error": "no run is going in supervisor-a@-7" }))
+  );
+
+  let (status, refused) = post(
+    port,
+    token,
+    "/sessions/supervisor-a@-7/words",
+    json!({ "words": "more", "answers": "41" }),
+  )
+  .await;
+
+  assert_eq!((status, refused["field"].as_str()), (400, Some("answers")), "{refused}");
+
+  crate::support::rows::room_settings(scratch.db(), "supervisor-a", -7, &[("effort", "high".into())]).await;
+
   // Taken out again with everything of its own; one the deployment seeds, or no supervisor, is refused.
   let (status, _) = delete(port, token, "/supervisors/supervisor-a").await;
 
@@ -269,7 +276,8 @@ async fn a_running_server_answers_the_calls_a_room_holder_makes_beside_its_sends
     scratch
       .count(
         r#"SELECT (SELECT count(*) FROM "supervisors" WHERE "name" = 'supervisor-a')
-           + (SELECT count(*) FROM "settings" WHERE "key" = 'reset_point:supervisor-a')"#,
+           + (SELECT count(*) FROM "settings" WHERE "key" = 'reset_point:supervisor-a')
+           + (SELECT count(*) FROM "room_session_settings" WHERE "agent" = 'supervisor-a')"#,
         vec![],
       )
       .await,

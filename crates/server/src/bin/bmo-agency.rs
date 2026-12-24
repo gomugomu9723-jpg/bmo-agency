@@ -29,11 +29,12 @@ use agency_server::verbs::person_node::PersonNodeVerb;
 use agency_server::verbs::process_memory;
 use agency_server::verbs::process_memory::MemoryArgs;
 use agency_server::verbs::reload;
-use agency_server::verbs::reload::TreeRedeploy;
 use agency_server::verbs::run_list;
 use agency_server::verbs::run_list::ListArgs;
 use agency_server::verbs::run_say;
 use agency_server::verbs::run_say::SayArgs;
+use agency_server::verbs::run_slept;
+use agency_server::verbs::run_slept::SleptArgs;
 use agency_server::verbs::run_stop;
 use agency_server::verbs::run_stop::StopArgs;
 use agency_server::verbs::supervisor_reset;
@@ -42,7 +43,7 @@ use agency_server::verbs::work_node;
 use agency_server::verbs::work_node::WorkNodeVerb;
 use agency_server::verbs::{
   Answer, VerbError, agent_status, borrow, claude_token, code_tree, crud, deploy_link, job_done, job_guard,
-  live_claude, node_pane, repository, resident_run,
+  live_claude, node_pane, repository,
 };
 use bmo_agency_client::AgencyClient;
 use clap::{Parser, Subcommand};
@@ -132,7 +133,12 @@ enum Verb {
     #[arg(long)]
     hold_wording: bool,
     #[arg(long)]
+    live_talk: bool,
+    #[arg(long)]
     compose_typed: bool,
+    /// The start hook words a compaction as the chat page's line.
+    #[arg(long)]
+    chat_line: bool,
     /// The stop and submit hooks write the program's background work into the place's background record.
     #[arg(long)]
     carry_background: bool,
@@ -265,23 +271,6 @@ enum Verb {
     #[command(subcommand)]
     what: MachineVerb,
   },
-  /// The agents' documents composed and written under the agents directory, with the caller's gate agents
-  /// named in a JSON file.
-  Prompts,
-  /// One send put into an agent's standing program through the door its provider declares, from a request
-  /// file, and what it came to printed: what a check carries a send through.
-  ResidentRun {
-    request: PathBuf,
-    #[arg(long, env = "BMO_DATA_DIR")]
-    data_root: Option<PathBuf>,
-  },
-  /// One run of a provider's program in its agent's host, from a request file, and what it came to
-  /// printed: what a check carries a run in a host through.
-  HostRun {
-    request: PathBuf,
-    #[arg(long, env = "BMO_DATA_DIR")]
-    data_root: Option<PathBuf>,
-  },
   /// The harness plugin's MCP server on standard input and output, calling the agency at one address.
   Mcp {
     /// The base address the agency's routes stand at; the control port where none is named.
@@ -317,10 +306,17 @@ enum JobVerb {
     /// each part's own implementation, the whole verified once after the last.
     #[arg(long = "part", value_name = "what", allow_hyphen_values = true)]
     parts: Vec<String>,
-    /// A verification's word that the work cannot pass by any change to its code, in a sentence naming what stands
-    /// outside the code in its way: the work goes to the supervisor at once instead of back to its implementation.
+    /// The repository a part is meant for, the one its change touches most; given once for each part, in the order
+    /// of `--part`, so a part in the repository of the one before it goes on in that one's session.
+    #[arg(long = "part-in", value_name = "repository", allow_hyphen_values = true)]
+    part_repositories: Vec<String>,
+    /// The word, at any stage, that work is left which only the supervisor can unblock, in a sentence naming what
+    /// blocks it and the answer needed: the question goes to the supervisor and the job waits for the answer.
     #[arg(long = "blocked", value_name = "what", allow_hyphen_values = true)]
     blocked: Option<String>,
+    /// The number, counted from 1, of the part this send carried out, where its work was handed one part of several.
+    #[arg(long = "did-part", value_name = "number")]
+    did_part: Option<i64>,
   },
 }
 
@@ -567,6 +563,8 @@ enum RunVerb {
   Say(SayArgs),
   /// A run stopped by its target, or what is running listed with every target first.
   Stop(StopArgs),
+  /// How long the jobs of a span of time waited inside their shell calls.
+  Slept(SleptArgs),
 }
 
 #[derive(Subcommand)]
@@ -720,7 +718,9 @@ async fn run(verb: Verb) -> ExitCode {
       hold_tasks,
       hold_text_tool_call,
       hold_wording,
+      live_talk,
       compose_typed,
+      chat_line,
       carry_background,
       refuse_claude,
       guard_job,
@@ -731,7 +731,10 @@ async fn run(verb: Verb) -> ExitCode {
         hold_tasks,
         hold_text_tool_call,
         hold_wording,
+        // This process's own binary, which stands even where a deployment has since replaced its file.
+        behind: live_talk.then(|| PathBuf::from("/proc/self/exe")),
         compose_typed,
+        chat_line,
         carry_background,
         refuses: agent_status::Refuses {
           claude: refuse_claude,
@@ -777,12 +780,19 @@ async fn run(verb: Verb) -> ExitCode {
       what: JobVerb::Borrow { repository, wait },
     } => ended(borrow::run(&repository, wait).await.map(Answer::from)),
     Verb::Job {
-      what: JobVerb::Done {
-        live_checks,
-        parts,
-        blocked,
-      },
-    } => ended(job_done::run(live_checks, parts, blocked).await.map(Answer::from)),
+      what:
+        JobVerb::Done {
+          live_checks,
+          parts,
+          part_repositories,
+          blocked,
+          did_part,
+        },
+    } => ended(
+      job_done::run(live_checks, parts, part_repositories, blocked, did_part)
+        .await
+        .map(Answer::from),
+    ),
     Verb::Repository { what } => match what {
       RepositoryVerb::Add {
         name,
@@ -874,19 +884,11 @@ async fn run(verb: Verb) -> ExitCode {
       RunVerb::List(asked) => run_list::run_list(&data_root, &asked).await,
       RunVerb::Say(asked) => run_say::run_say(&asked).await,
       RunVerb::Stop(asked) => run_stop::run_stop(&data_root, &asked).await,
+      RunVerb::Slept(asked) => run_slept::run_slept(&data_root, &asked).await,
     }),
     Verb::Machine { what } => ended(match what {
       MachineVerb::Memory(asked) => Ok(process_memory::machine_memory(&asked)),
     }),
-    Verb::Prompts => ended(prompts(&data_root).await),
-    Verb::ResidentRun {
-      request,
-      data_root: named,
-    } => ended(resident_run::resident_run(&named.unwrap_or(data_root), &request).await),
-    Verb::HostRun {
-      request,
-      data_root: named,
-    } => ended(resident_run::host_run(&named.unwrap_or(data_root), &request).await),
     Verb::Mcp { url, token, agent } => mcp(url, token, agent).await,
     Verb::Openapi => {
       print!("{}", agency_server::openapi::openapi_json());
@@ -974,36 +976,13 @@ async fn reloaded(data_root: &std::path::Path, paths: &[String], now: bool) -> R
     deploy: deploy_link(),
     checkouts: vec![ground.source.clone()],
     here,
-    tree: tree.clone(),
-  };
-  let redeploy = TreeRedeploy {
-    bun: ground.roots.bun.clone(),
     tree,
   };
-
-  reload::reload(&ground.db, &places, paths, now, &redeploy, agency_server::now_ms() / 1000)
-    .await
-    .map(Answer::from)
+  reload::reload(&ground.db, &places, paths, now).await.map(Answer::from)
 }
 
 async fn verdict(data_root: &std::path::Path, asked: &OvertimeAsked) -> Result<Answer, VerbError> {
   let ground = agency_server::verbs::ground(data_root).await?;
 
   overtime::overtime(&ground, asked).await
-}
-
-async fn prompts(data_root: &std::path::Path) -> Result<Answer, VerbError> {
-  let ground = agency_server::verbs::ground(data_root).await?;
-  let mut command = std::process::Command::new(&ground.roots.bun);
-
-  command.arg(reload::DEPLOY_AGENTS).current_dir(code_tree());
-
-  let status = command
-    .status()
-    .map_err(|why| VerbError::Refused(format!("the agents' documents could not be composed: {why}")))?;
-
-  Ok(Answer {
-    lines: vec![],
-    code: status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1),
-  })
 }

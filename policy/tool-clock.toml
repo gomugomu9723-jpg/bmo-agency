@@ -107,9 +107,11 @@ ask_log = ", log {log}{counts}"
 ask_counts = " ({passed} passed, {failed} failed)"
 
 [send]
-# A job send past this clock is cut and its item released, so a send held by something the call clock
-# cannot see does not keep its item and the queue behind it. It is generous: a working job does not reach
-# it, and the call clock catches a blocked call in minutes.
+# A job send past this clock that has not answered is cut and its item released, so a send held by something
+# the call clock cannot see does not keep its item and the queue behind it. It is generous: a working job does
+# not reach it, and the call clock catches a blocked call in minutes. Once the send has answered, the clock
+# holds it no more: its round's rest is left to the asks about its commands, the stall notice and the round's
+# wake and kill, on a live send and a picked-up one alike.
 bound_minutes = 240
 
 # Why a job's send was cut at its bound, in the job's report. `{minutes}` is the bound in minutes.
@@ -165,6 +167,18 @@ recent = 16
 # command and of each such line.
 lines = 5
 chars = 300
+
+# The runs that take a turn at the machine, by the words their command line opens with: one standing under a
+# command a resting round waits on is that round's progress, since it repeats one waiting line while it queues.
+# `bmo-testbed wait` and `status` are not of them: they only watch, so a round resting on one alone stands still.
+turn_runs = [
+  "bmo-job job close",
+  "bmo-testbed check",
+  "bmo-testbed run",
+  "bmo-testbed suite",
+  "bmo-testbed test",
+  "bmo-testbed cargo",
+]
 
 # A job's send that makes the same tool call this many times in a row, each answered the same, is told so in
 # the send itself, once a run of them (docs/agent-control.md, 「A call made again and again is told in the

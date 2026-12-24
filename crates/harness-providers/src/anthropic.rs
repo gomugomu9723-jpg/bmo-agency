@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use policy::providers::Declared;
 use policy::providers::anthropic::ANTHROPIC;
-use serde_json::{Value, json};
+use policy::providers::claude_code::CLAUDE_CODE;
 
-use crate::claude_code::ClaudeCode;
+use crate::claude_code::advisor_below;
 use crate::member;
-use crate::{Machine, Offering, PlaceCache, Provider, Reading, Reason};
+use crate::{Judged, Machine, Offering, PlaceCache, Provider, Reason};
 
 pub struct Anthropic;
 
@@ -48,23 +48,42 @@ impl Provider for Anthropic {
     member::member_named(machine, self.name(), model).ok().flatten().is_some()
   }
 
-  fn catalogue<'a>(&'a self, machine: &'a Machine, _config_dir: Option<&'a Path>) -> Reading<'a> {
-    Box::pin(async move {
-      let held = member::road_members(machine, self.name())?;
-      let models: Vec<Value> = held
-        .iter()
-        .map(|one| {
-          json!({
-            "id": one.member.name,
-            "name": one.member.label.clone().unwrap_or_else(|| one.member.name.clone()),
-            "contextLength": one.context_tokens,
-            "defaultReasoningEffort": if one.thinking { "medium" } else { "none" },
-            "supportedReasoningEfforts": &ANTHROPIC.declared.effort.words,
-          })
-        })
-        .collect();
+  // Anthropic runs the advisor tool, which the gateway hands on as it came (docs/provider-order.md, 「The
+  // advisor」). No family word: a gateway road reads every family as the run's own model.
+  fn takes_advisor(&self) -> bool {
+    true
+  }
 
-      Ok(json!({ "models": models }))
+  // A member of the road, named by its API id since the program sends the name as the tool's model, ranking at or
+  // above the run's.
+  fn advisor_refusal<'a>(
+    &'a self,
+    machine: &'a Machine,
+    _config_dir: Option<&'a Path>,
+    model: &'a str,
+    advisor: &'a str,
+  ) -> Judged<'a> {
+    Box::pin(async move {
+      let declared = &CLAUDE_CODE.advisor;
+
+      if declared.pair_of(model).is_none() {
+        return Some(format!("Claude Code pairs no advisor with {model}."));
+      }
+
+      let member = match member::member_named(machine, self.name(), advisor) {
+        Ok(Some(member)) => member,
+        Ok(None) => return Some(format!("The Anthropic API holds no model {advisor} to advise with.")),
+        Err(why) => return Some(why),
+      };
+
+      if member.model != member.name {
+        return Some(format!(
+          "{advisor} cannot advise: the Anthropic API knows it as {}, and an advisor is named by that id.",
+          member.model
+        ));
+      }
+
+      (!declared.pairs(model, advisor)).then(|| advisor_below(model, advisor, advisor))
     })
   }
 
@@ -79,14 +98,6 @@ impl Provider for Anthropic {
 
   fn claude_effort(&self, word: &str) -> Option<&'static str> {
     ANTHROPIC.claude.as_ref().and_then(|claude| claude.word(word))
-  }
-
-  fn session_of_event(&self, event: &serde_json::Value) -> Option<String> {
-    ClaudeCode.session_of_event(event)
-  }
-
-  fn progress_of(&self, line: &str) -> Option<String> {
-    ClaudeCode.progress_of(line)
   }
 
   fn session_records(

@@ -7,47 +7,15 @@ use std::collections::BTreeMap;
 use agency_server::role_agents;
 use agency_server::role_agents::{ItemSeats, RoleAgent};
 
+use crate::support::agents::role_agent;
 use crate::support::grounds::ground_with;
 use crate::support::scratch::Scratch;
 
 fn agent(name: &str, label: Option<&str>, owner_account: Option<i64>) -> RoleAgent {
   RoleAgent {
-    account: None,
-    name: name.to_owned(),
     label: label.map(str::to_owned),
-    role: "coder".to_owned(),
     owner_account,
-    owner_unit: None,
-    home_node: None,
-    provider: None,
-    model: None,
-    effort: None,
-    thinking: None,
-    thinking_budget: None,
-    answer_tokens: None,
-    advisor: None,
-    enabled: true,
-    keeps_cache: false,
-    place: Some("todo".to_owned()),
-    rest: false,
-    project_use: true,
-    declared: false,
-    editable: true,
-    fixed: Vec::new(),
-    locked: false,
-    withdrawn: false,
-    mcp_off: Vec::new(),
-    declared_from: None,
-    declared_by: None,
-    copied_from: None,
-    sessions: Default::default(),
-    fold_ratio: None,
-    prompt: None,
-    bundles: None,
-    skills: None,
-    added_at: 0,
-    follows_asker: None,
-    fallbacks: Vec::new(),
+    ..role_agent(name, "coder")
   }
 }
 
@@ -204,6 +172,30 @@ async fn a_project_s_copy_keeps_its_source_s_label_and_each_place_reads_its_own(
 
   assert_eq!(named("todo").await, "coder-01");
   assert_eq!(named("project-3").await, copy.name);
+
+  let keyed = |place: &'static str| {
+    let ground = &ground;
+
+    async move {
+      role_agents::item_seats(ground, Some("coder-01"), None, "coder", Some(7), place, false)
+        .await
+        .unwrap()
+    }
+  };
+
+  assert!(
+    matches!(keyed("project-3").await, Ok(ItemSeats::Named(seated)) if seated.name == copy.name),
+    "a key of another place's seat is read as its copy in the run's place"
+  );
+  assert_eq!(
+    keyed("project-5")
+      .await
+      .err()
+      .and_then(|unseated| unseated.refusal("Job#1"))
+      .map(|(code, _)| code),
+    Some("seat-refused"),
+    "and refused where the place holds no copy of it"
+  );
 
   let mut declared = agent("coder-03", Some("Builder"), Some(7));
 

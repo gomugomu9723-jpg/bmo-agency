@@ -1,13 +1,12 @@
 //! The resident door (docs/agent-control.md, 「What a resident send reads」, 「The order for putting in
 //! one send and waiting for it to end」): one send put into an agent's standing program and read back
 //! out of the record that program writes, which the words said to a worker, the keepalive and the task
-//! runner put their sends through. A twin check holds it to the TypeScript pane send
-//! (the agent package's `worker-pane.ts`).
+//! runner put their sends through.
 
 pub mod apart;
 pub mod aside;
-pub mod asked;
 pub mod background_end;
+pub mod background_keep;
 pub mod confirm;
 pub mod endpoint;
 pub mod execution;
@@ -28,5 +27,7 @@ pub mod session_secrets;
 pub mod stall;
 pub mod stand;
 pub mod surface;
+pub mod talk_times;
 pub mod tool_clock;
+pub mod word_timing;
 pub mod written_call;

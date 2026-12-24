@@ -21,6 +21,17 @@ pieces_account = ["own-node"]
 # nothing for (docs/supervisors.md, 「Its settings」).
 reference_on = true
 
+# How long a live talk waits, in milliseconds of silence, before it sends a line: one judged finished, and one
+# judged unfinished. A supervisor's settings may hold another within the bounds, the second never shorter than the
+# first.
+live_silence_ms = { min = 300, max = 3000, default = 300 }
+live_patience_ms = { min = 600, max = 10000, default = 1200 }
+
+# The thinking a live talk's answering program goes out with, whatever its road and row name: it answers at once
+# and hands long work on.
+live_effort = "low"
+live_thinking = false
+
 # How long, in characters, a persona its settings hold may be.
 persona_most = 100000
 
@@ -36,3 +47,42 @@ call_name_longest = 40
 # The mark a screen puts beside a supervisor added on the console.
 added_icon = "i-material-symbols-face-outline"
 
+
+# The languages a supervisor's outgoing words may be held to, by the setting that holds them (docs/supervisors.md,
+# 「Its settings」). Speech is offered in the ones the voice engines speak.
+[output_languages]
+messageLanguage = ["ko", "en", "ja", "zh-CN"]
+voiceLanguage = ["ko", "en"]
+briefingLanguage = ["ko", "en"]
+
+# What a supervisor of one room never holds (docs/supervisors.md, 「A supervisor of one room」).
+[bound]
+# Capabilities no tool limit of its gives it, whatever the limit names.
+withheld_capabilities = ["program.shell", "program.files"]
+# The tool host's entries its records do not reach, by full name; a name ending in `*` names every entry that
+# begins with what stands before it.
+withheld_entries = [
+  "bmo/relay",
+  "bmo/chat",
+  "bmo/worker_ask",
+  "bmo/telegram_messages",
+  "bmo/room_open",
+  "bmo/room_list",
+  "bmo/room_add",
+  "bmo/room_supervisor_add",
+  "bmo/room_supervisor_remove",
+  "bmo/room",
+  "bmo/room_member",
+  "bmo/room_answerer",
+  "bmo/avatar",
+  "bmo/notice_switch",
+  "bmo/default_answerer",
+  "bmo/work_room_open",
+  "bmo/job_reassign",
+  "bmo/running",
+  "bmo/jobs",
+  "bmo/archive_scan",
+  "bmo/queue_*",
+  "bmo/lease_*",
+  "bmo/todo_add",
+]

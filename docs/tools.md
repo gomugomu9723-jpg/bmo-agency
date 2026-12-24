@@ -86,7 +86,11 @@ here.
 - **The send a request is made in** is read afresh from the record: the run the agent's place names
   in its `run.json` — none for a person's send — or else the run's own variables. Its variables are
   `BMO_RUN_AGENT`, the agent the send is; `BMO_RUN_BEGAN`, when it took its words, in epoch
-  milliseconds; `BMO_RUN_CHAT`, the room it answers; and `BMO_RUN_VIA`, the road it answers on.
+  milliseconds; `BMO_RUN_CHAT`, the room it answers; `BMO_RUN_SESSION`, the id of its session, on a supervisor's send; and
+  `BMO_RUN_VIA`, the road it answers on.
+- **A resident program's record names a variables file,** its place's `session-variables.json`, which the tool host
+  reads afresh at each call into the tool process's environment: the key of the program's session,
+  `BMO_SESSION_KEY` (`docs/agent-control.md`, 「The step recall」). A run's record names none.
 - **The tree a tool reads `prompts/` from** is the nearest folder above the one it runs in that holds
   `prompts/agents/`, agency's own prompt tree, which is the deploy tree the tool is placed in; else the tree
   `BMO_DEPLOY_DIR` names; else agency's deploy link, `$HOME/.local/share/bmo-agency/deploy`. A `prompts/` of
@@ -285,6 +289,13 @@ here.
   (`docs/role-slots.md`, 「The line」). The run goes out on the worker role's active provider
   (`docs/provider-order.md`), and on the session kept for the worker role at that folder on that provider
   and model where one is valid (`docs/sessions.md`, 「A role's session」).
+- **The session ends with the send:** the send names `endsSession`, so agency ends the run's session once the send
+  has ended, whether or not the ask still waits, and the slot bound to it is given back. The ask gives its slot
+  back itself only where the run was never sent or its send did not come back. The words are put into English
+  before the slot is asked, so none is held while they are translated.
+- **It gives back what dead asks left:** before asking its slot, and every thirtieth look while it waits for
+  it, it releases each open request of the worker role of the source `ask` that is bound to no session and whose
+  owner, `ask:<name>:<moment>:<pid>`, names no process of this machine.
 - **It waits for the run to end,** however long the run takes: no bound of its own and no timeout on its
   wait for agency's answer. Its run hears words while its send works, as every run's does, though the call
   that started it is held, so a supervisor says more to it from another send or a shell, with `bmo-agency run
@@ -313,6 +324,8 @@ here.
 
 - **`tools/skill_put`** declares `bmo/skill_put` to a session holding `room.tools`: a supervisor saves a skill of
   the person it serves, or removes one (`docs/person-nodes.md`, 「Skills at home」).
+- **It is the default for a skill a person asks for:** a built-in one, which ships with a deployment, is made only when
+  they plainly say so.
 - **The person is the record's,** `ownerAccount`, read afresh at every call, and a record naming none is refused; like
   the app put, it carries no room check.
 - **Its arguments:** `name`, the skill's; `action`, `put` where left out, or `remove`; and for `put`, `files`, each
@@ -561,5 +574,12 @@ here.
   or a page the tool could not read each answer zero paid, the sentence a person acts on, and the balance as the
   reader last read it. None moves the balance, and none is tried again on its own: a person checks DeepSeek's
   billing page before asking for another top-up.
-- **A browser that cannot be started** answers that nothing was paid, with why it could not start; a profile
-  the owner's Firefox has open, or another call holds, answers that nothing was paid and when to call again.
+- **A browser that cannot be started** answers that nothing was paid, with why it could not start and what it
+  and its launch line printed before any page of the platform was opened.
+- **A browser lost before pay is pressed** answers that nothing was paid, with why: the error code it answered
+  with, no answer within the wait, a closed connection, which every command meets at once, or an answer without
+  what was asked. One lost as pay is pressed or after it leaves the answer unconfirmed, the reason written once
+  on the error stream.
+- **The `message` of a protocol error reply** is never passed on, since it may quote what a page held.
+- **A profile the owner's Firefox has open, or another call holds,** answers that nothing was paid and when to
+  call again.

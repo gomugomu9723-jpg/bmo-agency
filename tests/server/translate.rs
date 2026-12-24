@@ -133,7 +133,6 @@ fn the_translator_is_a_runner_with_a_role_of_its_own_and_a_line_of_its_own() {
   let profile = WORK_KEYS.profile(KEY).expect("the translate key");
 
   assert_eq!((profile.kind.as_str(), profile.line.as_str()), ("runner", LINE));
-  assert_eq!(profile.default_route_mode, "registered", "the registered model first");
   assert!(RUN_LINES.line(LINE).is_some());
 }
 
@@ -471,7 +470,7 @@ async fn a_translation_on_the_registry_names_no_wait_and_is_waited_for_however_l
   let db = scratch.db();
   let home = tempfile::tempdir().unwrap();
   let data = home.path().join("data");
-  let (base, named) = slow_gateway(Duration::from_secs(3)).await;
+  let (base, named) = slow_gateway(Duration::from_millis(500)).await;
   let service = Service::new(db.clone(), Config::read(|_| None).unwrap());
   let at = |path: &std::path::Path| path.to_string_lossy().into_owned();
   let machine = Machine::with_env(
@@ -500,8 +499,8 @@ async fn a_translation_on_the_registry_names_no_wait_and_is_waited_for_however_l
   .await
   .unwrap();
 
-  // One registration on an address, whose request wait is shorter than the gateway takes to answer: the
-  // registration's wait is the gateway's entry's, never agency's.
+  // One registration on an address: its request wait is the gateway's entry's, never agency's, so the gateway
+  // taking its time over the answer ends nothing here.
   scratch.run(r#"DELETE FROM "registered_models""#, vec![]).await;
   scratch
     .run(

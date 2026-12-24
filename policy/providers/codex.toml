@@ -5,9 +5,6 @@
 # The provider's name as a screen shows it.
 label = "Codex"
 
-# A mapping of it carries no ceiling on the answer's tokens: the program publishes none.
-caps_answer_tokens = false
-
 # Its engine is not the owner's own: what a session reads goes to the outside service.
 owners_engine = false
 

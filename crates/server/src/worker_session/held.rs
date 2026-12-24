@@ -1,5 +1,4 @@
-//! The session an agent holds on its line, as the TypeScript side's agent instance keeps it
-//! (docs/cache-fallback.md): the road it stands on, the prefix it was opened against and when that prefix
+//! The session an agent holds on its line (docs/cache-fallback.md): the road it stands on, the prefix it was opened against and when that prefix
 //! was last read, kept in one setting per scope. A run is judged by it on the way in — a session on another
 //! road, another login, a prefix that moved or a cache that outlived its life is replaced, and the next run
 //! opens a new session with nothing of it carried over — and the session that answered is kept again on the
@@ -14,8 +13,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use store::run;
-
 use super::warmth;
 use crate::control::claude_accounts::{Account, SEED_ACCOUNT};
 use crate::door::record::Reply;
@@ -28,9 +25,6 @@ use crate::{Refusal, now_ms};
 
 /// The provider a worker's own session stands on where no road moved it.
 pub const MODE: &str = "claude-code";
-
-// The provider whose threads a worker's scope keeps beside its sessions.
-const CODEX: &str = crate::lines::codex::PROVIDER;
 
 /// The scope a worker's session is held under.
 pub fn scope_of(worker: &str) -> String {
@@ -60,7 +54,6 @@ pub struct Held {
   pub placement: Option<String>,
   #[serde(default)]
   pub id: Option<String>,
-  // The fields in the order the TypeScript side writes them, since either side may read the other's.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub cwd: Option<String>,
   pub prefix: String,
@@ -113,11 +106,10 @@ fn file(path: Option<&std::path::Path>) -> Value {
     .map_or(Value::Null, Value::String)
 }
 
-/// What a worker run's system prefix reduces to on a provider, as the TypeScript side's chat prefix and
-/// the worker prefix together reduce it: the provider, the line and its words, and the files it is
+/// What a worker run's system prefix reduces to on a provider: the provider, the line and its words, and the files it is
 /// handed, with the worker line's own prefix digest after them.
 pub async fn prefix(ground: &Ground, line: &WorkerRun, mode: &str) -> Result<String, Refusal> {
-  // The fields in the order the TypeScript side writes them, since the digest is of the text.
+  // The order is fixed, since the digest is of the text and a kept session is judged by it.
   let mut fields: Vec<(&str, Value)> = vec![
     ("mode", json!(mode)),
     ("line", json!("worker")),
@@ -285,17 +277,12 @@ pub async fn prepare(ground: &Ground, worker: &str, mut run: SessionRun) -> Resu
   if run.mode == MODE
     && let Some(back) = take_shelved(ground, worker, &scope, &mut run).await?
   {
-    // The session turned from is set aside in its turn where it is the worker's own; a stand-in road's
-    // keeps no record to come back to, and its thread goes.
-    match held.as_ref() {
-      Some(left) if left.mode == MODE && left.model != back.model => {
-        let mut shelf = shelf(ground, &scope).await?;
+    // The session turned from is set aside in its turn where it is the worker's own.
+    if let Some(left) = held.as_ref().filter(|left| left.mode == MODE && left.model != back.model) {
+      let mut shelf = shelf(ground, &scope).await?;
 
-        shelf.insert(left.model.clone(), left.clone());
-        keep_shelf(ground, &scope, &shelf).await?;
-      }
-      Some(left) if left.mode == CODEX => threads_of(ground, &scope, &left.model, &left.effort).await?,
-      _ => {}
+      shelf.insert(left.model.clone(), left.clone());
+      keep_shelf(ground, &scope, &shelf).await?;
     }
 
     let text =
@@ -342,20 +329,9 @@ async fn replace(
   held: Option<&Held>,
   run: &SessionRun,
 ) -> Result<(), Refusal> {
-  // A thread is kept by Codex's road and a session record by Claude Code's: whichever the closed session
-  // and this run stood on goes.
-  if let Some(held) = held {
-    if held.mode == CODEX {
-      threads_of(ground, scope, &held.model, &held.effort).await?;
-    }
-
-    if held.mode == MODE {
-      sessions_of(ground, worker, &held.model).await?;
-    }
-  }
-
-  if run.mode == CODEX {
-    threads_of(ground, scope, &run.line.model, &run.line.effort).await?;
+  // Claude Code's road keeps a session record: whichever the closed session and this run stood on goes.
+  if let Some(held) = held.filter(|held| held.mode == MODE) {
+    sessions_of(ground, worker, &held.model).await?;
   }
 
   if run.mode == MODE {
@@ -363,18 +339,6 @@ async fn replace(
   }
 
   settings::forget(&ground.db, &key(scope)).await
-}
-
-// The Codex thread the scope keeps on a model and effort.
-async fn threads_of(ground: &Ground, scope: &str, model: &str, effort: &str) -> Result<(), Refusal> {
-  run(
-    &ground.db,
-    r#"DELETE FROM "fallback_sessions" WHERE "scope" = $1 AND "mode" = 'codex' AND "model" = $2 AND "effort" = $3"#,
-    vec![scope.into(), model.into(), effort.into()],
-  )
-  .await?;
-
-  Ok(())
 }
 
 // Every login's session record of the worker on a model, which a replaced session leaves worthless.

@@ -159,6 +159,8 @@ pub struct JobReview {
   pub review_raise_seconds: i64,
   /// How long a job may stand under review with no send running before it gives its checkout and seat up.
   pub review_park_seconds: i64,
+  /// How long a stage waits for its busy agent before it is told and offered to a free seat.
+  pub busy_seat_offer_seconds: i64,
   /// The name the record's own entries are written under.
   pub actor: String,
   /// The name the owner's own pass from the console is written under.
@@ -202,6 +204,33 @@ pub struct JobReview {
   pub stage_diff_files: String,
   /// One of those files: `{repository}`, `{path}`, `{lines}`, `{bytes}` and `{checkout}`.
   pub stage_diff_file: String,
+  /// What a re-verification is told of the stage's last verdict, pass or fail, and how far it checks again:
+  /// `{verdict}`, `{commits}` and `{files}`.
+  pub last_verdict: String,
+  /// One repository of those commits: `{repository}`, `{judged}` and `{now}`.
+  pub last_verdict_commit: String,
+  /// What a re-verification is told of the change since the verdict, one section per repository: `{repository}`,
+  /// `{conflicted}` and `{diff}`.
+  pub stage_since: String,
+  /// What that section says of the files a rebase could not carry the judged change onto: `{files}`.
+  pub stage_since_conflicted: String,
+  /// What it is told of a change since the verdict too large to stand in its instruction: `{conflicted}` and
+  /// `{files}`.
+  pub stage_since_files: String,
+  /// One of those files: `{repository}`, `{path}`, `{lines}`, `{bytes}` and `{checkout}`.
+  pub stage_since_file: String,
+  /// What it is told where the work has not changed since the verdict.
+  pub stage_since_none: String,
+  /// What the verification is told of the checks run when the coder said the work was done: `{checks}`.
+  pub stage_checks: String,
+  /// One of those checks: `{label}`, `{repository}` and `{outcome}`.
+  pub stage_checks_one: String,
+  /// A check's outcome where it passed.
+  pub stage_checks_passed: String,
+  /// A check's outcome where it failed: `{words}`.
+  pub stage_checks_failed: String,
+  /// One thing the supervisor said after the last verdict: `{index}` and `{words}`.
+  pub orderer_said_since_one: String,
   /// The head every word agency hands out opens with, the item's goal read.
   pub job_head: String,
   /// The head every word agency hands out opens with, where the item's goal could not be read.
@@ -220,12 +249,20 @@ pub struct JobReview {
   pub opened: String,
   /// The review opened on a job resumed from an earlier one.
   pub resumed: String,
+  /// The plan taken from another item's finished investigation: `{item}`, `{job}`, `{said}` and `{report}`.
+  pub planned_finding: String,
+  /// The review opened on such a plan: `{stage}` and `{plan}`.
+  pub opened_on_plan: String,
   /// What the first send of a job of several stages is told.
   pub first_stage: String,
   /// What every send of a job of one stage is told.
   pub one_stage: String,
   /// A stage handed over.
   pub next_stage: String,
+  /// What a part's send is told in place of `next_stage`: `{index}`, `{count}` and `{part}`.
+  pub next_part: String,
+  /// What a part's send is told last, after the ask to run on: `{part}`, the part it was handed.
+  pub part_done_ask: String,
   /// A stage that goes on from where an earlier job left off.
   pub resumed_stage: String,
   /// The send asking for the close, once the examination reached it: `{permitted}` each repository and the commit
@@ -254,13 +291,41 @@ pub struct JobReview {
   pub run_on_live: String,
   /// No places stood to carry the next stage's send on.
   pub run_on_unplaced: String,
+  /// The investigation's report holds no body of its steps to hand on.
+  pub run_on_no_plan: String,
   /// What the send of a stage the verifier rules on is told: how it says the result passes, and what it does
   /// where it fails (docs/job-review.md, 「Stages」).
   pub verifier_ask: String,
+  /// What stands where the plan goes when the investigation's report did not reach the send.
+  pub plan_missing: String,
+  /// What closes every question and rework the investigation is sent (docs/job-review.md, 「Parts」).
+  pub plan_again: String,
+  /// Why a pass over a plan with no steps sends the work back.
+  pub plan_sent_back: String,
+  /// The `{why}` of the blocked question once the work was sent back its most and the plan still has no steps.
+  pub plan_unsettled: String,
+  /// The pattern a line of a plan's text is matched by where it opens with a step's number.
+  pub plan_step_line: String,
+  /// The plan followed by a later, shorter text holding steps: `{plan}` and `{later}`.
+  pub plan_amended: String,
+  /// The share of the plan's length at which a later text holding steps replaces it.
+  pub plan_whole_share: f64,
   /// The work sent back to the implementation on the verifier's failed verdict: `{words}`.
   pub verifier_rejection: String,
-  /// What the orderer is told where the verification said no change to the code makes the work pass.
-  pub verifier_blocked: String,
+  /// The question put to the supervisor where a send said its work is blocked on what only the supervisor can
+  /// settle: `{why}`, `{words}`, the job's report, and `{job}`.
+  pub blocked_question: String,
+  /// The `{why}` of that question where the review holds back a close it already handed over, with no work
+  /// since: `{permitted}`.
+  pub close_repeated: String,
+  /// The choice of that question that has the job go on as the answer says.
+  pub blocked_go_on: String,
+  /// How long a blocked job's question stands before its supervisor is told of it again.
+  pub blocked_retell_seconds: i64,
+  /// What the supervisor is told then: `{item}`, `{job}`, `{question}` and `{minutes}`.
+  pub blocked_waiting: String,
+  /// What a job blocked so is sent once answered: `{words}`, the answer.
+  pub blocked_answered: String,
   /// A question of the review.
   pub question_ask: String,
   /// The product's own sentences the examiner would have put in word for word.
@@ -277,8 +342,8 @@ pub struct JobReview {
   /// Whether a job's report is examined by its orderer; where not, agency asks the worker itself whether anything
   /// is left and passes the work once the worker says nothing is.
   pub orderer_examines: bool,
-  /// What agency asks the worker about its report where the orderer examines nothing and the report's send did not
-  /// say that the work is done.
+  /// What agency asks the worker about its report, or sends its answer back with, where the orderer examines
+  /// nothing and the send did not say that the work is done.
   pub self_question: String,
   /// What the send of an examined stage, and the close's, is told: that it says with `bmo job done` that nothing of
   /// its work is left.
@@ -286,11 +351,6 @@ pub struct JobReview {
   /// What the close's send is told after its words: that it says with `bmo job done` that the close merged, naming
   /// no check, since those owed once it is live were named as the work ended.
   pub close_done_ask: String,
-  /// What a review line says of an answer whose send did not say that the work is done.
-  pub self_handed_unsaid: String,
-  /// What a review line says of an answer whose send said that the work is done, and whose checkout moved after
-  /// it.
-  pub self_handed_moved: String,
   /// What a review line says of words whose send said that the work is done and named checks owed once it is live:
   /// `{checks}`, joined by a semicolon.
   pub self_handed_live: String,
@@ -303,6 +363,8 @@ pub struct JobReview {
   pub live_check_chars: usize,
   /// How many parts one investigation may name.
   pub parts_most: usize,
+  /// The share of the window less the answer ceiling a session may hold when a part's first send goes on in it.
+  pub part_room_share: f64,
   /// The most seats one job holds at once for branches that run side by side.
   pub branch_seats_most: usize,
   /// How many characters one part's words may hold.

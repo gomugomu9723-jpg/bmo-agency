@@ -21,6 +21,7 @@ use axum::routing::{get, put};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use crate::support::access::{call, send};
 use crate::support::grounds::seeded;
 use crate::support::relations::Stub as Relations;
 use crate::support::scratch::Scratch;
@@ -265,56 +266,6 @@ async fn stand(scratch: &Scratch, home: &std::path::Path) -> (u16, Stub, Arc<Gro
   let (ground, relations) = ground(scratch, home, stub.clone()).await;
 
   (front(ground.clone()).await, stub, ground, relations)
-}
-
-async fn call(
-  port: u16,
-  method: reqwest::Method,
-  path: &str,
-  key: Option<&str>,
-  role: Option<&str>,
-) -> (u16, Value) {
-  let mut request = reqwest::Client::new()
-    .request(method, format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(TOKEN);
-
-  if let Some(key) = key {
-    request = request.header("Owner-Key", key);
-  }
-
-  if let Some(role) = role {
-    request = request.header("Owner-Role", role);
-  }
-
-  let answer = request.send().await.unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
-async fn send(
-  port: u16,
-  method: reqwest::Method,
-  path: &str,
-  key: Option<&str>,
-  role: Option<&str>,
-  body: Value,
-) -> (u16, Value) {
-  let mut request = reqwest::Client::new()
-    .request(method, format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(TOKEN)
-    .json(&body);
-
-  if let Some(key) = key {
-    request = request.header("Owner-Key", key);
-  }
-
-  if let Some(role) = role {
-    request = request.header("Owner-Role", role);
-  }
-
-  let answer = request.send().await.unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
 }
 
 async fn member_get(port: u16, path: &str) -> (u16, Value) {
@@ -566,6 +517,49 @@ async fn the_owner_params_narrow_lists_and_a_member_names_only_what_they_reach()
   // The deployment's own call names any owner.
   let (status, body) = keyless(port, "/repositories?unit=9").await;
   assert_eq!((status, shown(&body, "name", "repo-")), (200, names(&["repo-unit9"])), "{body}");
+}
+
+#[tokio::test]
+async fn the_platform_param_lists_the_platform_s_own_rows_to_who_reaches_them() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let (port, stub, _ground, relations) = stand(&scratch, home.path()).await;
+
+  relations.admin(9);
+  stub.grant(&[("models", true, false)]);
+
+  for (side, account, unit) in
+    [("seven", Some(MEMBER), None), ("unit5", None, Some(5i64)), ("platform", None, None)]
+  {
+    repository(&scratch, home.path(), &format!("repo-{side}"), account, unit).await;
+    registration(&scratch, &format!("model-{side}"), account, unit).await;
+  }
+
+  for (path, prefix) in [("/repositories", "repo-"), ("/models", "model-")] {
+    let (status, body) = keyless(port, &format!("{path}?platform=true")).await;
+
+    assert_eq!(
+      (status, shown(&body, "name", prefix)),
+      (200, names(&[format!("{prefix}platform")])),
+      "{body}"
+    );
+  }
+
+  let (status, body) =
+    call(port, reqwest::Method::GET, "/repositories?platform=true", Some("9"), Some("member")).await;
+  assert_eq!((status, shown(&body, "name", "repo-")), (200, names(&["repo-platform"])), "{body}");
+
+  let (status, body) = keyless(port, "/runs?platform=true").await;
+  assert_eq!(status, 200, "{body}");
+
+  let (status, body) = member_get(port, "/repositories?platform=true").await;
+  assert_eq!((status, &body["code"]), (403, &json!("forbidden")), "{body}");
+
+  for path in ["/repositories?platform=true&ownerAccount=7", "/repositories?platform=false"] {
+    let (status, body) = member_get(port, path).await;
+
+    assert_eq!(status, 400, "{path}: {body}");
+  }
 }
 
 #[tokio::test]

@@ -800,21 +800,26 @@ A reranker is an engine that scores documents against a query, such as a cross-e
   nothing; an Anthropic-compatible address's entry asks its messages path and carries no template words, its
   thinking the request's own. No entry holds a wait (「No request is given up on a clock」 below).
 - **No request is given up on a clock.** A request is waited for until its backend answers or its
-  connection is refused or broken, and a streamed answer that has sent no byte for the stall span counts
-  as broken (the one exception, below).
+  connection is refused or broken, but for a wait its caller named on a rerank or an embedding ask, and a
+  streamed answer that has sent no byte for the stall span counts as broken (below).
   - A node sends nothing, not even its response headers, until it has read the whole prompt, so a long
     prompt is most of an hour of silence.
   - LiteLLM has no value that means no wait — an entry naming none falls to the proxy-wide default, and
     an infinite one fails the connection — so a hook of the gateway's own, run after the entry is chosen,
     takes the wait off every request. The gateway-wide request wait is not read on the Messages path, so
     the table sets none, and no entry names one.
+  - A rerank or an embedding ask whose caller names its wait in `x-litellm-timeout`, in seconds, is let
+    go after it, asked of the engine once and its connection closed: the brain's recall goes on without the answer, and an ask
+    nobody waits for would hold the engine.
   - The gateway does not pass on a caller that leaves: a request whose caller has gone goes on holding
     the backend, a node's card among them, until the backend has answered it.
 - **A streamed answer whose bytes stop is cut.** The owner decided that a stream whose bytes have
-  stopped counts as broken, and this is the one judgement of time the platform makes on a request. It
-  judges whether the peer is alive, not how long the work may take: a stream that has stopped sending will
-  never answer, and a backend that answered `200` and then sent nothing, its connection kept alive, would
-  otherwise hold the send with no event to end on.
+  stopped counts as broken. It is the one judgement of time the platform itself makes on a request in
+  ordinary service, beside the wait a caller names above; the only other is the bound on a stop's drain,
+  which lets go of what outlasts it
+  (「It drains on its stop, within a bound」 below). It judges whether the peer is alive, not how long the
+  work may take: a stream that has stopped sending will never answer, and a backend that answered `200` and
+  then sent nothing, its connection kept alive, would otherwise hold the send with no event to end on.
   - What is watched: an answer the child streams, told by its content type `text/event-stream`, from its
     headers on — the wait for its first byte and every gap between two bytes. The wait for the headers is
     not watched, since a node sends none until it has read the whole prompt. A non-streamed answer has no
@@ -863,6 +868,7 @@ A reranker is an engine that scores documents against a query, such as a cross-e
     keeps the table's off. The `thinking` field and the effort are taken out, the Anthropic form of a
     choice already carried, and the model's thinking comes back as the answer's thinking block, streamed
     or not.
+  - **An `anthropic` member's advisor tool passes as it came,** LiteLLM adding the beta header it takes.
   - **The system prompt passes as it stands.** What a run is told is composed before the program starts
     — its line's prompt, or the agent's base prompt with its rules (`docs/base-prompts.md`) — and no hook
     reads or rewrites it.
@@ -946,7 +952,8 @@ A reranker is an engine that scores documents against a query, such as a cross-e
   that unit's names and no others (「An owned member or registration answers its owner alone」 above).
 - **What a request costs is recorded.** A hook of the gateway's own, `costs`, reads the cost of each request
   that ends, answered or failed — the provider's own word where its answer's usage names one, as OpenRouter's
-  does, else LiteLLM's price of it — with its model, its tokens, its payer, the run name its `x-bmo-run`
+  does, else LiteLLM's price of it; a request an advisor took part in is priced an iteration at a time, each at
+  the model that ran it — with its model, its tokens, its payer, the run name its `x-bmo-run`
   header names and the program's session its `x-claude-code-session-id` header names, and hands it to the front at `POST /gateway/costs` under the child's own key, at the address
   the launcher hands the child as `LLM_GATEWAY_FRONT`. The front writes one row of `gateway_requests` for it:
   when, the account or none for the platform, the model, the run name and the session or none, the input and
@@ -957,10 +964,28 @@ A reranker is an engine that scores documents against a query, such as a cross-e
   the deployment, and carries the binary mark, so a deployment restarts it only where it placed a
   different `llm-gateway` binary; a deployment of agency that leaves the launcher as it stands leaves the
   gateway serving.
-- **It drains on its stop.** Asked to stop by `SIGTERM` or `SIGINT`, the front takes no new connection and
-  lets every request in hand end, however long it takes, as an old child is drained at a change of table;
-  a stream whose bytes stop is still cut at the stall span. Only then are the children stopped and the
-  launcher ends, so a restart cuts no request in hand.
+- **It drains on its stop, within a bound.** Asked to stop by `SIGTERM` or `SIGINT`, the launcher stops its
+  background refresh at once, so no new table starts while it drains, and the front takes no new connection;
+  the requests in hand are then given the drain span: `drain_seconds` in the gateway's policy part,
+  `policy/gateway.toml`, 30 seconds, or a shorter span a check names in the launcher's environment,
+  `LLM_GATEWAY_DRAIN_MS`, in milliseconds. A request that ends within the span ends as it would have, and a
+  stream whose bytes stop is still cut at the stall span. Where any request still stands when the span passes,
+  the launcher writes one line saying the requests still in hand at the drain's end are let go of, never
+  writes their answers, and ends them by closing their connections as it exits. Only then are the children
+  stopped within the child stop span, the status file removed and the launcher ended, with code 0. The unit's
+  `TimeoutStopSec` stands above the drain span and the child stop span together, the last safeguard.
+- **Why a stop cuts what a change of table never cuts.** The owner decided that no request in hand is cut at
+  random, and that stands for a change of table: its old child drains to the end of its last request, however
+  long it takes, since new requests already go to the new child and none is refused meanwhile. A stop is the
+  named exception, and the reason is the restart itself: systemd starts the next launcher only once the old
+  one has ended, so a single request still waiting for its response headers — a node reading a long prompt, an
+  engine gone silent after taking the request — held the stop open for minutes while every model call in
+  between was refused for want of a gateway. A bound on the stop drain is what guarantees a restart ends
+  within a finite span whatever the requests in hand are. What is lost is those last requests: cut with no
+  answer written, their callers read a broken connection, and Claude Code retries them against the new
+  gateway, as many times as `claude_retries` (`policy/gateway.toml`; `docs/provider-order.md`, 「A road
+  that fails」). No clock is put on the wait for headers during ordinary service, since a node
+  sends none until it has read the whole prompt; only the stop's drain bound reaches such a request.
 - **A changed hook needs no restart:** the table's digest covers the hooks' contents, so the next
   reading of the registry starts a new child on them and hands over the way a changed registry does. The
   launcher reads the hooks from the tree it was started by, which for its unit is the deploy link, so a
@@ -1122,7 +1147,7 @@ A reranker is an engine that scores documents against a query, such as a cross-e
   outcome (answered, timed out, size refused, error, none), the time taken, and the input, output,
   cache-read and cache-write tokens the run reported (empty where it reported none), and, on a line of a
   session's own run, the share of its context window that run ended carrying (empty on a request with no
-  tools and wherever the session reported none). The room screen's context chip reads it.
+  tools and wherever the session reported none).
 - **What a registration reports:** the chat completions path answers with its token usage, and that is
   kept.
 - **A supervisor's send is a line,** under its supervisor, with the room and the last message the send
@@ -1416,11 +1441,13 @@ A reranker is an engine that scores documents against a query, such as a cross-e
 - **At the limit the send ends, failed, on the request's own refusal.** A request the backend refuses for
   size comes back as a 400 naming the size, Claude Code ends the send on that error, and the send is
   recorded as failed with it. A role's run on it is a run that did not answer, never a success.
-- **A refused request is the work's failure, never the road's.** A 400, a 413 or a 422 is the backend
-  answering, so a job whose send ended on one ends failed with that line as its reason: its registration's
-  road is not closed for an outage, and the run does not move on to the next provider of its order, where
-  the same conversation would be refused again (`docs/cache-fallback.md`, 「Automatic walks only on
-  providers, in order」).
+- **A refusal for size is told from any other refused request by its words** (`road::context_refused`): the
+  prompt and the output limit exceeding the context, or a prompt too long, or the maximum context length. A
+  refused request is otherwise the work's failure, never the road's: a 400, a 413 or a 422 is the backend
+  answering, so the run does not move on to the next provider of its order, where the same conversation would
+  be refused again (`docs/cache-fallback.md`, 「Automatic walks only on providers, in order」). A refusal for size
+  blocks no road either, and a job's send that ends on it goes on in a new session
+  (`docs/job-review.md`, 「Parts」); any other refused request ends the job failed with that line as its reason.
 - **The next send is a new session:** a send on the held session that ended without an answer lets that
   session go, so the words said next do not go on in it either.
 

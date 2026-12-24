@@ -415,8 +415,8 @@ When a demotion first catches — when a healthy session first drops — two thi
   after the mark, by a person signing in again, so a file that still states a moment ahead neither sends the
   next run back to the login that refused it nor tells the owner again.
 - **The owner is told before it ends, once — and never about a login that renews itself with no end
-  stated.** Agency publishes `account.changed`, or `account-login-notice` from its TypeScript side
-  (`docs/api.md`, 「Events」), carrying the account, which login it is, how it stands and how long is left.
+  stated.** Agency publishes `account.changed` (`docs/api.md`, 「Events」), carrying the account, which
+  login it is, how it stands and how long is left.
   The console is its consumer: it notifies the platform administrators and lists the notice with the
   account's own login command, read off the account list and shown verbatim, because a command reworded is
   a command that does not run, and with the day its node token ends where the account is on that token.
@@ -604,9 +604,12 @@ When a demotion first catches — when a healthy session first drops — two thi
   closes nothing, so the judgement never leaves a login shut forever on a reading no one can refresh, and the
   next run settles it — one that answers renews its own token and takes a fresh reading, one still spent
   meets the provider's refusal, which rests it as any refusal does.
-- **A rest written from a run's refusal or its own usage is not a reading:** it closes the login until
-  its moment whatever the reader later finds, so a login a run found spent is never sent another run
-  before the refusal's own moment. A done run's usage reported to agency rests the
+- **A rest written from a run's refusal or its own usage is not a reading, but a later reading lifts a
+  limit's:** it closes the login until its moment, so a login a run found spent is sent no other run on the
+  readings it was refused on. A limit's rest is written with the moment it was written, and a reading of the
+  login seen after that, standing, with no window full or with its usage credits paying, opens the login at
+  once, since a provider may give a quota back before the reset it named; a rest a refused login wrote is
+  lifted by no reading. A done run's usage reported to agency rests the
   login only where a window of it reads full, all of it used (`docs/api.md`, 「accounts, rest and
   usage」); a window short of full rests nothing, and the login takes runs until its provider refuses it.
 - **A road whose account is closed is never offered.** It cannot answer, and the run's next road is judged.
@@ -628,8 +631,9 @@ When a demotion first catches — when a healthy session first drops — two thi
 - **A run that fails on the account rather than on the work** — its limit reached, its login gone or refusing
   it — rests that account as the failure says and goes on on the next road of its row's list that can answer. A
   job's log and its roads say which road it left and why. A failure of the work itself moves nothing, and neither
-  does the service being down. An account closed for its limit or its refusal is put to rest as the run leaves
-  it, under that account, so nothing that reads the failure afterwards writes a rest under another. Where a limit, a window read full or the outage closes the last open login of the platform's own
+  does the service being down; a job's send refused for its context's size alone goes on in a new session
+  (`docs/job-review.md`, 「Parts」). An account closed for its limit or its refusal is put to rest as the run leaves
+  it, under that account, so nothing that reads the failure afterwards writes a rest under another. A send a restart picked up that ends on a limit rests the same way, on the login the latest status reading of its place names, for the model the send went out on. Where a limit, a window read full or the outage closes the last open login of the platform's own
   work, agency publishes the silence once as `rest.changed` (`docs/api.md`, 「accounts, rest and usage」), and
   the consumer holding the owner's chat says it; a refusal's rest is told as the login notice tells it
   (below), never as a limit.
@@ -691,11 +695,12 @@ When a demotion first catches — when a healthy session first drops — two thi
     answered it cannot serve now — a 5xx such as a service bench's 503, or a refused connection — has its
     answer kept as the road's block, and the job waits for that block to open, its sentence in `heldFor`,
     however long that takes, then goes out again, keeping the session it had, and no other provider or model is
-    tried. It is never failed for that, a send picked up across agency's restart included. A failure of the work itself moves nothing and ends the job as it stands.
+    tried. It is never failed for that, a send picked up across agency's restart included. A failure of the work itself moves nothing and ends the job as it stands, except a send refused for its
+    context's size, which goes on in a new session on the same road (`docs/job-review.md`, 「Parts」).
   - **A job its fallback road cannot carry waits for its road too.** A job that moved onto a fallback road of its
     agent and whose send there ends on a question nobody is coming to answer, or whose road there stops
-    answering with no road below it that answers, is never ended for it: it leaves that road, goes out on its
-    agent's first road where that answers, and otherwise waits for it held with the road wait, then goes out
+    answering with no road below it that answers, is never ended for it: it leaves that road, goes out on the
+    road it set out on where that answers, and otherwise waits for it held with the road wait, then goes out
     again once it opens (`docs/role-agents.md`, 「An agent's roads」).
   - **A job every road of which refused it ends on that refusal.** Where every road of its agent's list ended
     on its account's refusal, the job ends failed with that failure,

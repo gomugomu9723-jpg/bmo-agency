@@ -14,6 +14,7 @@ use store::{all, one, run};
 use super::{Ground, locks};
 use crate::outbox::{self, Keep, Notice};
 use crate::queue::holds::is_free;
+use crate::queue::orderer::Orderer;
 use crate::queue::settings;
 use crate::queue::workers::{Worker, support_worker};
 use crate::repositories::{self, Repository};
@@ -143,6 +144,10 @@ async fn take_away(ground: &Ground, base: &str, checkout: &Worker) -> Result<boo
   };
   let cwd = PathBuf::from(&checkout.cwd);
 
+  if !checkout.umbrella {
+    super::checkouts::clear_disconnected(&checkout.name, &checkout.cwd, base).await?;
+  }
+
   // An umbrella's support checkout is the umbrella's own folder, and only its record goes.
   if checkout.umbrella {
   } else if !Path::new(base).join(".git").exists() {
@@ -256,7 +261,7 @@ async fn tell_failed(
     &key,
     format!("The support checkout {} cannot be taken away", checkout.name),
     order,
-    None,
+    &Orderer::default(),
   );
 
   outbox::owe(&ground.db, ground.vars(), Notice::instruction(body, Keep::Once)).await?;

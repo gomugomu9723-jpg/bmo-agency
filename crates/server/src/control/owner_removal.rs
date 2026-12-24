@@ -433,7 +433,7 @@ impl Removal {
       let written = sea_orm::TransactionTrait::begin(&db).await?;
 
       match remove(&written, name).await {
-        Ok(()) => {}
+        Ok(attachments) => removed.add("attachments", attachments as i64),
         Err(super::fault::Fault::Field(field, error)) => return Err(failed(format!("{field}: {error}"))),
         Err(super::fault::Fault::Failed(refused)) => return Err(refused),
       }
@@ -441,6 +441,11 @@ impl Removal {
       written.commit().await?;
       left.taken(name, false).await;
       folder_gone(&self.agents_root().join("supervisor-skills").join(name))?;
+
+      for home in crate::lines::agent_plugin::room_homes(&self.agents_root(), name) {
+        folder_gone(&home)?;
+      }
+
       removed.add("supervisors", 1);
     }
 
@@ -515,6 +520,19 @@ impl Removal {
       removed.add("role-agents", 1);
     }
 
+    // Its own roles, whose agents have gone with the account's, and what it laid over the platform's.
+    for role in names(
+      &db,
+      r#"SELECT "name" FROM "roles" WHERE "owner_account" = $1 ORDER BY "name""#,
+      vec![account.into()],
+    )
+    .await?
+    {
+      super::agent_roles::removed(&db, &role).await?;
+    }
+
+    run(&db, r#"DELETE FROM "role_layers" WHERE "account" = $1"#, vec![account.into()]).await?;
+
     for (kind, table) in [("attachments", "agent_attachments"), ("mcp-servers", "mcp_servers")] {
       let gone = run(
         &db,
@@ -530,6 +548,7 @@ impl Removal {
 
     removed.add("skills", skills_in(&skills));
     folder_gone(&skills)?;
+    crate::peak_hours::account_removed(&db, account).await?;
 
     let (repositories, checkouts) = repositories_gone(&ground, "owner_account", account).await?;
 

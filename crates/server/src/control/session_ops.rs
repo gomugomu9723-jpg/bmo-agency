@@ -24,13 +24,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Call, Refused, Route, answer, bad, demand, ok, text};
-use crate::herdr_backend::Shared;
+use crate::herdr_backend::{Shared, scope_of};
 use crate::lines::Trees;
 use crate::lines::runner;
 use crate::lines::standing::session_ttl_ms;
 use crate::lines::worker::worker_run;
 use crate::places::{AgentRow, Ground};
 use crate::send_keys::{Claim, KeptEnd, Settled, Waiting};
+use crate::supervisor_run::own_rooms::Lane;
 use crate::worker_session::held as held_session;
 use crate::worker_session::held::SessionRun;
 use crate::worker_session::records;
@@ -80,6 +81,8 @@ struct ContextRead {
   gate: Option<GateRead>,
   #[serde(default)]
   files: Vec<String>,
+  #[serde(default)]
+  handoff: bool,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +138,9 @@ pub struct WorkAsk {
   /// caller holding the control token alone (`SessionSend`).
   #[serde(default)]
   pub orderer: Option<String>,
+  /// Whether the session ends once the send has.
+  #[serde(default)]
+  pub ends_session: Option<bool>,
 }
 
 /// The road fields a send's body may not name: a send's road is its session's (docs/api.md, 「sessions」).
@@ -164,7 +170,7 @@ pub fn work_asked(body: &Value) -> Result<WorkAsk, Refused> {
 // of the asking supervisor's where the agent holds no road there and a supervisor asked its slot.
 async fn walked_for(db: &sea_orm::DatabaseConnection, agent: &str, apart: &Apart) -> Vec<String> {
   if let Ok(Some(held)) = crate::role_agents::named(db, agent).await {
-    let walked = crate::order::walked_on(&held.roads(), &apart.provider, &apart.model);
+    let walked = crate::order::walked_on(&held.walk(), &apart.provider, &apart.model);
 
     if !walked.is_empty() {
       return walked;
@@ -178,6 +184,23 @@ async fn walked_for(db: &sea_orm::DatabaseConnection, agent: &str, apart: &Apart
     },
     None => Vec::new(),
   }
+}
+
+// The road of the seat a send goes out as on the provider and model it takes. A value of the seat's own road is read
+// here, since the entry the role's order holds for a provider is its first seat's.
+async fn seat_road(
+  db: &sea_orm::DatabaseConnection,
+  role: &str,
+  apart: &Apart,
+) -> Option<crate::order::Entry> {
+  let seat = apart.seat.as_deref()?;
+  let held = crate::agent_roles::named(db, role).await.ok()??;
+
+  held
+    .agent(seat)?
+    .roads()
+    .into_iter()
+    .find(|road| road.provider == apart.provider && road.model == apart.model)
 }
 
 /// The work parts a role's session's send goes out with: the session's provider, model, effort and folder, the
@@ -196,6 +219,8 @@ pub async fn work_of(
     (Some(road), _) => Some(road.clone()),
     (None, "") => None,
     (None, provider) => {
+      let seated = seat_road(db, &role, apart).await;
+
       crate::order::road_entry(db, &role, provider, &apart.model, apart.asked_by.as_deref())
         .await
         .ok()
@@ -203,10 +228,17 @@ pub async fn work_of(
           answer_tokens: entry.answer_tokens.and_then(|tokens| u64::try_from(tokens).ok()),
           thinking: entry.thinks(),
           thinking_budget: entry.thinking_budget,
+          subagent_model: match seated {
+            Some(own) => own.subagent_model,
+            None => entry.subagent_model,
+          },
           accounts: Vec::new(),
         })
     }
   };
+  let subagent_model = road.as_ref().and_then(|road| road.subagent_model.clone()).filter(|_| {
+    harness_providers::provider(&apart.provider).is_some_and(|found| found.takes_subagent_model())
+  });
   let accounts = match &apart.road {
     Some(road) => road.accounts.clone(),
     None => walked_for(db, agent, apart).await,
@@ -230,6 +262,7 @@ pub async fn work_of(
       answer_tokens: road.as_ref().and_then(|road| road.answer_tokens),
       thinking: road.as_ref().and_then(|road| road.thinking),
       thinking_budget: road.as_ref().and_then(|road| road.thinking_budget),
+      subagent_model,
     },
     resume: asked.resume.unwrap_or(agent_session::Resume::Auto),
     cwd: apart.cwd.clone(),
@@ -270,6 +303,7 @@ pub fn context_read(body: &Value) -> Result<SendContext, Refused> {
   Ok(SendContext {
     key: named(read.key),
     files: read.files,
+    handoff: read.handoff,
     room: read.room.map(|room| RoomBlock {
       chat_id: room.chat_id,
       text: room.text,
@@ -295,46 +329,6 @@ pub fn context_read(body: &Value) -> Result<SendContext, Refused> {
   })
 }
 
-/// A scope as a start and a list answer it.
-pub fn scope_value(scope: &Scope) -> Value {
-  match scope {
-    Scope::Agent => json!({ "kind": "agent" }),
-    Scope::Room(room) => json!({ "kind": "room", "room": room }),
-    Scope::OwnRoom(room) => json!({ "kind": "own-room", "room": room }),
-    Scope::Worker => json!({ "kind": "worker" }),
-    Scope::Apart(apart) => json!({
-      "kind": "role",
-      "provider": apart.provider,
-      "model": apart.model,
-      "cwd": apart.cwd,
-      "todo": apart.todo,
-      "role": apart.role,
-    }),
-    Scope::Conversation(conversation) => json!({
-      "kind": "conversation",
-      "provider": conversation.provider,
-      "model": conversation.model,
-      "cwd": conversation.cwd,
-    }),
-  }
-}
-
-/// A session's state as its route answers it.
-pub fn state_value(state: &State) -> Value {
-  json!({
-    "session": state.session.0,
-    "provider": state.provider,
-    "model": state.model,
-    "place": state.place,
-    "generation": state.generation,
-    "context": state.context.map(|context| json!({ "carried": context.carried, "window": context.window })),
-    "run": state.run,
-    "went_out": state.went_out,
-    "question": state.question,
-    "continues": state.continues,
-  })
-}
-
 /// The scope a start's body names, or why it does not read as one.
 pub fn scope_read(body: &Value) -> Result<Scope, Refused> {
   let scope = body.get("scope").ok_or_else(|| bad("scope is required"))?;
@@ -350,6 +344,11 @@ pub fn scope_read(body: &Value) -> Result<Scope, Refused> {
     Some("own-room") => match scope.get("room") {
       Some(Value::String(room)) if !room.is_empty() => Ok(Scope::OwnRoom(room.clone())),
       Some(Value::Number(room)) => Ok(Scope::OwnRoom(room.to_string())),
+      _ => Err(bad("a room's scope names its room")),
+    },
+    Some("live-talk") => match scope.get("room") {
+      Some(Value::String(room)) if !room.is_empty() => Ok(Scope::LiveTalk(room.clone())),
+      Some(Value::Number(room)) => Ok(Scope::LiveTalk(room.to_string())),
       _ => Err(bad("a room's scope names its room")),
     },
     Some("role" | "apart") => {
@@ -387,7 +386,7 @@ pub fn scope_read(body: &Value) -> Result<Scope, Refused> {
         cwd: scope.get("cwd").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned(),
       }))
     }
-    _ => Err(bad("scope.kind is agent, room, own-room, role or conversation")),
+    _ => Err(bad("scope.kind is agent, room, own-room, live-talk, role or conversation")),
   }
 }
 
@@ -397,6 +396,7 @@ fn scope_word(scope: &Scope) -> &'static str {
     Scope::Agent => "agent",
     Scope::Room(_) => "room",
     Scope::OwnRoom(_) => "own-room",
+    Scope::LiveTalk(_) => "live-talk",
     Scope::Worker => "worker",
     Scope::Apart(_) => "role",
     Scope::Conversation(_) => "conversation",
@@ -405,7 +405,7 @@ fn scope_word(scope: &Scope) -> &'static str {
 
 fn room_id(scope: &Scope) -> Option<i64> {
   match scope {
-    Scope::Room(room) | Scope::OwnRoom(room) => room.parse().ok(),
+    Scope::Room(room) | Scope::OwnRoom(room) | Scope::LiveTalk(room) => room.parse().ok(),
     _ => None,
   }
 }
@@ -440,6 +440,13 @@ pub fn scope_asked(body: &Value) -> Result<Scope, Refused> {
           .ok_or_else(|| bad("a room's scope names its roomId"))?;
         Ok(Scope::OwnRoom(room.to_string()))
       }
+      "live-talk" => {
+        let room = body
+          .get("roomId")
+          .and_then(super::whole)
+          .ok_or_else(|| bad("a room's scope names its roomId"))?;
+        Ok(Scope::LiveTalk(room.to_string()))
+      }
       "apart" | "role" => {
         let options = body.get("options").cloned().unwrap_or(Value::Null);
         let runner = runner_asked(body)?;
@@ -466,7 +473,9 @@ pub fn scope_asked(body: &Value) -> Result<Scope, Refused> {
           cwd: scope_field(body, &options, "cwd").map(str::to_owned).unwrap_or_default(),
         }))
       }
-      other => Err(bad(format!("scope is agent, room, own-room, role or conversation, not {other}"))),
+      other => Err(bad(format!(
+        "scope is agent, room, own-room, live-talk, role or conversation, not {other}"
+      ))),
     };
   }
 
@@ -589,7 +598,7 @@ fn runner_asked(body: &Value) -> Result<Apart, Refused> {
 }
 
 // The parts of its road a role's start resolved for its sends, where it names them: `answerTokens`, `thinking`,
-// `thinkingBudget` and `accounts`, each optional within (docs/api.md, 「sessions」).
+// `thinkingBudget`, `subagentModel` and `accounts`, each optional within (docs/api.md, 「sessions」).
 fn road_asked(body: &Value) -> Result<Option<agent_session::RoadParts>, Refused> {
   #[derive(Deserialize)]
   #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -601,6 +610,8 @@ fn road_asked(body: &Value) -> Result<Option<agent_session::RoadParts>, Refused>
     #[serde(default)]
     thinking_budget: Option<i64>,
     #[serde(default)]
+    subagent_model: Option<String>,
+    #[serde(default)]
     accounts: Vec<String>,
   }
 
@@ -608,13 +619,16 @@ fn road_asked(body: &Value) -> Result<Option<agent_session::RoadParts>, Refused>
     None | Some(Value::Null) => Ok(None),
     Some(road) => {
       let read: RoadRead = serde_json::from_value(road.clone()).map_err(|why| {
-        bad(format!("road names answerTokens, thinking, thinkingBudget and accounts: {why}"))
+        bad(format!(
+          "road names answerTokens, thinking, thinkingBudget, subagentModel and accounts: {why}"
+        ))
       })?;
 
       Ok(Some(agent_session::RoadParts {
         answer_tokens: read.answer_tokens,
         thinking: read.thinking,
         thinking_budget: read.thinking_budget,
+        subagent_model: read.subagent_model,
         accounts: read.accounts,
       }))
     }
@@ -688,8 +702,8 @@ fn member(backend: &Shared, session: &Session, state: Option<&State>, body: &Val
 }
 
 // The member with the share of its model's window its session is folded at, its supervisor's or its role's
-// compaction threshold read afresh (docs/sessions.md, 「Session compaction」), the row it runs for, and whether it
-// was opened without the handoff it was owed.
+// compaction threshold read afresh (docs/sessions.md, 「Session compaction」), the row it runs for, whether it was
+// opened without the handoff it was owed, and the replacement it owes.
 async fn folded(db: &sea_orm::DatabaseConnection, mut member: Value) -> Result<Value, Refused> {
   let provider = member["provider"].as_str().unwrap_or_default().to_owned();
   let agent = member["agentName"].as_str().unwrap_or_default().to_owned();
@@ -712,12 +726,39 @@ async fn folded(db: &sea_orm::DatabaseConnection, mut member: Value) -> Result<V
   member["foldsItself"] = json!(conversational && crate::chat_stand_in::inbox_declared(&provider));
   // A room's or an agent's session opened without the handoff it was owed says so until a send has answered on it
   // (docs/sessions.md, 「A restart hands the session over」).
-  member["handoffLost"] = json!(
-    conversational
-      && crate::supervisor_run::replacement::lost(db, member["id"].as_str().unwrap_or_default()).await?
-  );
+  // One its next send will skip says both already, so the caller composes that send on its record.
+  let id = member["id"].as_str().unwrap_or_default().to_owned();
+  let lost = conversational && crate::supervisor_run::replacement::lost(db, &id).await?;
+  let coming = conversational && !lost && skips_next(db, &id).await?;
+  member["handoffLost"] = json!(lost || coming);
+  member["handoffSkipped"] =
+    json!(coming || (lost && crate::supervisor_run::replacement::skipped(db, &id).await?));
+  // The replacement agency owes on the session and has yet to make, named by why.
+  member["replacementOwed"] = json!(if conversational {
+    crate::supervisor_run::replacement::owed(db, member["id"].as_str().unwrap_or_default()).await?
+  } else {
+    None
+  });
 
   Ok(member)
+}
+
+// Whether the next send of a session across rooms replaces it without asking for its handoff.
+async fn skips_next(db: &sea_orm::DatabaseConnection, id: &str) -> Result<bool, Refused> {
+  let (agent, scope) = scope_of(&SessionId(id.to_owned()));
+  let lane = match &scope {
+    Scope::Agent => Lane::Main(&agent),
+    Scope::OwnRoom(room) => match room.parse() {
+      Ok(chat_id) => Lane::Own {
+        agent: &agent,
+        chat_id,
+      },
+      Err(_) => return Ok(false),
+    },
+    _ => return Ok(false),
+  };
+
+  Ok(crate::supervisor_run::replacement::skips_next(db, lane).await?)
 }
 
 /// A session started for an agent at a scope, or the one kept for that scope.
@@ -802,8 +843,8 @@ impl Route for SessionStart {
 
     let backend = backend(&call)?;
 
-    match backend.start(start).await {
-      Ok(session) => {
+    match backend.start_told(start).await {
+      Ok((session, resumed)) => {
         // The slot the start names is bound to the session it opened, where it is bound to nothing yet, so
         // the lease ends with the session (docs/role-slots.md, 「The line」).
         if let Some(token) = slot_named(&body)
@@ -815,7 +856,11 @@ impl Route for SessionStart {
         }
 
         let state = backend.read_state(&session.id, None).await.ok();
-        let answered = folded(call.store(), member(&backend, &session, state.as_ref(), &body)).await?;
+        let mut answered = folded(call.store(), member(&backend, &session, state.as_ref(), &body)).await?;
+
+        if let Some(resumed) = resumed {
+          answered["resumed"] = json!(resumed);
+        }
 
         Ok(answer(StatusCode::CREATED, answered))
       }
@@ -934,7 +979,7 @@ pub async fn on_slot(
 /// holds no seat against any other run and counts against no cap: what it waits on is the road it goes out on,
 /// which the one road resolution answers for it now, and the card the arbiter grants where the engine watch
 /// stands one. `role` is required, `agent` and a road named outright are not; a seat named by the start is
-/// that seat alone, and its road is walked alone, waited on and never left.
+/// that seat alone, and its roads are walked in their order, from the one the start names where it names one.
 pub async fn on_seat(
   db: &sea_orm::DatabaseConnection,
   ground: &crate::places::Ground,
@@ -975,6 +1020,12 @@ pub async fn on_seat(
   let on_asker = asker_roads
     .iter()
     .find(|road| road.provider == apart.provider && road.model == apart.model);
+  let seat_roads = seat.map(crate::role_agents::RoleAgent::roads);
+  // Whether a road is on every part of one the start names.
+  let carries = |road: &crate::order::Entry| {
+    (apart.provider.is_empty() || road.provider == apart.provider)
+      && (apart.model.is_empty() || road.model == apart.model)
+  };
 
   if let Some(seat) = seat {
     if !seat.enabled {
@@ -996,28 +1047,35 @@ pub async fn on_seat(
       );
     }
 
-    for (field, named, own) in [
-      ("provider", &apart.provider, seat.provider.as_deref().unwrap_or_default()),
-      ("model", &apart.model, seat.model.as_deref().unwrap_or_default()),
-    ] {
-      if !named.is_empty() && named.as_str() != own && on_asker.is_none() {
-        return Err(contradicts_seat(format!(
-          "The seat {seat} goes out on the {field} {own}, not {named}",
-          seat = seat.name
-        )));
-      }
+    if (road_named || !apart.model.is_empty())
+      && !asker_roads.iter().chain(seat_roads.iter().flatten()).any(carries)
+    {
+      let named = [apart.provider.as_str(), apart.model.as_str()].join(" ");
+
+      return Err(contradicts_seat(format!("The seat {} holds no road on {}", seat.name, named.trim())));
     }
+  }
+
+  // A role its owner switched off takes no run of theirs, with a slot or without one.
+  let owner = match seat {
+    Some(seat) => seat.owner_account,
+    None => asker.as_ref().and_then(|asker| asker.account.as_deref()?.parse().ok()),
+  };
+
+  if held.layer(owner).is_some_and(|layer| layer.off) {
+    return Err(
+      Refused::new(StatusCode::FORBIDDEN, format!("The role {role} is off for the person"))
+        .with_code("role-off"),
+    );
   }
 
   // A seat that names no road, and a role whose order is a supervisor's, go out on the road of the supervisor
   // that asks the run (docs/role-slots.md, 「A role that follows its supervisor」) — and a run that holds no
   // slot asks no supervisor unless its start names one, so where it names none and no road either it has no
   // road to go out on.
-  let own = seat.and_then(crate::role_agents::RoleAgent::entry);
-
   if !road_named
     && asker_roads.is_empty()
-    && (own.is_none() && seat.is_some() || seat.is_none() && held.order.follows_supervisor())
+    && seat_roads.as_ref().map_or_else(|| held.order.follows_supervisor(), Vec::is_empty)
   {
     let why = match &asker {
       Some(asker) => format!("the supervisor {} that asks it names no road", asker.name),
@@ -1030,10 +1088,10 @@ pub async fn on_seat(
     ));
   }
 
-  // The road the run goes out on, answered now by the one road resolution: the road the start names — the asking
-  // supervisor's own where it is one of the roads the run follows — or the seat's own road where it names none;
-  // else the asking supervisor's roads the run follows and then the seat's own, or the role's order, each walked
-  // in its own order.
+  // The road the run goes out on, answered now by the one road resolution. A run of a seat walks the asking
+  // supervisor's roads it follows and then the seat's own, from the road the start names where it names one. A
+  // run naming no seat goes out on the road it names alone, else walks the supervisor's roads it follows and then
+  // the role's order.
   let named_road = road_named.then(|| crate::order::Entry {
     provider: apart.provider.clone(),
     account: None,
@@ -1043,6 +1101,7 @@ pub async fn on_seat(
     thinking_budget: None,
     answer_tokens: None,
     advisor: None,
+    subagent_model: None,
   });
   // A start naming no seat on a road the asking supervisor's research setting names goes out on that road as the
   // setting holds it (docs/supervisors.md, 「The road its researches take」).
@@ -1050,10 +1109,9 @@ pub async fn on_seat(
     (Some(asker), None) => asker.research_road_on(&apart.provider, &apart.model).cloned(),
     _ => None,
   };
-  let fixed = match (on_asker, &own) {
-    (Some(asked), _) => Some(asked.clone()),
-    (None, Some(own)) if road_named || asker_roads.is_empty() => Some(own.clone()),
-    (None, _) => on_research.clone().or(named_road),
+  let fixed = match seat {
+    Some(_) => None,
+    None => on_asker.cloned().or_else(|| on_research.clone()).or(named_road),
   };
   // A run naming no seat walks the roads of the seats its asker's account may take alone, the deployment's own where
   // no supervisor asks it, so it goes out on no other owner's login (docs/role-agents.md, 「Which agent a run takes」).
@@ -1063,28 +1121,57 @@ pub async fn on_seat(
   let same = |one: &crate::order::Entry, other: &crate::order::Entry| {
     (&one.provider, &one.model, &one.account) == (&other.provider, &other.model, &other.account)
   };
+  let mut entries: Vec<_> = asker_roads
+    .iter()
+    .cloned()
+    .chain(
+      seat_roads
+        .clone()
+        .unwrap_or_else(|| own_order.entries.clone())
+        .into_iter()
+        .filter(|road| !asker_roads.iter().any(|asked| same(asked, road))),
+    )
+    .collect();
+
+  if seat.is_some() {
+    entries.drain(..entries.iter().position(carries).unwrap_or_default());
+  }
+
   let followed = crate::order::Order {
-    entries: asker_roads
-      .iter()
-      .cloned()
-      .chain(
-        own
-          .iter()
-          .cloned()
-          .chain(seat.map_or_else(|| own_order.entries.clone(), |_| Vec::new()))
-          .filter(|road| !asker_roads.iter().any(|asked| same(asked, road))),
-      )
-      .collect(),
+    entries,
     forced: None,
   };
-  let order = if asker_roads.is_empty() { &own_order } else { &followed };
+  let order = if seat.is_none() && asker_roads.is_empty() { &own_order } else { &followed };
+  let takeable_seats = held.seats_for(&taker);
   // The run is its seat's owner's where it names a seat, else its asking supervisor's owner's, and walks their logins.
   let user = match (&seat, &asker) {
     (Some(seat), _) => crate::supply::seat_logins(ground, seat).await,
     (None, Some(asker)) => crate::control::claude_accounts::Carrying::of_account(asker.account.as_deref()),
     (None, None) => crate::control::claude_accounts::Carrying::Nobody,
   };
+  // A start continuing no named session is new work, which the peak hours of the agents resting at them hold off
+  // (docs/peak-hours.md, 「An agent that rests at peak」).
+  let left = if body.get("continues").is_some_and(|continues| !continues.is_null()) {
+    vec![]
+  } else {
+    let seats = match seat {
+      Some(seat) => std::slice::from_ref(seat),
+      None => takeable_seats.as_slice(),
+    };
+    let peaks = crate::peak_hours::Peaks::read(db, seats).await?;
+    let now = crate::peak_hours::now();
+
+    match seat {
+      Some(seat) => fixed
+        .iter()
+        .chain(&order.entries)
+        .filter_map(|road| peaks.closed(seat, road, now))
+        .collect(),
+      None => peaks.closed_to_all(seats, now),
+    }
+  };
   let asked = crate::road::Ask {
+    left: &left,
     fixed: fixed.as_ref(),
     ..crate::road::Ask::of(crate::road::Row::Role(role), &held.line, order).carrying(user)
   };
@@ -1096,9 +1183,8 @@ pub async fn on_seat(
   // global place, and a seat of another place, or of none, answers no run that names none
   // (docs/role-agents.md, 「Which agent a run takes」); a run a supervisor asks takes only a seat its account may.
   let open = |agent: &&crate::role_agents::RoleAgent| agent.open_to_unnamed(crate::queue::GLOBAL_PLACE);
-  let takeable = held.seats_for(&taker);
   let may_take =
-    |agent: &&crate::role_agents::RoleAgent| takeable.iter().any(|seat| seat.name == agent.name);
+    |agent: &&crate::role_agents::RoleAgent| takeable_seats.iter().any(|seat| seat.name == agent.name);
   let seat = seat.or_else(|| match &asker {
     None => held
       .agent_of_road(&road.provider, &road.model, road.account.as_deref())
@@ -1130,10 +1216,10 @@ pub async fn on_seat(
   apart.asked_by = asker.map(|asker| asker.name);
   apart.provider = road.provider.clone();
   apart.model = road.model.clone();
-  // A run on its asker's road takes that road's effort; any other the seat's, else the road's.
+  // A run on its asker's road takes that road's effort; any other the road's, else the seat's.
   apart.effort = match on_asker_road {
     true => entry.effort.clone(),
-    false => seat.and_then(|agent| agent.effort.clone()).or_else(|| entry.effort.clone()),
+    false => entry.effort.clone().or_else(|| seat.and_then(|agent| agent.effort.clone())),
   };
   apart.seat = seat.map(|agent| agent.name.to_owned());
 
@@ -1155,7 +1241,7 @@ async fn asker_named(
   }
 }
 
-/// Why a start naming a road of its own names one other than the seat it named has that seat's own.
+/// Why a start naming a road beside its seat names one that seat's run does not walk.
 fn contradicts_seat(why: String) -> Refused {
   Refused::new(StatusCode::UNPROCESSABLE_ENTITY, why).with_code("contradicts-seat")
 }
@@ -1224,6 +1310,7 @@ impl Route for SessionSend {
       context: context_read(&body)?,
     };
     let asked = work_asked(&body)?;
+    let ends_session = asked.ends_session == Some(true);
 
     // The run's program holds the variables of the supervisor it is run for: only the control token's holder runs
     // one for another supervisor.
@@ -1252,7 +1339,11 @@ impl Route for SessionSend {
     // A role's session lays its own road on the send; there is no worker scope to send one to.
     let scoped = match sessions.held_scope(&send.session).await {
       Ok((_, Scope::Worker)) => Err(retired(&session)),
-      Ok((agent, Scope::Apart(apart))) if send.context.gate.is_none() => {
+      Ok((agent, Scope::Apart(mut apart))) if send.context.gate.is_none() => {
+        // A slot's session names no seat in its scope; its slot does.
+        apart.seat = crate::herdr_backend::send_seat(call.store(), &send.session, &apart)
+          .await
+          .map_err(Refused::failed)?;
         send.context.work =
           Some(work_of(call.store(), &call.ground().roots.data, &agent, &apart, asked).await?);
         Ok(())
@@ -1269,7 +1360,8 @@ impl Route for SessionSend {
     }
 
     // The send is carried on a task of its own, so a sender that goes away, or the server's drain, drops only
-    // the wait; a keyed send's end reaches every caller waiting on its key.
+    // the wait; a keyed send's end reaches every caller waiting on its key. The same task ends a session the send
+    // asked to have ended.
     let sent = {
       let ground = ground.clone();
       let (session, key) = (session.clone(), key.clone());
@@ -1281,10 +1373,19 @@ impl Route for SessionSend {
           key,
           fault: None,
         });
+        let target = send.session.clone();
         let sent = sessions.send(send).await;
 
         if let (Some(mut unsettled), Err(fault)) = (unsettled, &sent) {
           unsettled.fault = Some(fault.clone());
+        }
+
+        // A send refused as busy never entered the session, which is another send's.
+        if ends_session
+          && !matches!(&sent, Err(fault) if fault.kind == FaultKind::Busy)
+          && let Err(why) = sessions.end(&target).await
+        {
+          eprintln!("{target}: the session its send asked to end was not ended: {}", why.message);
         }
 
         sent
@@ -1376,8 +1477,10 @@ impl Route for SessionWords {
     let session = SessionId(call.param("sessionId").unwrap_or_default().to_owned());
     let words = text(&body, "words")?.to_owned();
     let files = files_named(&body)?;
+    let answers = answers_named(&body)?;
+    let now = now_named(&body)?;
 
-    Ok(match backend(&call)?.push(&session, &words, &files).await {
+    Ok(match backend(&call)?.push(&session, &words, &files, &answers, now).await {
       Ok(said) => answer(StatusCode::CREATED, json!({ "words": words, "said": said_word(said) })),
       Err(fault) => faulted(fault),
     })
@@ -1386,6 +1489,25 @@ impl Route for SessionWords {
 
 crate::moved!(SessionWords);
 
+/// The words pushed into a session's run that its program has not read.
+pub struct SessionWordsUnread;
+
+impl Route for SessionWordsUnread {
+  const METHOD: Method = Method::GET;
+  const PATH: &'static str = "/sessions/{sessionId}/words";
+
+  async fn answer(&self, call: Call) -> Result<Response, Refused> {
+    let session = SessionId(call.param("sessionId").unwrap_or_default().to_owned());
+
+    Ok(match backend(&call)?.unread(&session).await {
+      Ok(said) => answer(StatusCode::OK, json!({ "run": said.run, "unread": said.messages })),
+      Err(fault) => faulted(fault),
+    })
+  }
+}
+
+crate::moved!(SessionWordsUnread);
+
 // The files pushed words hand over, as a send's context names them (docs/api.md, 「sessions」): none where the body
 // names none.
 fn files_named(body: &Value) -> Result<Vec<String>, Refused> {
@@ -1393,6 +1515,23 @@ fn files_named(body: &Value) -> Result<Vec<String>, Refused> {
     None | Some(Value::Null) => Ok(vec![]),
     Some(files) => serde_json::from_value(files.clone())
       .map_err(|_| bad("files, when named, is a list of paths").with_field("files")),
+  }
+}
+
+// The numbers of the room messages pushed words carry: none where the body names none.
+fn answers_named(body: &Value) -> Result<Vec<i64>, Refused> {
+  match body.get("answers") {
+    None | Some(Value::Null) => Ok(vec![]),
+    Some(answers) => serde_json::from_value(answers.clone())
+      .map_err(|_| bad("answers, when named, is a list of message numbers").with_field("answers")),
+  }
+}
+
+// Whether the working program is to read pushed words at once: not where the body says nothing of it.
+fn now_named(body: &Value) -> Result<bool, Refused> {
+  match body.get("now") {
+    None | Some(Value::Null) => Ok(false),
+    Some(now) => now.as_bool().ok_or_else(|| bad("now, when named, is true or false").with_field("now")),
   }
 }
 

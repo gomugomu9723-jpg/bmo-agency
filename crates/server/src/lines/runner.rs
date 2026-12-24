@@ -1,8 +1,7 @@
 //! The runner lines a thrown-away session goes out on with the instructions its caller hands in whole
 //! (docs/launch-lines.md, 「Search runner」, 「Browse runner」, 「Plain runner」; docs/api.md, 「sessions」):
 //! those instructions in place of the CLI's own prompt, behind the platform's harness opening where the line
-//! opens on it, written where the line hands them over; the line's standing MCP configuration, written where
-//! nothing has written it; the tools it allows; the model, effort and tier the send's mapping names and the
+//! opens on it, written where the line hands them over; the line's standing MCP configuration; the tools it allows; the model, effort and tier the send's mapping names and the
 //! line's agent's own thinking; and the directory it is deployed to. Each runner answers for what is its own:
 //! the tools it is allowed and its configuration. The pieces of its system prompt and whether its program keeps
 //! its own commands are the line's carries (docs/launch-lines.md, 「What a line carries」).
@@ -27,6 +26,9 @@ pub const PROVIDER: &str = "claude-code";
 // A hosted tool the namespaces do not show is reached with `bmo use`.
 const WEB_TOOLS: &str = "mcp__bmo,mcp__web,mcp__eye,mcp__research";
 
+/// Claude Code's own tool that opens a subagent.
+const SUBAGENT_TOOL: &str = "Agent";
+
 /// One runner line: the line, the work key and the agent it is all at once.
 pub trait Runner: Sync {
   fn name(&self) -> &'static str;
@@ -34,7 +36,7 @@ pub trait Runner: Sync {
   /// What it is allowed of the servers it is handed.
   fn tools_allowed(&self) -> &'static str;
 
-  /// Its standing MCP configuration, written where nothing has written it.
+  /// Its standing MCP configuration, written where the line reads it.
   fn mcp_config(&self, ground: &Ground, trees: &Trees) -> Result<PathBuf, Refusal>;
 }
 
@@ -58,6 +60,8 @@ pub struct RunnerRun {
   pub mcp_config: PathBuf,
   pub tools_allowed: &'static str,
   pub host_commands: bool,
+  /// Whether the run is shown the subagent tool for the types its line keeps.
+  pub delegates: bool,
   pub thinking: bool,
   /// The most its thinking may spend, where its road names a budget; none for the program's own.
   pub thinking_budget: Option<i64>,
@@ -91,53 +95,15 @@ pub fn servers_on(port: u16, namespaces: &[&str]) -> Ordered {
   Ordered::map(namespaces.iter().copied().map(|namespace| (namespace, server_on(port, namespace))))
 }
 
-// A configuration written where the line reads it when nothing has, and left as it stands otherwise: two
-// trees writing one file would move the line's prefix back and forth between them.
+// A configuration written where the line reads it, wherever the file does not hold it already.
 pub(crate) fn handed_config(
   path: PathBuf,
   compose: impl FnOnce() -> Result<Ordered, Refusal>,
 ) -> Result<PathBuf, Refusal> {
-  let composed = compose()?;
+  let text = format!("{}\n", Ordered::map([("mcpServers", compose()?)]).pretty());
 
-  if !path.exists() {
-    publish_text(&path, &Ordered::map([("mcpServers", composed)]).pretty())?;
-
-    return Ok(path);
-  }
-
-  // A server the line has taken up since the file was written is added to it; the toolbook a line is no
-  // longer handed is taken out; the servers standing there, and anything else the file holds, are left as
-  // they are.
-  let mut held: Ordered = serde_json::from_str(
-    &std::fs::read_to_string(&path).map_err(|why| fault(format!("{}: {why}", path.display())))?,
-  )
-  .map_err(|why| fault(format!("{}: {why}", path.display())))?;
-  let Some(servers) = held
-    .entries_mut()
-    .and_then(|top| top.get_mut("mcpServers"))
-    .and_then(Ordered::entries_mut)
-  else {
-    return Ok(path);
-  };
-  let mut changed = false;
-
-  if !composed
-    .entries()
-    .is_some_and(|entries| entries.contains_key(harness_providers::toolbook::SERVER))
-    && servers.shift_remove(harness_providers::toolbook::SERVER).is_some()
-  {
-    changed = true;
-  }
-
-  for (name, server) in composed.entries().into_iter().flatten() {
-    if !servers.contains_key(name) {
-      servers.insert(name.clone(), server.clone());
-      changed = true;
-    }
-  }
-
-  if changed {
-    publish_text(&path, &held.pretty())?;
+  if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+    publish_text(&path, &text)?;
   }
 
   Ok(path)
@@ -312,6 +278,9 @@ pub async fn given_run(
     None => None,
   };
   let named: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+  let cwd = trees.agents.join(name);
+
+  std::fs::create_dir_all(&cwd).map_err(|why| fault(format!("{}: {why}", cwd.display())))?;
 
   Ok(RunnerRun {
     line: name,
@@ -322,9 +291,10 @@ pub async fn given_run(
     mcp_config,
     tools_allowed: runner.tools_allowed(),
     host_commands: carries.slash_commands,
+    delegates: false,
     thinking: reasoning_of(ground, name).await?.thinking.unwrap_or(true),
     thinking_budget: None,
-    cwd: trees.agents.join(name),
+    cwd,
     advisor,
   })
 }
@@ -348,6 +318,20 @@ pub fn given_prompt(trees: &Trees, pieces: &[String], instructions: &str) -> Res
 impl RunnerRun {
   /// The run as Claude Code's words for it, opening the session named.
   pub fn args(&self, session: &str) -> Result<Vec<String>, Refusal> {
+    let mut shown = "";
+    let mut allowed = self.tools_allowed.to_owned();
+    let mut denied = String::new();
+
+    if self.delegates {
+      shown = SUBAGENT_TOOL;
+
+      for kind in &RUN_LINES.carries(self.line).subagents {
+        allowed.push_str(&format!(",{SUBAGENT_TOOL}({kind})"));
+      }
+
+      denied = super::claude::line_denied(self.line);
+    }
+
     super::claude::apart_args(
       &super::claude::ApartRun {
         line: self.line,
@@ -355,8 +339,9 @@ impl RunnerRun {
         effort: &self.effort,
         system_prompt: Some(&self.system_prompt),
         mcp_config: Some(&self.mcp_config),
-        tools_shown: "",
-        tools_allowed: self.tools_allowed,
+        tools_shown: shown,
+        tools_allowed: &allowed,
+        tools_denied: &denied,
         host_commands: self.host_commands,
         advisor: self.advisor.as_deref(),
       },

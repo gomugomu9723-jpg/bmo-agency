@@ -8,7 +8,7 @@ What each prompt shape composes inside its role is `docs/agent-documents.md` (th
 
 ## The order
 
-- **Six layers, each whole.** On the pieces shape they stand in this order, and on the window shape the persona
+- **Seven layers, each whole.** On the pieces shape they stand in this order, and on the window shape the persona
   stands second, right after the harness, so who the supervisor is and how it talks opens everything it is told:
   1. **the harness** — the base prompt the supervisor chooses, else the platform's harness opening, else none
      on a program whose own prompt is its harness (`docs/base-prompts.md`);
@@ -22,7 +22,9 @@ What each prompt shape composes inside its role is `docs/agent-documents.md` (th
      `prompts/rules/self-preservation.md`, which binds every agent;
   5. **the person's instructions** — what the person the supervisor serves asks of their own agents, where their
      organisation lets them give any (「The person's instructions」 below);
-  6. **the persona** — the supervisor's own, unless the delegation chain chose none for the person it serves
+  6. **the project's instructions** — what a room's settings add for the sessions answering in it
+     (「A project's instructions」 below);
+  7. **the persona** — the supervisor's own, unless the delegation chain chose none for the person it serves
      (「The persona's choice」 below); its header says the rules it opens before stand over it.
 - **What comes from whom.** The harness and the platform's rules are the platform's, the organisation's
   instructions are supplied down the delegation chain from the company to each unit, the role is the preset every
@@ -68,7 +70,8 @@ What each prompt shape composes inside its role is `docs/agent-documents.md` (th
 - **The worker line carries `environment.md` and `preservation.md` on every run of the platform's own,** after
   the rule against destroying the system, since its standing rules are the platform's own work
   (`docs/launch-lines.md`): a run of no seat, or seated on an agent of no account. A run seated on an agent of any
-  account, a platform administrator's among them, or of a unit carries `own-node.md` in their place.
+  account, a platform administrator's among them, or of a unit carries `own-node.md` in their place, except a job in a repository's checkout, which
+  carries neither: its work stands in the checkout and the rules for changing things (`change-rules.md`).
 
 ## What every agent is told
 
@@ -124,6 +127,13 @@ What each prompt shape composes inside its role is `docs/agent-documents.md` (th
 - **Never in place of the organisation's:** the organisation's instructions stand before the role whatever the person
   writes, and nothing of the person's removes or edits them.
 
+## A project's instructions
+
+- **A session answering in a room is given what the room's settings add** (`docs/supervisors.md`, 「A room's own
+  settings」), after the person's own instructions, under the header and end line the policy holds. Every other
+  session is composed without it.
+- **Where the organisation withholds the person's own instructions,** the project's are withheld with them.
+
 ## A role's agents of an account
 
 - **A run seated on a role's agent of an account** (`docs/role-agents.md`, 「What a run reads off its agent」) on the
@@ -148,8 +158,8 @@ What each prompt shape composes inside its role is `docs/agent-documents.md` (th
 
 ## The installed pieces
 
-- **An item installed from the store can leave an instruction with a person.** Its piece stands in this store while
-  their copy of the item stands, and is composed after the person's own words in their instruction layer, in the
+- **A plugin installed from the store can leave instructions with a person,** one of each persona or system prompt
+  it holds. A piece stands in this store while their copy of the plugin stands, and is composed after the person's own words in their instruction layer, in the
   order of the items' keys. A head's turning such an item on for a unit installs it for the members under that link,
   so their pieces stand in each of their own layers.
 - **Nothing of a person's own writing is changed by it.** The text they set for themselves is composed as it stands,
@@ -177,7 +187,9 @@ What each prompt shape composes inside its role is `docs/agent-documents.md` (th
   `provider.<code>.withheld-models` list beside it, which withholds the models it names below a link that names
   them — and a person's supply reads say so
   of it, naming the link, rather than leaving the provider out of the reads altogether
-  (`docs/supply.md`, 「A closed provider is read as closed, not as absent」). A `json` kind's value agency judges on its own route, and the console writes it on its chain.
+  (`docs/supply.md`, 「A closed provider is read as closed, not as absent」). It declares one
+  `catalogue.registry.<id>.attached` flag for every registry adapter the build carries too (`docs/person-nodes.md`,
+  「Installing from a registry」). A `json` kind's value agency judges on its own route, and the console writes it on its chain.
 - **Every value is read afresh** as a supervisor's prompt is composed — each send, and each read of its prompt
   on the console — and as a run of an account's role agent starts, with `GET /chain/kinds/{key}/resolve?person=`,
   every kind side by side. A changed answer

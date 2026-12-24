@@ -24,6 +24,10 @@ claude_retries = 3
 # LiteLLM's own shutdown can hang on its remaining work, and a child that never ended would hold the launcher's
 # stop, or the place of the child that took over its table, forever (docs/own-llm.md, 「The gateway」).
 stop_seconds = 10
+# How long a stop lets the requests in hand go on before the rest are let go of, in seconds: a restart must end
+# the old launcher within a finite span, since systemd starts the next one only once it has ended
+# (docs/own-llm.md, 「The gateway」).
+drain_seconds = 30
 # How many upstream HTTP connections LiteLLM's child may hold open across every engine at once, and to any one
 # engine, and how long an idle connection is kept before it closes (docs/own-llm.md, 「The gateway」): LiteLLM's
 # own defaults leave up to 1000 across hosts and 500 to one host for 120 seconds, so a burst of requests opens
@@ -31,3 +35,8 @@ stop_seconds = 10
 upstream_connections = 256
 upstream_connections_per_host = 64
 upstream_keepalive_seconds = 5
+# The sentence a request naming a person's own member or registration is refused with when it carries a key that does
+# not answer that account (docs/own-llm.md, 「The gateway」). The job pipeline reads it too: a send that ends on it has
+# lost the supply choice agency was told, rather than met a credential its provider refused, so the two read the one
+# sentence here (docs/supply.md, 「Running out mid-send」).
+own_key_only = "This model is an account's own and answers only that account's call key."

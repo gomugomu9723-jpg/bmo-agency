@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use axum::http::StatusCode;
 use bmo_agency_client::{AttachmentBuiltIn, AttachmentBuiltInSet, AttachmentBuiltIns};
 use policy::run_lines::RUN_LINES;
+use sea_orm::ConnectionTrait;
 use serde::Deserialize;
 use store::{one, run};
 
@@ -24,31 +25,46 @@ const TOOLS_POINT: &str = "tools";
 /// One built-in extension as the tool host's record gives it, the fields read here alone.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Extension {
-  name: String,
+pub(crate) struct Extension {
+  pub(crate) name: String,
   #[serde(default)]
-  title: Option<String>,
+  pub(crate) title: Option<String>,
   #[serde(default)]
-  description: Option<String>,
+  pub(crate) description: Option<String>,
   #[serde(default)]
-  titles: BTreeMap<String, String>,
+  pub(crate) titles: BTreeMap<String, String>,
   #[serde(default)]
-  contributes: BTreeMap<String, Vec<String>>,
+  pub(crate) descriptions: BTreeMap<String, String>,
+  #[serde(default)]
+  pub(crate) repository: Option<String>,
+  #[serde(default)]
+  pub(crate) contributes: BTreeMap<String, Vec<String>>,
+  /// What the tool host tells of each item it contributes, by point and name.
+  #[serde(default)]
+  pub(crate) about: BTreeMap<String, BTreeMap<String, String>>,
+  #[serde(default)]
+  pub(crate) publisher: Option<String>,
+}
+
+/// The built-in extensions as the tool host records them, or why they were not read.
+pub(crate) async fn extensions(ground: &Ground) -> Result<Vec<Extension>, String> {
+  let said = crate::personal_apps::pocket(ground, &["extension", "list"])
+    .await
+    .map_err(|why| format!("the built-in extensions were not read: {why:?}"))?;
+
+  serde_json::from_str(&said)
+    .map_err(|why| format!("the tool host's record of the built-in extensions does not read: {why}"))
 }
 
 /// The built-in extensions that contribute tools, each a set of MCP tools a holder may be held off, in the tool
 /// host's order; none where its record cannot be read, which the log says.
 pub async fn tool_sets(ground: &Ground) -> Vec<AttachmentBuiltIn> {
-  let said = match crate::personal_apps::pocket(ground, &["extension", "list"]).await {
-    Ok(said) => said,
+  let extensions = match extensions(ground).await {
+    Ok(extensions) => extensions,
     Err(why) => {
-      eprintln!("agency: the built-in extensions were not read: {why:?}");
+      eprintln!("agency: {why}");
       return Vec::new();
     }
-  };
-  let Ok(extensions) = serde_json::from_str::<Vec<Extension>>(&said) else {
-    eprintln!("agency: the tool host's record of the built-in extensions does not read");
-    return Vec::new();
   };
 
   extensions
@@ -64,10 +80,16 @@ pub async fn tool_sets(ground: &Ground) -> Vec<AttachmentBuiltIn> {
     .collect()
 }
 
-/// The skills a role hands an agent that names none of its own: the role's list where it names one, else every skill
-/// of the plugin its runs are handed.
-pub async fn role_skills(ground: &Ground, role: &str) -> Result<Vec<String>, Refused> {
-  let named = crate::agent_roles::named(&ground.db, role).await?.and_then(|held| held.skills);
+/// The skills a role hands this account's agent that names none of its own: the list the account lays over the role,
+/// else the role's where it names one, else every skill of the plugin its runs are handed.
+pub async fn role_skills(
+  ground: &Ground,
+  role: &str,
+  account: Option<i64>,
+) -> Result<Vec<String>, Refused> {
+  let named = crate::agent_roles::named(&ground.db, role)
+    .await?
+    .and_then(|held| held.skills_for(account).map(<[String]>::to_vec));
 
   Ok(named.unwrap_or_else(|| {
     agent_plugin::held_in(&crate::lines::worker::role_plugin(&Trees::of(ground), Some(role)))
@@ -78,8 +100,7 @@ pub async fn role_skills(ground: &Ground, role: &str) -> Result<Vec<String>, Ref
 fn skill_item(folder: Option<std::path::PathBuf>, name: &str, on: bool) -> AttachmentBuiltIn {
   let description = folder
     .and_then(|folder| std::fs::read_to_string(folder.join(crate::skills::SKILL_FILE)).ok())
-    .and_then(|text| crate::skills::front_matter(&text).ok())
-    .map(|front| front.description);
+    .and_then(|text| crate::skills::shown_description(&text));
 
   AttachmentBuiltIn {
     name: name.to_owned(),
@@ -115,7 +136,7 @@ pub async fn of_agent(
   if carries.takes_role_skills() {
     let trees = Trees::of(ground);
     let base = crate::lines::worker::role_plugin(&trees, Some(&agent.role));
-    let handed = role_skills(ground, &agent.role).await?;
+    let handed = role_skills(ground, &agent.role, agent.owner_account).await?;
     let uses = agent.skills.clone().unwrap_or_else(|| handed.clone());
     let mut names = handed;
 
@@ -139,7 +160,10 @@ pub async fn of_agent(
 }
 
 // The built-ins a supervisor is held off: its skills and its tool sets.
-async fn supervisor_off(ground: &Ground, supervisor: &str) -> Result<(Vec<String>, Vec<String>), Refused> {
+pub(crate) async fn supervisor_off(
+  ground: &Ground,
+  supervisor: &str,
+) -> Result<(Vec<String>, Vec<String>), Refused> {
   let row = one(
     &ground.db,
     r#"SELECT "skills_off", "mcp_off" FROM "supervisors" WHERE "name" = $1"#,
@@ -164,8 +188,19 @@ pub async fn of_supervisor(
   supervisor: &str,
   sets: &[AttachmentBuiltIn],
 ) -> Result<AttachmentBuiltIns, Refused> {
-  let carries = RUN_LINES.carries(SUPERVISOR_LINE);
   let (skills_off, mcp_off) = supervisor_off(ground, supervisor).await?;
+
+  Ok(handed_to_supervisors(ground, sets, &skills_off, &mcp_off))
+}
+
+/// What a supervisor held off these skills and tool sets is handed.
+pub fn handed_to_supervisors(
+  ground: &Ground,
+  sets: &[AttachmentBuiltIn],
+  skills_off: &[String],
+  mcp_off: &[String],
+) -> AttachmentBuiltIns {
+  let carries = RUN_LINES.carries(SUPERVISOR_LINE);
   let mut view = AttachmentBuiltIns::default();
 
   if carries.takes_own_skills() {
@@ -180,10 +215,10 @@ pub async fn of_supervisor(
   }
 
   if carries.takes_line_mcp() {
-    view.mcp = sets_used(sets, &mcp_off);
+    view.mcp = sets_used(sets, mcp_off);
   }
 
-  Ok(view)
+  view
 }
 
 /// The skills of agency's own a supervisor is held off, which its plugin leaves out.
@@ -191,17 +226,12 @@ pub async fn supervisor_skills_off(ground: &Ground, supervisor: &str) -> Result<
   Ok(supervisor_off(ground, supervisor).await?.0)
 }
 
-/// Whether a role agent's built-ins are held by the declaration it is given of: its extensions group fixed.
+/// Whether a role agent's built-ins are held: its extensions group fixed on it.
 pub async fn fixed(ground: &Ground, agent: &RoleAgent) -> Result<bool, Refused> {
-  let Some(from) = agent.declared_from.as_deref() else {
-    return Ok(false);
-  };
-
   Ok(
-    role_agents::named(&ground.db, from)
+    !crate::organisation::declared::held_fixed(ground, agent, &[Group::Extensions])
       .await?
-      .filter(|row| row.declared)
-      .is_some_and(|declaration| declaration.fixed_groups().contains(&Group::Extensions)),
+      .is_empty(),
   )
 }
 
@@ -229,7 +259,7 @@ pub async fn mcp_held_off(ground: &Ground, holder: Option<&Holder>) -> Result<Ve
 
 // The names a holder is held off once it uses `asked` of those it is handed: those it is handed and does not use,
 // and those it was held off that it is not handed now, kept as they stood.
-fn held_off(handed: &[AttachmentBuiltIn], asked: &[String], before: &[String]) -> Vec<String> {
+pub(crate) fn held_off(handed: &[AttachmentBuiltIn], asked: &[String], before: &[String]) -> Vec<String> {
   let handed_names: BTreeSet<&String> = handed.iter().map(|item| &item.name).collect();
 
   before
@@ -277,9 +307,10 @@ pub async fn set_agent(
   judged(&handed, asked, &agent.name)?;
 
   let before = (agent.skills.clone(), agent.mcp_off.clone());
+  let held = agent.clone();
 
   if !handed.skills.is_empty() {
-    let role = role_skills(ground, &agent.role).await?;
+    let role = role_skills(ground, &agent.role, agent.owner_account).await?;
     let uses: Vec<String> = handed
       .skills
       .iter()
@@ -298,6 +329,7 @@ pub async fn set_agent(
   }
 
   crate::organisation::declared::fixed_guard(ground, &agent, &[Group::Extensions]).await?;
+  agent.hold_changes(&held);
   role_agents::write(&ground.db, &agent).await?;
 
   Ok(agent)
@@ -315,17 +347,29 @@ pub async fn set_supervisor(
   judged(&handed, asked, supervisor)?;
 
   let (skills_before, mcp_before) = supervisor_off(ground, supervisor).await?;
+  write_off(
+    &ground.db,
+    supervisor,
+    held_off(&handed.skills, &asked.skills, &skills_before),
+    held_off(&handed.mcp, &asked.mcp, &mcp_before),
+  )
+  .await
+}
+
+/// The skills and tool sets a supervisor is held off, written.
+pub async fn write_off<C: ConnectionTrait>(
+  db: &C,
+  supervisor: &str,
+  skills: Vec<String>,
+  mcp: Vec<String>,
+) -> Result<(), Refused> {
   let kept =
     |list: Vec<String>| (!list.is_empty()).then(|| serde_json::to_string(&list).unwrap_or_default());
 
   run(
-    &ground.db,
+    db,
     r#"UPDATE "supervisors" SET "skills_off" = $2, "mcp_off" = $3 WHERE "name" = $1"#,
-    vec![
-      supervisor.into(),
-      kept(held_off(&handed.skills, &asked.skills, &skills_before)).into(),
-      kept(held_off(&handed.mcp, &asked.mcp, &mcp_before)).into(),
-    ],
+    vec![supervisor.into(), kept(skills).into(), kept(mcp).into()],
   )
   .await?;
 

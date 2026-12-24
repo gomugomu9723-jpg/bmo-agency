@@ -106,6 +106,40 @@ async fn a_finished_notice_is_told_once_to_the_room_its_work_was_launched_in() {
   assert!(std::fs::read_to_string(kept_file(&place)).unwrap().contains("a60"));
 }
 
+/// an MCP tool moved to the background is told once by its end, its notice naming no output file
+#[tokio::test]
+async fn an_mcp_tool_s_end_is_told_once_without_an_output_file() {
+  let scratch = Scratch::new().await;
+  let (peers, vars) = stand().await;
+  let data = tempfile::tempdir().unwrap();
+  let notice = task_notice(
+    "<task-notification>\n<task-id>k1</task-id>\n<status>completed</status>\n<result>done</result>\n\
+     </task-notification>",
+  )
+  .unwrap();
+
+  place_with(
+    data.path(),
+    1_000,
+    &[
+      launched("k1", "MCP task", Some("-500"), 2_000),
+      BackgroundLine::Notice { at: 3_000, notice },
+    ],
+  );
+  let mut watch = Watch::default();
+
+  pass(scratch.db(), &vars, &Bus::default(), data.path(), &mut watch).await;
+  pass(scratch.db(), &vars, &Bus::default(), data.path(), &mut watch).await;
+
+  let told = peers.lock().unwrap().instructed();
+
+  assert_eq!(told.len(), 1, "told once: {told:?}");
+  assert_eq!(
+    order(&told[0]),
+    "background k1 completed: \"the work of k1\"; its result came with the program's own notice"
+  );
+}
+
 /// a task whose program was stood afresh after it was launched is told once as lost, one a stop ended is told as
 /// stopped, and a task with no room, or one still running under the program that launched it, is told nowhere
 #[tokio::test]
@@ -327,4 +361,53 @@ async fn work_a_later_stop_left_out_is_settled_as_gone_and_told_to_no_room() {
   let left: Vec<String> = running_work(data.path(), None).into_iter().map(|work| work.task).collect();
 
   assert_eq!(left, ["b92"]);
+}
+
+/// a running subagent's record is read through once, and each pass after it takes only what was written since
+#[tokio::test]
+async fn a_running_subagent_s_record_is_read_once_and_then_what_it_gains() {
+  let scratch = Scratch::new().await;
+  let (_peers, vars) = stand().await;
+  let data = tempfile::tempdir().unwrap();
+  let session = data.path().join("session.jsonl");
+  let record = data.path().join("session").join("subagents").join("agent-a90.jsonl");
+  let line = json!({ "type": "assistant", "timestamp": "2026-01-01T00:00:00Z",
+    "message": { "id": "m", "content": [{ "type": "text", "text": "x".repeat(4_000) }] } })
+  .to_string()
+    + "\n";
+
+  std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+  std::fs::write(&record, line.repeat(1_000)).unwrap();
+
+  let mut task = launched("a90", "subagent", Some("-500"), 2_000);
+
+  if let BackgroundLine::Launched(launch) = &mut task {
+    launch.transcript = Some(session.to_string_lossy().into_owned());
+  }
+
+  place_with(data.path(), 1_000, &[task]);
+
+  let mut watch = Watch::default();
+  let read = || {
+    let io = std::fs::read_to_string("/proc/thread-self/io").unwrap();
+
+    io.lines()
+      .find_map(|line| line.strip_prefix("rchar: "))
+      .unwrap()
+      .parse::<u64>()
+      .unwrap()
+  };
+
+  pass(scratch.db(), &vars, &Bus::default(), data.path(), &mut watch).await;
+
+  let size = std::fs::metadata(&record).unwrap().len();
+  let before = read();
+
+  for _ in 0..10 {
+    pass(scratch.db(), &vars, &Bus::default(), data.path(), &mut watch).await;
+  }
+
+  let after = read() - before;
+
+  assert!(after < size, "ten passes read {after} bytes of a record of {size} that did not grow");
 }

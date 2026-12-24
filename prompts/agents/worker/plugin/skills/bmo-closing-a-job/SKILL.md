@@ -10,7 +10,8 @@ description: "How a job ends: the design sweep of a screen it changed, the commi
 ## A screen the job changed
 
 Where the job changed a screen, load `bmo-ux-design-rules` again at the end, sweep each screen you touched on
-the running screen, fix what the sweep finds in the same pass, and write the sweep under Checked.
+the running screen, fix what the sweep finds in the same pass, and write the sweep under Checked. The sweep is
+one look at a wide width and a phone's width and leaves no test; the design rules say the rest.
 
 ## Closing the change
 
@@ -30,22 +31,34 @@ the running screen, fix what the sweep finds in the same pass, and write the swe
 - A stage the plan marks as live is handed to you once the commits are live; a check that needs the live
   system and has no such stage is named under what you did not confirm.
 
+## Saying the work is done
+
+- Once nothing of a send's work is left but what comes after it, run `bmo job done` as the send's words say.
+- Work left that you can do yourself is done first. Work left that only the supervisor's decision unblocks is said
+  with `bmo job done --blocked '<what blocks it and the answer needed>'`, after committing what you did: the
+  question goes to the supervisor, the job waits, and the answer comes back to this session. It is not a sending
+  back.
+- Anything else left leaves the word unsaid, and the report says what and why.
+
 ## Marking the item
 
 - Done only once its work is finished and its tests passed:
   `bmo todo --done <id> --report '<how the work was done>' --unfinished '<what it left behind>'`.
 - An item the owner wound down or stopped (its added words open with [멈춤 요청]; it reads 재개 대기 or 중지) is
-  never closed: `bmo todo --stop-here <id> --report '<what is finished and where the next run picks up>'`.
-- Told in words to stop short: `bmo todo --stop-here <id> --why '<reason>' [--after <item> | --after-deploy
-  <item or commit>] --report '<…>'`. A work order's further work is a step of the same order:
-  `bmo work-order --todo <id> --add '<title>' --instruction '<instruction>'`. A job never takes a hold off.
-- `--report` is the same account as your answer, in its language and whole; `--unfinished` is in that language
-  too, `--why` is English, and the strand marks below stay as written.
+  never closed: `bmo job stop-here <id> --report '<what is finished and where the next run picks up>'`.
+- Told in words to stop short: `bmo job stop-here <id> --report '<…>'`, the reason for stopping written in that
+  report, in its language. It moves no state; holding the item is the supervisor's. A work order's further work is
+  a step of the same order: `bmo work-order --todo <id> --add '<title>' --instruction '<instruction>'`. A job
+  never takes a hold off.
+- `--report` is the same account as your answer, in its language and whole, the reason for stopping included;
+  `--unfinished` is in that language too, and the strand marks below stay as written.
 
 ## What a 미결 may carry
 
 - `--unfinished` is only for what this job's hands could not reach. Closing without it is the ordinary ending;
   it is never a record of what you did not do or a check you did not make.
+- A strand that only the supervisor's decision unblocks, without which the step is not done, is not left for the
+  report: say it with `bmo job done --blocked` («Saying the work is done»).
 - Number the strands, one to a line, each opened with `감독자 몫:` (host work no repository's service owns — a
   machine or OS setting, a mount, a backup, the router — with its exact steps, which the supervisor does) or
   `요청자 몫:` (the one thing only the person who asked holds, from the trailer's list). A strand with neither
@@ -73,8 +86,9 @@ the running screen, fix what the sweep finds in the same pass, and write the swe
 - Verifying your work is yours: check it here by the browser, the shell, a script or a real run, never by
   asking the owner to press or look. A real send goes only into the room the item names, and carries only
   what the job made for the check.
-- A screen is checked by values read off it — its accessibility snapshot and measurements in the page — never
-  by reading a screenshot. Where a picture is wanted, take the checkout's bounded shot at the needed width.
+- A screen is checked in that same look, not a second round, by values read off it — its accessibility snapshot
+  and measurements in the page — never by reading a screenshot. Where a picture is wanted, take the checkout's
+  bounded shot at the needed width.
 - Nothing a check could settle is reported unchecked: sudo, a package, a documented login, the real path, the
   code, the maker's issues all count. Only what no job can reach now is named, with why.
 - Measuring, tuning or researching what the lab runs follows `bmo-tools-researching-and-benching` from its

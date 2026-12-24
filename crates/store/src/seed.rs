@@ -31,6 +31,22 @@ pub struct Seeds {
   pub base_prompts: Vec<BasePromptSeed>,
   /// The roles, each given once by its name, in the order a screen lists them.
   pub roles: Vec<RoleSeed>,
+  /// The checks run when a coder says the work is done, each given once by its name.
+  pub work_checks: Vec<WorkCheckSeed>,
+  /// The providers' peak hours, each given once by its name.
+  pub peak_hours: Vec<PeakHoursSeed>,
+}
+
+/// One window of a provider's peak hours a store is given once by its name (docs/store.md, 「Its seeds」).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeakHoursSeed {
+  pub name: String,
+  pub provider: String,
+  /// ISO weekdays the window starts on, 1 Monday to 7 Sunday.
+  pub days: Vec<u8>,
+  pub starts: String,
+  pub ends: String,
+  pub timezone: String,
 }
 
 /// One role a store is given once by its name (docs/agent-roles.md, 「The roles the policy seeds」): its
@@ -63,6 +79,19 @@ pub struct BasePromptSeed {
   pub label: String,
   pub text: String,
   pub agents: Vec<String>,
+}
+
+/// One check a store is given once by its name (docs/store.md, 「Its seeds」).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkCheckSeed {
+  pub name: String,
+  pub label: String,
+  pub command: String,
+  pub words: String,
+  pub repositories: Vec<String>,
+  pub once: bool,
+  pub enabled: bool,
+  pub timeout_seconds: i64,
 }
 
 /// The one account a store holding none is given: the login the machine already has.
@@ -115,6 +144,12 @@ pub async fn settle(db: &DatabaseConnection, seeds: &Seeds) -> Result<(), Fault>
   }
   for prompt in &seeds.base_prompts {
     base_prompt_seed(&writing, prompt, now).await?;
+  }
+  for check in &seeds.work_checks {
+    work_check_seed(&writing, check, now * 1000).await?;
+  }
+  for window in &seeds.peak_hours {
+    peak_hours_seed(&writing, window, now * 1000).await?;
   }
   for (place, role) in seeds.roles.iter().enumerate() {
     role_seed(&writing, role, place as i64, now * 1000).await?;
@@ -286,6 +321,89 @@ async fn base_prompt_seed<C: ConnectionTrait>(
     )
     .await?;
   }
+
+  Ok(())
+}
+
+// A check is given once by its name, recorded as given, so one the owner removes stays removed and one the owner
+// changed stands as it is.
+async fn work_check_seed<C: ConnectionTrait>(
+  db: &C,
+  check: &WorkCheckSeed,
+  at_ms: i64,
+) -> Result<(), Fault> {
+  let given = run(
+    db,
+    r#"INSERT INTO "work_check_seeded" ("name") VALUES ($1) ON CONFLICT DO NOTHING"#,
+    vec![check.name.clone().into()],
+  )
+  .await?;
+
+  if given == 0 {
+    return Ok(());
+  }
+
+  let repositories =
+    serde_json::to_string(&check.repositories).map_err(|error| Fault::new(error.to_string()))?;
+
+  run(
+    db,
+    r#"INSERT INTO "work_checks"
+         ("name", "label", "command", "words", "repositories", "once", "enabled", "timeout_seconds", "updated_at")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING"#,
+    vec![
+      check.name.clone().into(),
+      check.label.clone().into(),
+      check.command.clone().into(),
+      check.words.clone().into(),
+      repositories.into(),
+      check.once.into(),
+      check.enabled.into(),
+      check.timeout_seconds.into(),
+      at_ms.into(),
+    ],
+  )
+  .await?;
+
+  Ok(())
+}
+
+// A window is given once by its name, recorded as given, so one the owner removes stays removed and one the owner
+// changed stands as it is.
+async fn peak_hours_seed<C: ConnectionTrait>(
+  db: &C,
+  window: &PeakHoursSeed,
+  at_ms: i64,
+) -> Result<(), Fault> {
+  let given = run(
+    db,
+    r#"INSERT INTO "provider_peak_seeded" ("name") VALUES ($1) ON CONFLICT DO NOTHING"#,
+    vec![window.name.clone().into()],
+  )
+  .await?;
+
+  if given == 0 {
+    return Ok(());
+  }
+
+  let days = serde_json::to_string(&window.days).map_err(|error| Fault::new(error.to_string()))?;
+
+  run(
+    db,
+    r#"WITH "added" AS (
+         INSERT INTO "rest_windows" ("days", "starts", "ends", "timezone", "updated_at")
+         VALUES ($2, $3, $4, $5, $6) RETURNING "id")
+       INSERT INTO "rest_window_providers" ("window_id", "provider") SELECT "id", $1 FROM "added""#,
+    vec![
+      window.provider.clone().into(),
+      days.into(),
+      window.starts.clone().into(),
+      window.ends.clone().into(),
+      window.timezone.clone().into(),
+      at_ms.into(),
+    ],
+  )
+  .await?;
 
   Ok(())
 }

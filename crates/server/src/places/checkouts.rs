@@ -51,6 +51,17 @@ impl Installers {
   }
 }
 
+// A folder that lost its worktree registration cleared, off the async threads.
+pub(super) async fn clear_disconnected(worker: &str, cwd: &str, base_cwd: &str) -> Result<(), String> {
+  let (cwd, base_cwd) = (cwd.to_owned(), base_cwd.to_owned());
+
+  tokio::task::spawn_blocking(move || super::job_trees::clear_disconnected(&cwd, &base_cwd))
+    .await
+    .map_err(|why| why.to_string())
+    .and_then(|cleared| cleared)
+    .map_err(|why| format!("{worker}: {why}"))
+}
+
 // The row of a support checkout on this machine and the name of its base; none for any other.
 async fn support_row(ground: &Ground, worker: &str) -> Result<Option<(AgentRow, String)>, String> {
   let Some(row) = AgentRow::checkout_named(&ground.db, worker).await.map_err(|refused| refused.detail)?
@@ -73,9 +84,10 @@ async fn support_row(ground: &Ground, worker: &str) -> Result<Option<(AgentRow, 
 /// A support checkout made where it is missing, before its program is stood: a worktree detached at its base
 /// checkout's main branch, the submodules first and the repository's own setup after them, or an empty folder
 /// where the base is no git checkout. What an earlier job that has ended left in it is cleared first (「A support
-/// checkout after its job」), and a worktree standing is then brought up to main where nothing in it is open —
-/// no tracked change, and no commit main does not hold — and left as it stands otherwise. A base, an umbrella's
-/// support checkout, which is the umbrella's own folder, and one on a node are left as they are.
+/// checkout after its job」), and a worktree standing detached is then brought up to main where nothing in it is
+/// open — no tracked change, and no commit main does not hold — and left as it stands otherwise, as one standing on
+/// a branch always is. A base, an umbrella's support checkout, which is the umbrella's own folder, and one on a node
+/// are left as they are.
 pub async fn ensure_support_checkout(ground: &Ground, worker: &str) -> Result<(), String> {
   let Some((row, base)) = support_row(ground, worker).await? else { return Ok(()) };
   let Some(cwd) = row.cwd.as_deref().filter(|cwd| !cwd.is_empty()) else { return Ok(()) };
@@ -103,6 +115,8 @@ pub async fn ensure_support_checkout(ground: &Ground, worker: &str) -> Result<()
   // takes, finds it standing when it looks.
   let lock = locks::lock_path(&ground.roots.data, cwd);
   let _held = locks::hold(lock).await.map_err(|why| format!("{worker}: the lock of {cwd}: {why}"))?;
+
+  clear_disconnected(worker, cwd, base_cwd).await?;
 
   // What an ended job left is parked and its folder taken away first; a record made before the folders moved
   // under the data root names its new folder after it, which is where the worktree is made.
@@ -191,10 +205,15 @@ pub async fn put_job_on_branch(ground: &Ground, worker: &str, item: i64) -> Resu
   Ok(())
 }
 
-/// A standing support worktree put on its base's main, detached, and set up again, where nothing in it is open:
-/// no tracked file changed, and its `HEAD` a commit main holds, so no job's work stands only there. One holding
-/// anything open, or already at main, is left as it stands; a setup that fails says why.
+/// A detached support worktree put on its base's main, still detached, and set up again, where nothing in it is
+/// open: no tracked file changed, and its `HEAD` a commit main holds, so no job's work stands only there. One
+/// standing on a branch, holding anything open, or already at main is left as it stands; a setup that fails says why.
 pub fn bring_up(base: &str, cwd: &str, installers: &Installers) -> Result<(), String> {
+  // A job stands on its branch between its stages, and detached there its next commit would be on none.
+  if super::loan_branch::standing_branch(cwd).is_some() {
+    return Ok(());
+  }
+
   let main = main_branch(base);
   let (Ok(head), Ok(tip)) = (git_at(cwd, &["rev-parse", "HEAD"]), git_at(base, &["rev-parse", &main]))
   else {
@@ -234,15 +253,21 @@ fn make_worktree(base: &str, cwd: &str, installers: &Installers) -> Result<(), S
     ));
   }
 
-  git_at(base, &["worktree", "prune"])?;
+  worktree_at(base, &["prune"])?;
 
   let main = main_branch(base);
 
-  git_at(base, &["worktree", "add", "--detach", cwd, &main])
+  worktree_at(base, &["add", "--detach", cwd, &main])
     .map_err(|why| format!("the worktree at {cwd} could not be made from {main}: {why}"))?;
 
   if let Err(why) = set_up(at, installers, true) {
-    let _ = git_at(base, &["worktree", "remove", "--force", cwd]);
+    if let Err(refused) = worktree_at(base, &["remove", "--force", cwd]) {
+      eprintln!("{cwd}: git did not remove it, so its folder is deleted: {refused}");
+
+      if let Err(left) = super::job_trees::discard(cwd, base) {
+        eprintln!("{left}");
+      }
+    }
 
     return Err(why);
   }
@@ -381,13 +406,27 @@ fn setup_script(at: &Path) -> bool {
     .is_some_and(|manifest| manifest["scripts"][WORKTREE_SETUP_SCRIPT].is_string())
 }
 
+/// One `git worktree` command in a checkout, under its repository's worktrees lock.
+pub(super) fn worktree_at(cwd: &str, args: &[&str]) -> Result<String, String> {
+  let lock = locks::worktrees_lock_path(cwd)?;
+  let _held = locks::hold_waiting(&lock).map_err(|why| format!("{}: {why}", lock.display()))?;
+
+  git_at(cwd, &[&["worktree"], args].concat())
+}
+
 // Git in a directory, asked nothing on its terminal and handed no editor: what it printed, or why it
 // failed.
 pub fn git_at(cwd: &str, args: &[&str]) -> Result<String, String> {
+  git_with(cwd, args, &[])
+}
+
+/// `git_at` with these variables set beside its own.
+pub(super) fn git_with(cwd: &str, args: &[&str], env: &[(&str, &Path)]) -> Result<String, String> {
   let done = std::process::Command::new("git")
     .arg("-C")
     .arg(cwd)
     .args(args)
+    .envs(env.iter().copied())
     .env("GIT_EDITOR", "true")
     .env("GIT_TERMINAL_PROMPT", "0")
     .stdin(Stdio::null())
@@ -638,6 +677,15 @@ async fn move_worktree(ground: &Ground, from: &str, to: &str) -> bool {
     return false;
   };
 
+  let _worktrees = match locks::hold_worktrees(Path::new(&main)).await {
+    Ok(held) => held,
+    Err(why) => {
+      eprintln!("{from}: not moved: {why}");
+
+      return false;
+    }
+  };
+
   git(Path::new(&main), &["worktree", "move", from, to]).await.is_some() && Path::new(to).exists()
 }
 
@@ -846,6 +894,8 @@ pub async fn clear_after_job(ground: &Ground, worker: &str) -> Result<(), String
   {
     return Ok(());
   }
+
+  clear_disconnected(worker, &checkout.cwd, &base.cwd).await?;
 
   match left_by_ended_job(ground, worker).await? {
     Some((job, item)) => cleared(ground, &checkout, &base.cwd, job, item).await,

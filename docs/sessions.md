@@ -174,7 +174,7 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
     its record composes, as a review's send does. A program that dies while the server attached to it waits is a death of
     a live send and ends the send failed;
   - **an attached send no job holds is held to the bound of an adopted send** (`policy/resident-run.toml`):
-    its caller went away with the process before, so nobody would ever cut it, and one that has not ended
+    its caller went away with the process before, so nobody would ever cut it, and one that has not answered
     within the bound from its start is interrupted with its surface's own keys and ended failed with the
     bound's reason, its pane closed where it has one of its own. A job's send is held to the job's own
     bound below;
@@ -195,15 +195,15 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
   - a picked-up job's send is held to the same clocks as a live one (`docs/agent-control.md`, 「A run's tool calls are held to a clock」): its calls are read from the record its program writes, a
     call that stops making progress is cut and the failed result handed to the model, a call with no
     process of its own is cut by words put into the send, a stop cuts a blocked call, and a send past
-    its bound is cut with its item marked stopped, so the item's lease is given back and its assignment
+    its bound that has not answered is cut with its item marked stopped, so the item's lease is given back and its assignment
     released; a cancellation of its job's send cuts it at once with the surface's interrupt and hands it
     back stopped without waiting on the record's end, its place and pane ended then, while a picked-up send
     of no job still waits on the record; the send's tool lines are kept in the run's log and the unit's own;
   - a picked-up send listens for words as a live one does, where its provider takes words mid-send: a word
-    offered to its run is typed into the program while it works, and while it rests on background work of the
-    round's own that still goes, and is answered as taken; what its look cannot put in it answers at once as
-    waiting or kept, so words said to a job whose send crossed a restart reach that send and their speaker is
-    never left waiting on its end (`docs/agent-control.md`, 「Words for a running job」);
+    offered to its run, or pushed into the supervisor's or room's session a send of no job runs in, is typed
+    into the program while it works or rests, and is answered as taken; what its look cannot put in it answers
+    at once as waiting or kept, so words said to a job whose send crossed a restart reach that send and their
+    speaker is never left waiting on its end (`docs/agent-control.md`, 「Words for a running job」);
   - a send nothing in its place names is ended failed for its caller, its reason saying it waited for its
     node's link where one is kept beside it; a job's is let go and its job launched
     again from the words its row keeps, since no program took them (`docs/api.md`, 「assignments and
@@ -252,14 +252,16 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
   - **the order:** the ask goes out while agency still names the session and the old program still stands
     in its pane under herdr, before the session is let go and the send's stand replaces it. The send that
     waits for the handoff lends the session to the receiver for as long as the ask stands, so every send
-    the receiver sends for it, the notes the session owes and then the handoff itself, one after another,
-    runs on the very session going away instead of being refused as a second send while the waiting send
-    goes. The waiting send takes the session back once the ask is answered, never between two of the
-    receiver's sends, and a waiting send that ends while a send of the receiver's still goes leaves nothing
-    of itself behind to hold the session busy. The old
+    the receiver marks as the handoff's (`handoff` in its context), the notes the session owes and then the
+    handoff itself, one after another, runs on the very session going away instead of being refused as a
+    second send while the waiting send goes. An unmarked send arriving meanwhile is no part of the handoff:
+    it stands aside and goes to what the replacement leaves, or is refused as busy where one stands already.
+    The sends standing aside take the session back once the ask is answered, never between two of the
+    receiver's sends, and one that ends while a send of the receiver's still goes leaves nothing of itself
+    behind to hold the session busy. The old
     program usually outlives agency's own restart, so a send after a restart that opens a fresh session
     asks as any other does;
-  - **a send of the handoff asks for none:** a send the receiver sends on a session lent to it is the
+  - **a send of the handoff asks for none:** a marked send the receiver sends on a session lent to it is the
     handoff's own, so it never asks for a handoff of its own, whatever it finds of the session; an ask made
     from inside it would wait in the receiver's line behind the very ask it answers;
   - **the road the handoff goes out on:** a send of the handoff goes out on the road the session last
@@ -268,7 +270,8 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
     session. A fresh session on Claude Code never resumes a session another road left, since no Claude
     Code login holds it;
   - **once a minute at most, and never skipped:** an ask for the same session within a minute of the last
-    one (`policy/handoff.toml`, `again_seconds`) waits out the rest of that minute and is then made, so a send that keeps failing does not ask in a loop and no replacement lets a session go without asking.
+    one (`policy/handoff.toml`, `again_seconds`) waits out the rest of that minute and is then made, so a send that keeps failing does not ask in a loop, and the pace lets no session go unasked (a cold one is not
+    asked at all, below).
     While an owed replacement waits so, the send that comes waits for it as for any replacement being made;
   - **the answer:** 200 with the handoff file's path and its byte count where the old session wrote one,
     204 where there was nothing to ask or it wrote nothing; a 409, a handoff already under way, is waited
@@ -301,6 +304,13 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
   「sessions」). The receiver opens that send on its transcript of what the session answered — the room's
   own answers for a room's session — and, where it keeps none, on the word that memory could not be
   recovered, telling the owner once (the receiver's `docs/unified-bmo.md`, 「Replacing the session」).
+- **A session gone cold is not asked.** Where a session is replaced because the documents, a model or a setting
+  changed — an owed replacement, a room's owed handover or a saved setting's reset — and its cache has cooled
+  (「The warm/cold criterion」), waking it would pay its whole context again, so no handoff send runs. The room
+  is told as of any handover, and the state answers both `handoffLost` and `handoffSkipped`, ahead of the send
+  where the replacement waits for one, so the receiver opens the new session on its record and tells no one that
+  memory was lost. A reset a person pressed and a clean reset go as ever, and so does a session whose last
+  answer is not known or whose provider declares no cache lifetime.
 - **A room's session opened because the session it had is gone carries nothing:** there is no session
   left to ask. A room's session cleared by the owner's reset is handed over as any replacement is
   (`docs/supervisors.md`, 「Clearing it」).
@@ -335,8 +345,7 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
 - Where several chats share one session, a changed file is announced to that session once rather
   than once per chat; a room's own document is announced only to that room.
 - A reload that names the agent whose documents moved and the rooms they concern is told only to that
-  agent's sessions in those rooms; the brain names both for its own documents, having worked out which
-  rooms each changed document concerns (`docs/api.md`, 「Sessions」).
+  agent's sessions in those rooms (`docs/api.md`, 「Sessions」).
 - The session stays as it is: no restart, no `--resume` into a fresh session, no break in the
   conversation.
 - **Common system-prompt documents are reloaded without waking chats.** They mark the shared chat
@@ -347,26 +356,22 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
   provider session in its store (`room_sessions`). See `unified-bmo.md`.
 - **Agency names what moved; the consumer holding the rooms tells them.** Agency's reload verb sorts
   the files it is given by their place:
-  - a document that is part of a chat session's system prompt marks every awake conversational
-    agent's prompt as moved (`prompt_changed_at`, one `prefix_moves` row per file), and is not
-    announced: the next send composes the prompt afresh, and a session whose composed prompt differs
+  - a document that is part of a chat session's system prompt is not announced: the next send composes the prompt afresh, and a session whose composed prompt differs
     from the one it was last sent hands itself over (`docs/supervisors.md`, 「A session in each
     room」);
   - a document a chat send carries is neither marked nor announced: the next send carries its text;
-  - every other document is handed to the running server (`POST /documents/reload`), which publishes
-    `documents-moved` with the paths and whether the notice is due at once (`docs/api.md`);
-  - a file under `prompts/rules/` or `prompts/agents/` first has the agents' documents written again
-    by the prompt-composing entry (`docs/agent-documents.md`);
+  - every other document is handed to the running server (`POST /document-moves`), which publishes
+    `document-move.created` with the paths and whether the notice is due at once (`docs/api.md`); the verb
+    fails where the server does not take them;
   - a file a role's prefix is built from is answered with the advice to let the sessions of that
     prefix go, since a run reads its prefix only when a session opens.
 - Which chats a file concerns, the hour a chat is told at most once in, and the gathering of what
   changes within that hour are the consumer's: it holds the rooms, their people and the queued
-  instructions. It hears `documents-moved` and tells only chats that already hold a session — a chat
+  instructions. It hears `document-move.created` and tells only chats that already hold a session — a chat
   without one has no memory to go stale.
-- Who reloads follows from where the document lives. A brain document is runtime data: the brain
-  calls `POST /documents/reload` for its own changes whenever a run succeeds, and work that edits one
-  by hand runs `bmo-agency reload --path <file> [--path <file>...]` afterwards; with `--now` the
-  notice is due at once rather than after the hour.
+- A brain document is runtime data: work that edits one by hand runs
+  `bmo-agency reload --path <file> [--path <file>...]` afterwards; with `--now` the notice is due at once
+  rather than after the hour.
 - A document that ships with the code — a rulebook under `prompts/rules/`, an agent document under
   `prompts/agents/`, or the platform's harness opening `prompts/harness.md`, which is part of the chat
   session's system prompt and of a role's prefix — is read out of the deploy tree: the next send of every
@@ -615,7 +620,8 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
   session has moved off is put to the runner again before anything goes in, since its prompt was composed
   for what that session has read.
 - **A send a job's review asks for continues the job's own session** (`docs/job-review.md`, 「The sends the
-  review asks for」): the session the job's last send answered on, named by the job and resumed whatever its
+  review asks for」), a part of the work directly after another part of the same repository and seat among them
+  (`docs/job-review.md`, 「Parts」): the session the job's last send answered on, named by the job and resumed whatever its
   agent's `sessions` setting and its cache's age, while its record stands and the road and the prefix are the
   ones it was opened on.
 - **What a job's change moved of the prefix is read by the files a session's prefix is built from:** the
@@ -665,9 +671,24 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
     another run, with the handoff instruction (`policy/job-handoff.toml`), and the handoff is noted before
     the send goes on; the send of the review then opens a fresh session with the handoff ahead of what it
     carries;
+  - **a part's session is too full to go on in, or the model refuses a send for its context's size**
+    (`docs/job-review.md`, 「Parts」): the first send of a part leaves the session of the part before it where that
+    session holds more than the policy's `part_room_share` of the room the model's window leaves after its answer
+    ceiling, and a send the model refuses for size leaves the session it went out on. The session is asked for its
+    handoff as above, with the answer room of the ask held to the policy's `answer_tokens` or the model's own
+    ceiling, whichever is less, so a nearly full session can still be asked. Where it cannot be asked, or the send
+    resumed none, the handoff is written from the job's record, said to be `why.context_full`; the send then opens
+    a new session on the handoff ahead of the words it carried;
   - **the job's road stops answering in the middle of a send** and the send goes out again on the next road
     (`docs/cache-fallback.md`): a road that stopped answering cannot be asked, so the handoff is written from
     the job's own record (below), and the send on the next road opens with it ahead of its words;
+  - **a part directly after another part of the same work** (`docs/job-review.md`, 「Parts」) goes on in the session
+    of the part before it where both name the same repository and that session can still be resumed; its send
+    carries the part's own words alone and no handoff is asked. Where the part names another repository, the seat or
+    its road differs, or no session was left (the part is the first, the part before ended its session, or its record
+    is gone), the part opens a new session. Where the session of the part before can be asked, the handoff is asked of
+    it as above; where there is none to ask, the run log's handoff is noted on the item and put ahead of the part's
+    words;
   - **the job is stopped:** the job's send is cut at once with the surface's interrupt, working or resting, and
     the job's handoff is written from its own record (`job_handoff::from_log`, below), whether or not a send
     carries it. The stop, and the item moved to another coder, are the only things that end a job's session: a
@@ -675,8 +696,10 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
     nothing (`docs/agent-control.md`, 「An interrupt ends no job's session」);
   - **the owner moves the seat of the stage under way** (`docs/job-review.md`, 「A stage moved to another
     seat」): the send is cut at once with the surface's interrupt and what it wrote is dropped; the job is not
-    stopped, no handoff is noted, and the same stage's send opens a new session on the words the send went out
-    with — the handoff last saved among them — on the stage's new seat;
+    stopped, no session is asked for a handoff, and the same stage's send opens a new session on the words the
+    send went out with — the handoff last saved among them — on the stage's new seat. Where that send is a part
+    directly after another, which went on in the session of the part before it, the run log's handoff
+    (`job_handoff::from_log`, below) is noted on the item and put ahead of its words, since that session is left;
   - **the job's session is handed over as the job ends:** the session is asked one more send for its handoff
     before it is closed, as a review's moved session is.
 - **A session that cannot be asked leaves its job's record instead:** an ask whose session's record is gone,
@@ -731,6 +754,8 @@ names it — Codex the Codex CLI, an inbox road dsh — and the sessions of such
   - **Which sessions owe one is read off the documents, not waited for:** agency composes the agent's
     system prompt on its own, so a deployment that moved a document is found at the server's start
     and settled before anyone asks.
+  - **A road move writes what every session across rooms owes before it replaces the first,** so a send
+    arriving meanwhile finds its own session owed.
   - **What is owed is written down, never held in memory alone,** since the session already records the
     new prompt's hash and a restart would otherwise forget the debt. The one session across rooms owes
     its replacement under the agent (`handoff_owed:<agent>`); a room's own session owes its handover under

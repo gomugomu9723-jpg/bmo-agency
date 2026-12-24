@@ -16,12 +16,15 @@
 //! What moves the round's progress is read the same way as for a working send: the command's own output grown
 //! with a new last line, its tree burning over the idle share, and, where the command waits on the job's own
 //! work in the background, that work's file grown or the process writing it burning. A wait on work that still
-//! moves is therefore left alone, exactly as a wait in the foreground is.
+//! moves is therefore left alone, exactly as a wait in the foreground is. One reading is the rest's own: a run that
+//! takes a turn at the machine (`[stall] turn_runs`) is progress for as long as it is alive, since it may print
+//! nothing new while it queues.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use std::path::Path;
 
+use policy::tool_clock::TOOL_CLOCK;
 use serde_json::{Value, json};
 
 use super::super::stall::{StallChange, StallClock};
@@ -33,13 +36,14 @@ use super::{
 use crate::run_waits::LogFacts;
 
 /// One command a resting round waits on, as its record names it: the task the program runs it under, the
-/// command it runs, and the moment the call that moved it into the background was made.
+/// command it runs, and the moment the call that moved it into the background was made, none where the
+/// record names no moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestCall {
   pub task: String,
   pub command: String,
   pub description: Option<String>,
-  pub started_at: i64,
+  pub started_at: Option<i64>,
 }
 
 impl RestCall {
@@ -55,7 +59,7 @@ impl RestCall {
       id: self.id(),
       name: SHELL.to_owned(),
       input: json!({ "command": self.command }),
-      started_at: Some(self.started_at),
+      started_at: self.started_at,
     }
   }
 }
@@ -117,8 +121,26 @@ impl RestClock {
 
   /// The commands read against the program's tree once, and the round judged with them: what the clock has to
   /// say, as the lines a log keeps. [`RestClock::note_records`] is called with the round's record before this.
-  pub async fn look(&mut self, name: &str, program: i32, calls: &[RestCall], now: i64) -> Vec<ClockNote> {
+  /// `blocked` says the program stands at a question of its own, which no live run under it moves on.
+  pub async fn look(
+    &mut self,
+    name: &str,
+    program: i32,
+    calls: &[RestCall],
+    blocked: bool,
+    now: i64,
+  ) -> Vec<ClockNote> {
     let uses: Vec<ToolUse> = calls.iter().map(RestCall::as_use).collect();
+    // A command whose record names no moment began, as far as the clock can tell, when it first saw it.
+    let starts: Vec<i64> = calls
+      .iter()
+      .map(|handed| {
+        handed
+          .started_at
+          .or_else(|| self.watch.calls.get(&handed.id()).map(|call| call.started_at))
+          .unwrap_or(now)
+      })
+      .collect();
 
     // What the round rests on is kept as the record names it, before any gate of this look: a person reading what
     // the job waits on is told each command and from when whether the look reads its log yet or not.
@@ -126,23 +148,19 @@ impl RestClock {
       name,
       calls
         .iter()
-        .map(|handed| crate::run_waits::RestRun {
+        .zip(&starts)
+        .map(|(handed, &at)| crate::run_waits::RestRun {
           task: handed.task.clone(),
           command: handed.command.clone(),
           description: handed.description.clone(),
-          at: if handed.started_at > 0 { handed.started_at } else { now },
+          at,
         })
         .collect(),
     );
 
     self.retire(calls, now);
 
-    for (used, handed) in uses.iter().zip(calls) {
-      // A command whose record names no moment it was moved, as the hooks' reading of a picked-up round leaves
-      // one, began as far as the clock can tell when the clock first sees it: its time is never counted from
-      // the epoch.
-      let started_at = if handed.started_at > 0 { handed.started_at } else { now };
-
+    for ((used, handed), &started_at) in uses.iter().zip(calls).zip(&starts) {
       self.watch.calls.entry(used.id.clone()).or_insert_with(|| Call {
         name: SHELL.to_owned(),
         summary: used.summary(),
@@ -180,6 +198,10 @@ impl RestClock {
       cpu_read(call, &owned, now);
       read_activity(call, &owned, now, self.watch.clock.silent.window_ms);
       made_progress(&mut self.watch.progress, call, now);
+
+      if !blocked && owned.iter().any(|proc| takes_a_turn(&proc.cmdline)) {
+        self.watch.progress.moved(now);
+      }
 
       if let Some((path, writer)) = awaited_work(&procs, program, &owned, used) {
         call.awaited_at = now;
@@ -323,4 +345,17 @@ impl RestClock {
   pub async fn answer(&mut self, name: &str, id: &str, verdict: CallVerdict, now: i64) -> Answered {
     self.watch.answer(name, id, verdict, now).await
   }
+}
+
+// Whether a command line opens with the words of a run that takes a turn at the machine, its program named by
+// its file. Only its opening is read, so a shell whose script merely names such a run is none.
+fn takes_a_turn(cmdline: &str) -> bool {
+  TOOL_CLOCK.stall.turn_runs.iter().any(|run| {
+    let mut words = cmdline.split_whitespace();
+    let mut named = run.split_whitespace();
+    let program = words.next().and_then(|program| Path::new(program).file_name());
+
+    program.and_then(|program| program.to_str()) == named.next()
+      && named.all(|word| words.next() == Some(word))
+  })
 }

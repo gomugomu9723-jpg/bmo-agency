@@ -17,6 +17,7 @@ pub struct Notes {
   pub trusted_folder: String,
   pub approved_key: String,
   pub declined_offer: String,
+  pub resumed_whole: String,
   pub person_send: String,
   pub unready_again: String,
   pub stand_again: String,
@@ -25,7 +26,7 @@ pub struct Notes {
   pub not_taken: String,
   pub enter_pressed: String,
   pub overrun_unasked: String,
-  /// The words put into a working send when the record shows the session was compacted.
+  /// The words a program is handed when it compacted its session mid-send.
   pub compacted: String,
   pub herdr_silent: String,
   pub herdr_back: String,
@@ -119,7 +120,7 @@ pub struct BackgroundStop {
 pub struct ChatWords {
   /// The line every such word stands in; `{time}` and `{words}` are filled.
   pub line: String,
-  /// Put in beside a compaction boundary.
+  /// The same for a chat's send.
   pub compacted: String,
   /// Put in where a send is stopped from outside.
   pub stop: String,

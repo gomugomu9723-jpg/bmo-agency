@@ -13,6 +13,7 @@ use super::fault;
 use super::worker::{LINE, WorkerRun};
 use crate::Refusal;
 use crate::control::claude_accounts::{Account, Credential};
+use crate::notice_settings::CONCURRENT_SUBAGENTS_VARIABLE;
 use crate::watches::links::place_node;
 
 // The variable a run is told its own name in, and the job runner's marker.
@@ -69,8 +70,8 @@ pub fn without_advisor(args: &[String]) -> Vec<&String> {
 }
 
 /// The words that start the program with its advisor (docs/provider-order.md, 「The advisor」): none where the run
-/// names none, and none where the program would not attach it to the model the run goes out on — a model a
-/// gateway serves under a name of its own among them —, which the server's log says, since the program refuses
+/// names none, and none where the program would not attach it to the model the run goes out on — one no pairing
+/// names, such as a registered model —, which the server's log says, since the program refuses
 /// to start on an advisor it cannot pair.
 pub fn advisor_words(model: &str, advisor: Option<&str>) -> Vec<String> {
   let Some(advisor) = advisor else {
@@ -194,6 +195,8 @@ pub struct ApartRun<'a> {
   pub mcp_config: Option<&'a Path>,
   pub tools_shown: &'a str,
   pub tools_allowed: &'a str,
+  /// What the program is never shown; empty for none.
+  pub tools_denied: &'a str,
   pub host_commands: bool,
   /// The model the program may consult, where the run's road names one.
   pub advisor: Option<&'a str>,
@@ -237,6 +240,10 @@ pub fn apart_args(run: &ApartRun, session: &str) -> Result<Vec<String>, Refusal>
     ]
     .map(str::to_owned),
   );
+
+  if !run.tools_denied.is_empty() {
+    args.extend(["--disallowedTools", run.tools_denied].map(str::to_owned));
+  }
 
   Ok(args)
 }
@@ -376,63 +383,29 @@ pub fn account_env(
   }
 }
 
-/// The launch line for an Endpoint account and an agent's configured model: Claude Code on the
-/// account's endpoint, the model id mapped to the family word the account's model map names, and the
-/// environment that carries the endpoint, its key and its family defaults. An id the map does not name
-/// is refused rather than sent as a model the endpoint never heard of.
-pub fn endpoint_launch(account: &Account, model: &str, effort: &str) -> Result<Command, Refusal> {
-  let (url, key_file, models) = account.credential.endpoint_parts();
-  let (Some(_url), Some(_key_file), Some(models)) = (url, key_file, models) else {
-    return Err(fault(format!("Account {} is not an endpoint account.", account.id)));
-  };
-  let family = models
-    .families()
-    .into_iter()
-    .find_map(|(family, id)| (id == Some(model)).then_some(family))
-    .ok_or_else(|| {
-      fault(format!(
-        "Account {} maps no family to the model {model}; its map is {}.",
-        account.id,
-        models
-          .families()
-          .into_iter()
-          .filter_map(|(family, id)| id.map(|id| format!("{family}={id}")))
-          .collect::<Vec<_>>()
-          .join(",")
-      ))
-    })?;
-  let mut env = account_env(Some(account), &Runs::OwnLogin)?;
-  // An Endpoint account's environment names no `PATH` of its own, and a program stood with an
-  // empty `PATH` finds none of the binaries the deployment keeps under the home; the launching
-  // process's own is carried over so the CLI is found where this machine keeps it.
-  if let Some(path) = std::env::var_os("PATH").filter(|path| !path.is_empty()) {
-    env.insert("PATH".to_owned(), Some(path.to_string_lossy().into_owned()));
-  }
-
-  // The model id goes over the environment rather than `--model`: the CLI checks a `--model`
-  // name against the names it ships with, and an endpoint's own id is not one of them, so the
-  // pane died before it could stand. The family word is what the map is read by, and the id is
-  // what the endpoint answers to.
-  let _ = family;
-  env.insert("ANTHROPIC_MODEL".to_owned(), Some(model.to_owned()));
-
-  Ok(Command {
-    args: vec![
-      ClaudeCode::PROGRAM.to_owned(),
-      "--effort".to_owned(),
-      effort.to_owned(),
-      // A pane carries no person to answer a permission prompt, and a send that stops on one
-      // never opens: the run's own tools are the ones the launch line grants.
-      "--dangerously-skip-permissions".to_owned(),
-    ],
-    cwd: account.credential.path().to_string_lossy().into_owned(),
-    env,
-  })
-}
-
 /// The variable Claude Code reads its thinking off by: `0` for a run that does not think (docs/launch-lines.md,
 /// 「The model, the effort and the thinking are the road's」).
 pub const THINKING_TOKENS: &str = "MAX_THINKING_TOKENS";
+
+/// The variable Claude Code reads its subagents' model off (docs/provider-order.md, 「The subagent model」).
+pub const SUBAGENT_MODEL: &str = "CLAUDE_CODE_SUBAGENT_MODEL";
+
+/// The variable that holds every subagent to that model, over a call's own and a definition's.
+pub const SUBAGENT_MODEL_FORCE: &str = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE";
+
+/// The variable Claude Code reads how deep its subagents may open others off.
+pub const SUBAGENT_SPAWN_DEPTH: &str = "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH";
+
+/// The variable that switches Claude Code's fork mode, under which subagents run in the background.
+pub const FORK_SUBAGENT: &str = "CLAUDE_CODE_FORK_SUBAGENT";
+
+/// Both variables in the program's environment, where its road names a model for its subagents.
+pub fn name_subagent_model(env: &mut BTreeMap<String, Option<String>>, model: Option<&str>) {
+  if let Some(model) = model {
+    env.insert(SUBAGENT_MODEL.to_owned(), Some(model.to_owned()));
+    env.insert(SUBAGENT_MODEL_FORCE.to_owned(), Some("1".to_owned()));
+  }
+}
 
 /// The program's environment: the process's own, the line's variables over it, the login's, its thinking
 /// off where the run thinks not, and the most its thinking may spend where its road names a budget
@@ -468,8 +441,10 @@ pub const COMPACT_SHARE: &str = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE";
 /// What a pane running the line's own command is handed, by name: the search path, every `BMO_`
 /// variable but the job runner's marker, the marker where the launcher holds it, the runtime directory and the
 /// session bus of the user's service manager unless that bus is disabled, the line's own variables and the
-/// login's, the thinking switch where the run turns thinking off, and the run's name last. The login is the
-/// account's own where the run stands on one, and the machine's where it stands on none.
+/// login's, the thinking switch where the run turns thinking off, the subagents' model where its road names one,
+/// the subagents' limits where the run shows the subagent tool,
+/// and the run's name last. The login is the account's own where the run stands on one, and the machine's where
+/// it stands on none.
 pub fn line_environment(
   command: &Command,
   name: &str,
@@ -511,8 +486,17 @@ pub fn line_environment(
     }
   }
 
-  if let Some(value) = set(THINKING_TOKENS) {
-    env.insert(THINKING_TOKENS.to_owned(), value);
+  for variable in [
+    THINKING_TOKENS,
+    SUBAGENT_MODEL,
+    SUBAGENT_MODEL_FORCE,
+    SUBAGENT_SPAWN_DEPTH,
+    CONCURRENT_SUBAGENTS_VARIABLE,
+    FORK_SUBAGENT,
+  ] {
+    if let Some(value) = set(variable) {
+      env.insert(variable.to_owned(), value);
+    }
   }
 
   env.insert(RUN_NAME.to_owned(), name.to_owned());

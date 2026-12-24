@@ -1,8 +1,19 @@
 //! The step recall (docs/agent-control.md, 「The step recall」): what a prompt and a tool call ask the brain by, what
 //! a session keeps between them, and the memories read out of the brain's answer.
 
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use agency_server::door::talk_times::{self, HookTime};
+use agency_server::lines::token::TOKEN_VARIABLE;
+use agency_server::peers::gate::attach;
+use agency_server::verbs::session_key::renew;
 use agency_server::verbs::step_recall::{asked_after_call, asked_at_prompt, memories_in};
+use bmo_gate_client::Entry;
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
 
 fn prompt(text: &str) -> Value {
   json!({ "session_id": "session-a", "cwd": "/trees/own", "prompt": text })
@@ -37,6 +48,20 @@ fn a_prompt_s_items_and_checkouts_are_its_subjects_and_the_origin_stands_where_n
   let unnamed = asked_at_prompt(other.path(), &prompt("Go on."), Some("origin-repo")).unwrap();
 
   assert_eq!(unnamed["subjects"], json!([{ "type": "repository", "key": "origin-repo" }]));
+}
+
+// The gate picks no instruction for the words of a launch's sheet or a job's send, so the brain is asked for them.
+#[test]
+fn the_first_prompt_after_a_launch_still_asks_for_its_tied_instructions() {
+  let place = tempfile::tempdir().unwrap();
+  let sheet = Entry {
+    path: "holders/sheet.md".to_owned(),
+    text: "Standing instructions.".to_owned(),
+    source: "memory".to_owned(),
+  };
+  let ask = asked_at_prompt(place.path(), &prompt(&attach("Item #12", &[sheet])), None).unwrap();
+
+  assert_eq!(ask.get("only"), None, "{ask}");
 }
 
 #[test]
@@ -120,6 +145,124 @@ fn a_subagent_s_call_and_an_interrupted_one_ask_nothing() {
   assert_eq!(asked_after_call(place.path(), &stopped), None);
 }
 
+fn append(record: &Path, text: &str) {
+  let mut file = std::fs::OpenOptions::new().create(true).append(true).open(record).unwrap();
+
+  file.write_all(text.as_bytes()).unwrap();
+}
+
+fn enqueued(content: &str) -> String {
+  format!("{}\n", json!({ "type": "queue-operation", "operation": "enqueue", "content": content }))
+}
+
+fn recorded(mut payload: Value, record: &Path) -> Value {
+  payload["transcript_path"] = json!(record);
+  payload
+}
+
+#[test]
+fn a_chat_line_s_room_and_sender_are_its_subjects() {
+  let place = tempfile::tempdir().unwrap();
+  let lines = "[chat:-100][user:7][message:1][time:12-21 14:16]: one\n\
+               [chat:-100][user:8][message:2][time:12-21 14:17]: two\n  [chat:-200][user:9] quoted\n\
+               [chat:-100][voice][user:10][message:3][time:12-21 14:18]: three";
+  let ask = asked_at_prompt(place.path(), &prompt(lines), None).unwrap();
+
+  assert_eq!(
+    ask["subjects"],
+    json!([
+      { "type": "room", "key": "-100" },
+      { "type": "person", "key": "7" },
+      { "type": "person", "key": "8" },
+      { "type": "person", "key": "10" }
+    ])
+  );
+}
+
+#[test]
+fn a_chat_line_is_asked_by_what_it_says_as_a_message_and_other_words_as_a_step() {
+  let place = tempfile::tempdir().unwrap();
+  let spoken = |id: u32| {
+    prompt(&format!(
+      "[chat:-100][voice][user:7][message:{id}][audio:3s][time:12-21 14:16]: feed the bees"
+    ))
+  };
+  let ask = asked_at_prompt(place.path(), &spoken(1), None).unwrap();
+
+  assert_eq!((&ask["words"], &ask["moment"]), (&json!("feed the bees"), &json!("message")));
+  assert_eq!(
+    ask["subjects"],
+    json!([{ "type": "room", "key": "-100" }, { "type": "person", "key": "7" }])
+  );
+  assert!(
+    asked_at_prompt(place.path(), &spoken(2), None).is_some(),
+    "another message of the same words"
+  );
+
+  let step = asked_at_prompt(place.path(), &prompt("Go on."), None).unwrap();
+
+  assert_eq!(step["moment"], "step");
+}
+
+#[test]
+fn words_queued_since_the_last_read_are_the_next_call_s_situation_once() {
+  let place = tempfile::tempdir().unwrap();
+  let record = place.path().join("session.jsonl");
+  let ran = recorded(call("Read", json!({ "file_path": "/trees/own/a/b.rs" })), &record);
+
+  append(&record, &enqueued("[chat:-100][user:6][message:1]: before the prompt"));
+  asked_at_prompt(place.path(), &recorded(prompt("Go on."), &record), None).unwrap();
+
+  let line = "[chat:-100][user:7][message:2]: are you back?";
+
+  append(&record, &enqueued("<task-notification><task-id>a1</task-id></task-notification>"));
+  append(&record, &enqueued(line));
+
+  let next = enqueued("[chat:-300][user:8][message:3]: half written");
+  let (head, tail) = next.split_at(20);
+
+  append(&record, head);
+
+  let ask = asked_after_call(place.path(), &ran).unwrap();
+
+  assert_eq!((&ask["words"], &ask["moment"]), (&json!("are you back?"), &json!("message")));
+  assert_eq!(ask["concepts"], json!([]));
+  assert_eq!(
+    ask["subjects"],
+    json!([{ "type": "room", "key": "-100" }, { "type": "person", "key": "7" }])
+  );
+
+  let by_tool = asked_after_call(place.path(), &ran).unwrap();
+
+  assert!(by_tool["words"].as_str().unwrap().ends_with(" a"), "{by_tool}");
+
+  append(&record, tail);
+
+  let ask = asked_after_call(place.path(), &ran).unwrap();
+
+  assert_eq!(
+    ask["subjects"],
+    json!([{ "type": "room", "key": "-300" }, { "type": "person", "key": "8" }])
+  );
+}
+
+#[test]
+fn a_session_with_no_offset_yet_reads_no_queued_words() {
+  let place = tempfile::tempdir().unwrap();
+  let record = place.path().join("session.jsonl");
+  let ran = recorded(call("Read", json!({ "file_path": "/trees/own/a/b.rs" })), &record);
+
+  append(&record, &enqueued("an old word"));
+
+  let ask = asked_after_call(place.path(), &ran).unwrap();
+
+  assert_ne!(ask["words"], "an old word");
+
+  append(&record, &enqueued("a new word"));
+
+  assert_eq!(asked_after_call(place.path(), &ran).unwrap()["words"], "a new word");
+}
+
 #[test]
 fn an_answer_with_an_empty_block_hands_nothing() {
   assert_eq!(memories_in(&json!({ "block": "", "chosen": [] }).to_string()), None);
@@ -128,4 +271,166 @@ fn an_answer_with_an_empty_block_hands_nothing() {
     memories_in(&json!({ "block": "- [#1 tip] Walk first.\n", "chosen": [] }).to_string()).as_deref(),
     Some("Memories this step calls up:\n- [#1 tip] Walk first.")
   );
+}
+
+// A brain that answers the rules at once and every other ask, and a tool's description, only once released; it
+// gives up of itself where a test leaves it waiting.
+const FAKE_BMO: &str = r#"#!/bin/sh
+held() {
+  tries=0
+  while [ ! -e "$FAKE/release" ] && [ "$tries" -lt 400 ]; do sleep 0.05; tries=$((tries + 1)); done
+}
+case "$2 $3 $4" in
+  "bmo/brain_recall --json "*'"step":false'*) printf '{"block":"- the rule"}' ;;
+  "bmo/brain_recall "*) held; printf '{"block":"- the memory"}' ;;
+  *" --describe ") held; printf 'the manual' ;;
+  *) exit 1 ;;
+esac
+"#;
+
+// A live talk's place, its hooks run as the program runs them: the verbs binary with the brain above.
+struct Talk {
+  root: tempfile::TempDir,
+  place: PathBuf,
+}
+
+impl Talk {
+  fn new() -> Self {
+    let root = tempfile::tempdir().unwrap();
+    let place = root.path().join("live--100_agent");
+    let fake = root.path().join("bin/bmo");
+
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
+    std::fs::write(&fake, FAKE_BMO).unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    Self { root, place }
+  }
+
+  // What one hook hands the program; a hook waiting on a held read runs past the bound.
+  async fn hook(&self, kind: &str, payload: &Value) -> String {
+    let root = self.root.path();
+    let mut hook = tokio::process::Command::new(crate::support::binary::path("bmo-agency"))
+      .args(["agent-status", kind, "--live-talk", "--place"])
+      .arg(&self.place)
+      .env_clear()
+      .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display()))
+      .env("HOME", root)
+      .env("BMO_DATA_DIR", root.join("data"))
+      .env(TOKEN_VARIABLE, "a-token")
+      .env("FAKE", root)
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::null())
+      .kill_on_drop(true)
+      .spawn()
+      .unwrap();
+
+    hook.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).await.unwrap();
+
+    let output = tokio::time::timeout(Duration::from_secs(10), hook.wait_with_output())
+      .await
+      .expect("the hook waits for no read")
+      .unwrap();
+
+    String::from_utf8(output.stdout).unwrap()
+  }
+
+  // The times each submit hook left for the door.
+  fn submit_times(&self) -> Vec<HookTime> {
+    std::fs::read_to_string(self.place.join("talk-times.jsonl"))
+      .unwrap()
+      .lines()
+      .map(|line| serde_json::from_str::<HookTime>(line).unwrap())
+      .filter(|time| time.hook == talk_times::SUBMIT)
+      .collect()
+  }
+
+  fn release(&self) {
+    std::fs::write(self.root.path().join("release"), "").unwrap();
+  }
+
+  async fn read_behind(&self, count: usize) {
+    let pile = self.place.join("step-recall/session-a.answers");
+    let left = || std::fs::read_dir(&pile).map_or(0, |entries| entries.count());
+
+    for _ in 0..600 {
+      if left() >= count {
+        return;
+      }
+
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    panic!("{count} reads are left in the place, not {}", left());
+  }
+}
+
+impl Drop for Talk {
+  fn drop(&mut self) {
+    let _ = std::fs::write(self.root.path().join("release"), "");
+  }
+}
+
+fn spoken(id: u32, words: &str) -> Value {
+  prompt(&format!("[chat:-100][voice][user:7][message:{id}][time:12-21 14:16]: {words}"))
+}
+
+#[tokio::test]
+async fn a_live_talk_waits_for_the_rules_alone_and_gets_each_memory_once() {
+  let talk = Talk::new();
+  let opening = talk.hook("submit", &spoken(1, "hello")).await;
+
+  assert!(opening.contains("- the rule"), "{opening}");
+
+  let next = talk.hook("submit", &spoken(2, "feed the bees")).await;
+
+  assert!(!next.contains("- the"), "{next}");
+
+  // The wait on the brain is timed apart, for the prompt that had one alone.
+  let times = talk.submit_times();
+
+  assert!(
+    matches!(times.as_slice(), [waited, unwaited]
+    if waited.recall_ms.is_some() && unwaited.recall_ms.is_none()),
+    "{times:?}"
+  );
+
+  let read = call("Read", json!({ "file_path": "/trees/own/a/b.rs" }));
+
+  assert_eq!(talk.hook("recall", &read).await.trim(), "");
+
+  talk.release();
+  talk.read_behind(2).await;
+
+  let handed = talk.hook("recall", &read).await;
+
+  assert_eq!(handed.matches("- the memory").count(), 2, "{handed}");
+  assert_eq!(talk.hook("recall", &read).await.trim(), "");
+
+  // A compaction opens a new key: what was read under the old one is dropped, and the rules are asked again.
+  talk.hook("submit", &spoken(3, "and the hens")).await;
+  talk.read_behind(1).await;
+  renew(&talk.place, &spoken(3, ""), 1);
+
+  assert_eq!(talk.hook("recall", &read).await.trim(), "");
+  assert!(talk.hook("submit", &spoken(4, "once more")).await.contains("- the rule"));
+}
+
+#[tokio::test]
+async fn a_live_talk_s_tool_call_waits_for_no_brief_and_the_next_hook_hands_it() {
+  let talk = Talk::new();
+  let sent = call("mcp__mail__read", json!({}));
+
+  assert_eq!(talk.hook("tool", &sent).await.trim(), "");
+  assert_eq!(talk.hook("tool", &sent).await.trim(), "", "one reading of a brief at a time");
+
+  talk.release();
+  talk.read_behind(1).await;
+
+  let handed = talk.hook("tool", &sent).await;
+
+  assert!(handed.contains("the manual") && handed.contains("PreToolUse"), "{handed}");
+  assert_eq!(handed.matches("the manual").count(), 1, "{handed}");
 }

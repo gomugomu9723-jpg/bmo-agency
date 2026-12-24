@@ -6,6 +6,7 @@ use agency_server::run_ledger;
 use agency_server::run_ledger::{Opening, Page, Search};
 use serde_json::Value;
 
+use crate::support::requests::get;
 use crate::support::scratch::Scratch;
 use crate::support::standing;
 
@@ -159,95 +160,6 @@ async fn after_answers_the_runs_nearest_after_it_newest_first() {
 }
 
 #[tokio::test]
-async fn live_narrows_to_the_open_runs_or_the_closed_ones() {
-  let scratch = Scratch::new().await;
-  let ids = seeded(&scratch).await;
-  let open = listed(
-    &scratch,
-    Search {
-      live: Some(true),
-      ..Search::default()
-    },
-  )
-  .await;
-  let closed = listed(
-    &scratch,
-    Search {
-      live: Some(false),
-      ..Search::default()
-    },
-  )
-  .await;
-
-  assert_eq!(ids_of(&open), newest(&ids, &[1, 3, 5]));
-  assert_eq!(ids_of(&closed), newest(&ids, &[0, 2, 4]));
-}
-
-#[tokio::test]
-async fn agent_name_narrows_to_one_agent_s_runs() {
-  let scratch = Scratch::new().await;
-  let ids = seeded(&scratch).await;
-  let page = listed(
-    &scratch,
-    Search {
-      agent: Some("agent-b".into()),
-      ..Search::default()
-    },
-  )
-  .await;
-
-  assert_eq!(ids_of(&page), newest(&ids, &[3, 4, 5]));
-}
-
-#[tokio::test]
-async fn room_id_narrows_to_one_room_s_runs() {
-  let scratch = Scratch::new().await;
-  let ids = seeded(&scratch).await;
-  let page = listed(
-    &scratch,
-    Search {
-      room: Some(-5),
-      ..Search::default()
-    },
-  )
-  .await;
-
-  assert_eq!(ids_of(&page), newest(&ids, &[0, 3]));
-}
-
-#[tokio::test]
-async fn round_narrows_to_one_round_s_runs() {
-  let scratch = Scratch::new().await;
-  let ids = seeded(&scratch).await;
-  let page = listed(
-    &scratch,
-    Search {
-      round: Some("round:1".into()),
-      ..Search::default()
-    },
-  )
-  .await;
-
-  assert_eq!(ids_of(&page), newest(&ids, &[1, 3, 5]));
-}
-
-#[tokio::test]
-async fn names_match_a_run_s_unit_or_its_round() {
-  let scratch = Scratch::new().await;
-  let ids = seeded(&scratch).await;
-  let page = listed(
-    &scratch,
-    Search {
-      names: vec!["unit-2".into(), "round:1".into()],
-      ..Search::default()
-    },
-  )
-  .await;
-
-  assert_eq!(ids_of(&page), newest(&ids, &[1, 2, 3, 5]));
-}
-
-#[tokio::test]
 async fn every_filter_named_holds_at_once() {
   let scratch = Scratch::new().await;
   let ids = seeded(&scratch).await;
@@ -264,17 +176,6 @@ async fn every_filter_named_holds_at_once() {
   .await;
 
   assert_eq!(ids_of(&page), vec![ids[5]]);
-}
-
-async fn get(port: u16, token: &str, path: &str) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .get(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
 }
 
 fn listed_ids(page: &Value) -> Vec<i64> {

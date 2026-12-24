@@ -2,56 +2,11 @@
 //! provider and model its body names, read back with its scope word and the pair it stands on, listed
 //! among its agent's sessions, moved to another provider and model by its change route, and ended.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
+use crate::support::requests::{delete, get, patch, post};
 use crate::support::scratch::Scratch;
 use crate::support::standing;
-
-async fn post(port: u16, token: &str, path: &str, body: Value) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .post(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .json(&body)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
-async fn get(port: u16, token: &str, path: &str) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .get(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
-async fn patch(port: u16, token: &str, path: &str, body: Value) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .patch(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .json(&body)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
-async fn delete(port: u16, token: &str, path: &str) -> u16 {
-  reqwest::Client::new()
-    .delete(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .send()
-    .await
-    .unwrap()
-    .status()
-    .as_u16()
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_server_opens_a_conversation_on_a_named_road_and_switches_both_of_its_parts() {
@@ -79,18 +34,27 @@ async fn a_running_server_opens_a_conversation_on_a_named_road_and_switches_both
   .await;
 
   assert_eq!(status, 201, "{started}");
-  assert_eq!(started["id"], "chat-agent@conversation:1");
-  assert_eq!(started["scope"], json!("conversation"));
-  assert_eq!(started["provider"], "openrouter");
-  assert_eq!(started["model"], "deepseek/deepseek-chat");
+
+  let expected = json!({
+    "id": "chat-agent@conversation:1", "agentName": "chat-agent", "scope": "conversation", "roomId": null,
+    "provider": "openrouter", "model": "deepseek/deepseek-chat", "place": "/tmp/run-a", "generation": 1,
+    "holder": null, "prefixChangeReason": null,
+    "options": { "provider": "openrouter", "model": "deepseek/deepseek-chat", "cwd": "/tmp/run-a" },
+    "context": null, "runGoing": null, "foldRatio": 0.85, "supervisor": "chat-agent", "role": null,
+    "foldsItself": false, "handoffLost": false, "handoffSkipped": false, "replacementOwed": null,
+  });
+
+  assert_eq!(started, expected);
 
   let (status, state) = get(port, token, "/sessions/chat-agent@conversation:1").await;
 
   assert_eq!(status, 200, "{state}");
-  assert_eq!(state["scope"], json!("conversation"));
-  assert_eq!(state["provider"], "openrouter");
-  assert_eq!(state["model"], "deepseek/deepseek-chat");
-  assert_eq!(state["place"], "/tmp/run-a");
+
+  // A read names no options: they were the start's alone.
+  let mut read = expected;
+  read["options"] = json!({});
+
+  assert_eq!(state, read);
 
   let (_, listed) = get(port, token, "/sessions?agentName=chat-agent").await;
 
@@ -138,6 +102,6 @@ async fn a_running_server_opens_a_conversation_on_a_named_road_and_switches_both
   assert_eq!(status, 201, "a conversation naming no provider is Claude Code's: {refused}");
   assert_eq!(refused["provider"], "claude-code");
 
-  assert_eq!(delete(port, token, "/sessions/chat-agent@conversation:1").await, 204);
+  assert_eq!(delete(port, token, "/sessions/chat-agent@conversation:1").await.0, 204);
   assert_eq!(get(port, token, "/sessions/chat-agent@conversation:1").await.0, 404);
 }

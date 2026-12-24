@@ -6,20 +6,25 @@
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;
 use store::migration::{
-  ACCOUNT_NAMES_PER_OWNER, ACCOUNT_PROVIDERS, AGENT_COPIED_FROM, AGENT_DECLARATIONS, AGENT_FALLBACKS,
-  AGENT_KIND, AGENT_LABEL, AGENT_LABELS, AGENT_NAMED_ONLY, AGENT_PROJECT_USE, BASELINE, BEFORE,
-  BUILTIN_HOLDS, CARD_WINDOW, CATALOGUE_GITHUB, CATALOGUE_PIECES, CUSTOM_PROVIDER_HEADERS,
+  ACCOUNT_NAMES_PER_OWNER, ACCOUNT_PROVIDERS, ACCOUNT_REST_HOURS, AGENT_COPIED_FROM, AGENT_DECLARATIONS, AGENT_FALLBACKS,
+  AGENT_FOLLOWS_SOURCE, AGENT_KIND, AGENT_LABEL, AGENT_LABELS, AGENT_NAMED_ONLY, AGENT_PROJECT_USE,
+  AGENT_PROVIDER_PROMPTS, AGENT_ROAD_IN_USE, BASELINE, BEFORE, BUILTIN_HOLDS, CARD_WINDOW,
+  CATALOGUE_GITHUB, CATALOGUE_OWNERS, CATALOGUE_PIECES, CATALOGUE_REGISTRY, CUSTOM_PROVIDER_HEADERS,
   CUSTOM_PROVIDER_OWNERS, CUSTOM_PROVIDERS, DECLARATION_DECLARED_BY, DECLARATION_EDITABLE,
   DECLARATION_TERMS, FRONT_TABLES_GONE, JOB_CLOSE_MERGED, JOB_END_CAUSE, JOB_HELD_KIND, JOB_LINE_STAGE,
-  JOB_ORDERED_BY, JOB_RESUMED_FROM, JOB_REVIEW_LIVE_CHECKS, JOB_REVIEW_NODES, JOB_REVIEW_PARTS,
-  JOB_STAGE_SEATS, JOB_STAGE_TAKEN, JOB_STANDING_ROAD, JOB_START_TOLD, JOB_WORD_TOLD, MIGRATIONS_TABLE,
-  Migrator, NODE_OWNERS, OWN_ROOMS, OWN_TABLES, OWNER_RELATIONS, OWNERSHIP, PIPELINES,
-  PLATFORM_SUPERVISORS, POST_BASELINE, PROMPT_FOLLOWS_RELEASE, QUEUE_NOTICES, QUEUE_TAKE,
-  REGISTERED_MODEL_RERANKER, REPOSITORY_HOST, REVIEW_WAIT_CLOCK, REVIEW_WAITS, ROAD_ACCOUNTS,
-  ROLE_BUNDLES_GIVEN, ROLE_DECLARER, RUN_STAGE, RUN_TOOLS_RECOUNTED, SEAT_PLACE, SEAT_UNITS,
-  SUBJECT_SETTINGS, SUPERVISOR_ACCOUNTS, SUPERVISOR_LOOP_RECALL, SUPERVISOR_NAME_TAG,
-  SUPERVISOR_RESEARCH_ROAD, SUPERVISOR_ROAD_IN_USE, SUPERVISORS_NO_UNIT, SUPPORT_PATHS, SUPPORT_PER_LAUNCH,
-  THINKING_BUDGET, TRANSLITERATOR_OWN_ROAD, TURN_GONE, UNIT_REACH, USAGE_SOURCES,
+  JOB_ORDERED_BY, JOB_RESUMED_FROM, JOB_REVIEW_LIVE_CHECKS, JOB_REVIEW_NODES, JOB_REVIEW_PART_REPOSITORIES,
+  JOB_REVIEW_PARTS, JOB_STAGE_SEATS, JOB_STAGE_TAKEN, JOB_STANDING_ROAD, JOB_START_TOLD, JOB_WORD_TOLD,
+  LIVE_TALK_SESSION, MCP_SERVER_PLUGIN, MIGRATIONS_TABLE, Migrator, NEW_COMMIT_CHECK, NODE_OWNERS,
+  OLD_REST_HOURS_GONE, OWN_ROOMS, OWN_TABLES, OWNER_RELATIONS, OWNERSHIP, PEAK_HOURS, PERSONAL_ROLES,
+  PIPELINES, PLATFORM_SUPERVISORS, POST_BASELINE, PROMPT_FOLLOWS_RELEASE, QUEUE_NOTICES, QUEUE_TAKE,
+  REGISTERED_MODEL_RERANKER, REPOSITORY_HOST, REST_WINDOWS, REVIEW_WAIT_CLOCK, REVIEW_WAITS, ROAD_ACCOUNTS,
+  ROLE_BUNDLES_GIVEN, ROLE_DECLARER, ROOM_BOUND_SUPERVISORS, ROOM_SESSION_SETTINGS, RUN_STAGE, RUN_TOOLS_RECOUNTED, SEAT_PLACE,
+  SEAT_UNITS, SESSION_ANSWERED_AT, SUBAGENT_MODEL, SUBJECT_SETTINGS, SUPERVISOR_ACCOUNTS,
+  SUPERVISOR_LIVE_ANSWER, SUPERVISOR_LIVE_ON, SUPERVISOR_LIVE_SESSION, SUPERVISOR_LIVE_SPEECH,
+  SUPERVISOR_LIVE_TALK, SUPERVISOR_LOOP_RECALL, SUPERVISOR_MEMORY_SHARES, SUPERVISOR_NAME_TAG,
+  SUPERVISOR_OUTPUT_LANGUAGE, SUPERVISOR_RESEARCH_ROAD, SUPERVISOR_ROAD_IN_USE, SUPERVISORS_NO_UNIT,
+  SUPPORT_PATHS, SUPPORT_PER_LAUNCH, THINKING_BUDGET, TRANSLITERATOR_GONE, TRANSLITERATOR_OWN_ROAD,
+  TURN_GONE, UNIT_REACH, USAGE_SOURCES, WORK_CHECKS,
 };
 
 use crate::support::scratch::Scratch;
@@ -97,7 +102,30 @@ const JOB_REVIEW_PARTS_SQL: &str = include_str!("../../crates/store/src/migratio
 const JOB_REVIEW_NODES_SQL: &str = include_str!("../../crates/store/src/migration/job_review_nodes.sql");
 const PIPELINES_SQL: &str = include_str!("../../crates/store/src/migration/pipelines.sql");
 const AGENT_PROJECT_USE_SQL: &str = include_str!("../../crates/store/src/migration/agent_project_use.sql");
+const AGENT_FOLLOWS_SOURCE_SQL: &str =
+  include_str!("../../crates/store/src/migration/agent_follows_source.sql");
 const TURN_GONE_SQL: &str = include_str!("../../crates/store/src/migration/turn_gone.sql");
+const JOB_REVIEW_PART_REPOSITORIES_SQL: &str =
+  include_str!("../../crates/store/src/migration/job_review_part_repositories.sql");
+const WORK_CHECKS_SQL: &str = include_str!("../../crates/store/src/migration/work_checks.sql");
+const PEAK_HOURS_SQL: &str = include_str!("../../crates/store/src/migration/peak_hours.sql");
+const ACCOUNT_REST_HOURS_SQL: &str =
+  include_str!("../../crates/store/src/migration/account_rest_hours.sql");
+const REST_WINDOWS_SQL: &str = include_str!("../../crates/store/src/migration/rest_windows.sql");
+const OLD_REST_HOURS_GONE_SQL: &str =
+  include_str!("../../crates/store/src/migration/old_rest_hours_gone.sql");
+const ROOM_SESSION_SETTINGS_SQL: &str =
+  include_str!("../../crates/store/src/migration/room_session_settings.sql");
+const NEW_COMMIT_CHECK_SQL: &str = include_str!("../../crates/store/src/migration/new_commit_check.sql");
+const ROOM_BOUND_SUPERVISORS_SQL: &str =
+  include_str!("../../crates/store/src/migration/room_bound_supervisors.sql");
+const CATALOGUE_REGISTRY_SQL: &str =
+  include_str!("../../crates/store/src/migration/catalogue_registry.sql");
+const PERSONAL_ROLES_SQL: &str = include_str!("../../crates/store/src/migration/personal_roles.sql");
+const SUBAGENT_MODEL_SQL: &str = include_str!("../../crates/store/src/migration/subagent_model.sql");
+const TRANSLITERATOR_GONE_SQL: &str =
+  include_str!("../../crates/store/src/migration/transliterator_gone.sql");
+const AGENT_ROAD_IN_USE_SQL: &str = include_str!("../../crates/store/src/migration/agent_road_in_use.sql");
 const DECLARATION_DECLARED_BY_SQL: &str =
   include_str!("../../crates/store/src/migration/declaration_declared_by.sql");
 const REVIEW_WAIT_CLOCK_SQL: &str = include_str!("../../crates/store/src/migration/review_wait_clock.sql");
@@ -110,6 +138,27 @@ const JOB_LINE_STAGE_SQL: &str = include_str!("../../crates/store/src/migration/
 const AGENT_COPIED_FROM_SQL: &str = include_str!("../../crates/store/src/migration/agent_copied_from.sql");
 const SUPERVISOR_LOOP_RECALL_SQL: &str =
   include_str!("../../crates/store/src/migration/supervisor_loop_recall.sql");
+const SUPERVISOR_LIVE_TALK_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_live_talk.sql");
+const SUPERVISOR_LIVE_ON_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_live_on.sql");
+const SUPERVISOR_MEMORY_SHARES_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_memory_shares.sql");
+const SUPERVISOR_LIVE_SPEECH_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_live_speech.sql");
+const SUPERVISOR_LIVE_ANSWER_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_live_answer.sql");
+const MCP_SERVER_PLUGIN_SQL: &str = include_str!("../../crates/store/src/migration/mcp_server_plugin.sql");
+const CATALOGUE_OWNERS_SQL: &str = include_str!("../../crates/store/src/migration/catalogue_owners.sql");
+const SUPERVISOR_OUTPUT_LANGUAGE_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_output_language.sql");
+const AGENT_PROVIDER_PROMPTS_SQL: &str =
+  include_str!("../../crates/store/src/migration/agent_provider_prompts.sql");
+const SESSION_ANSWERED_AT_SQL: &str =
+  include_str!("../../crates/store/src/migration/session_answered_at.sql");
+const SUPERVISOR_LIVE_SESSION_SQL: &str =
+  include_str!("../../crates/store/src/migration/supervisor_live_session.sql");
+const LIVE_TALK_SESSION_SQL: &str = include_str!("../../crates/store/src/migration/live_talk_session.sql");
 const REGISTERED_MODEL_RERANKER_SQL: &str =
   include_str!("../../crates/store/src/migration/registered_model_reranker.sql");
 
@@ -175,7 +224,7 @@ async fn the_columns_carried_beyond_a_tables_first_shape_stand_after_its_row_id(
 
   let roles = columns("roles").await;
   assert_eq!(
-    roles[roles.len() - 11..],
+    roles[roles.len() - 12..],
     [
       "sessions",
       "description",
@@ -187,7 +236,8 @@ async fn the_columns_carried_beyond_a_tables_first_shape_stand_after_its_row_id(
       "skills",
       "follows_asker",
       "declared_by",
-      "follows_release"
+      "follows_release",
+      "owner_account"
     ]
   );
   let accounts = columns("claude_accounts").await;
@@ -209,13 +259,29 @@ async fn the_columns_carried_beyond_a_tables_first_shape_stand_after_its_row_id(
   );
   let settings = columns("supervisor_settings").await;
   assert_eq!(
-    settings[settings.len() - 4..],
-    ["saved_settings", "brain_on", "tools_allowed", "loop_recall_on"]
+    settings[settings.len() - 15..],
+    [
+      "saved_settings",
+      "brain_on",
+      "tools_allowed",
+      "loop_recall_on",
+      "live_on",
+      "live_hearing",
+      "live_voice",
+      "live_silence_ms",
+      "live_patience_ms",
+      "message_language",
+      "voice_language",
+      "briefing_language",
+      "live_answer",
+      "live_road",
+      "live_exchange"
+    ]
   );
   let room_sessions = columns("room_sessions").await;
   assert_eq!(
-    room_sessions[room_sessions.len() - 4..],
-    ["rowid", "spent_calls", "spent_ms", "own_program"]
+    room_sessions[room_sessions.len() - 5..],
+    ["rowid", "spent_calls", "spent_ms", "own_program", "answered_at"]
   );
   // The ledger row of a job send keeps the stage of the item's work order it works, counted from 1;
   // a run working no stage names none (docs/run-records.md, 「The run ledger」).
@@ -391,6 +457,33 @@ fn every_run() -> Vec<String> {
       PIPELINES.to_owned(),
       AGENT_PROJECT_USE.to_owned(),
       TURN_GONE.to_owned(),
+      SUBAGENT_MODEL.to_owned(),
+      TRANSLITERATOR_GONE.to_owned(),
+      AGENT_ROAD_IN_USE.to_owned(),
+      AGENT_FOLLOWS_SOURCE.to_owned(),
+      JOB_REVIEW_PART_REPOSITORIES.to_owned(),
+      WORK_CHECKS.to_owned(),
+      SUPERVISOR_LIVE_TALK.to_owned(),
+      PEAK_HOURS.to_owned(),
+      ACCOUNT_REST_HOURS.to_owned(),
+      PERSONAL_ROLES.to_owned(),
+      CATALOGUE_REGISTRY.to_owned(),
+      SUPERVISOR_LIVE_ON.to_owned(),
+      SESSION_ANSWERED_AT.to_owned(),
+      SUPERVISOR_MEMORY_SHARES.to_owned(),
+      SUPERVISOR_LIVE_SPEECH.to_owned(),
+      SUPERVISOR_LIVE_ANSWER.to_owned(),
+      MCP_SERVER_PLUGIN.to_owned(),
+      CATALOGUE_OWNERS.to_owned(),
+      SUPERVISOR_OUTPUT_LANGUAGE.to_owned(),
+      REST_WINDOWS.to_owned(),
+      AGENT_PROVIDER_PROMPTS.to_owned(),
+      SUPERVISOR_LIVE_SESSION.to_owned(),
+      LIVE_TALK_SESSION.to_owned(),
+      OLD_REST_HOURS_GONE.to_owned(),
+      ROOM_SESSION_SETTINGS.to_owned(),
+      NEW_COMMIT_CHECK.to_owned(),
+      ROOM_BOUND_SUPERVISORS.to_owned(),
     ])
     .collect()
 }
@@ -419,6 +512,133 @@ async fn installed(through: usize) -> Scratch {
     .await;
 
   scratch
+}
+
+#[tokio::test]
+async fn a_live_talk_set_before_its_switch_stays_on_and_one_with_no_model_stays_off() {
+  let scratch = Scratch::blank().await;
+
+  scratch
+    .db()
+    .execute_unprepared(
+      r#"CREATE TABLE "supervisor_settings" ("agent" text, "live_model" text);
+         INSERT INTO "supervisor_settings" VALUES ('agent-a', 'talker'), ('agent-b', NULL);"#,
+    )
+    .await
+    .unwrap();
+  scratch.db().execute_unprepared(SUPERVISOR_LIVE_ON_SQL).await.unwrap();
+
+  let on = r#"SELECT COUNT(*) FROM "supervisor_settings" WHERE "live_on" = 1 AND "agent" = 'agent-a'"#;
+  let off = r#"SELECT COUNT(*) FROM "supervisor_settings" WHERE "live_on" IS NULL AND "agent" = 'agent-b'"#;
+
+  assert_eq!(scratch.count(on, vec![]).await, 1);
+  assert_eq!(scratch.count(off, vec![]).await, 1);
+}
+
+#[tokio::test]
+async fn dropping_the_live_answer_keeps_the_live_talk_and_closes_the_runs_it_left() {
+  let scratch = Scratch::blank().await;
+  let db = scratch.db();
+
+  db.execute_unprepared(
+    r#"CREATE TABLE "supervisor_settings" ("agent" text, "live_model" text, "live_recent_on" bigint,
+         "live_on" bigint, "live_hearing" bigint, "live_voice" bigint, "live_silence_ms" bigint,
+         "live_patience_ms" bigint);
+       CREATE TABLE "runs" ("work_unit" text, "started_at" bigint, "finished_at" bigint, "outcome" text);
+       INSERT INTO "supervisor_settings" VALUES ('agent-a', 'talker', 1, 1, 3, 4, 300, 2000);
+       INSERT INTO "runs" VALUES ('live:1:0', 5, NULL, NULL), ('job-1', 5, NULL, NULL);"#,
+  )
+  .await
+  .unwrap();
+  db.execute_unprepared(SUPERVISOR_LIVE_ANSWER_SQL).await.unwrap();
+
+  let kept = r#"SELECT COUNT(*) FROM "supervisor_settings" WHERE "live_on" = 1 AND "live_hearing" = 3
+    AND "live_voice" = 4 AND "live_silence_ms" = 300 AND "live_patience_ms" = 2000"#;
+  let cut = r#"SELECT COUNT(*) FROM "runs" WHERE "outcome" = 'cut' AND "work_unit" = 'live:1:0'"#;
+  let open = r#"SELECT COUNT(*) FROM "runs" WHERE "finished_at" IS NULL AND "work_unit" = 'job-1'"#;
+
+  assert_eq!(scratch.count(kept, vec![]).await, 1);
+  assert_eq!(scratch.count(cut, vec![]).await, 1);
+  assert_eq!(scratch.count(open, vec![]).await, 1);
+}
+
+#[tokio::test]
+async fn a_held_session_is_seeded_with_its_latest_finished_run_and_one_held_by_none_with_nothing() {
+  let scratch = Scratch::blank().await;
+  let db = scratch.db();
+
+  db.execute_unprepared(
+    r#"CREATE TABLE "supervisors" ("name" text, "session_id" text);
+       CREATE TABLE "own_room_sessions" ("agent" text, "chat_id" bigint, "session_id" text);
+       CREATE TABLE "room_sessions" ("agent" text, "chat_id" bigint, "harness_session" text);
+       CREATE TABLE "runs" ("agent" text, "chat_id" bigint, "finished_at" bigint);
+       INSERT INTO "supervisors" VALUES ('held', 's'), ('let-go', NULL);
+       INSERT INTO "own_room_sessions" VALUES ('held', 1, 's'), ('held', 2, NULL);
+       INSERT INTO "room_sessions" VALUES ('held', 1, 's'), ('held', 2, NULL);
+       INSERT INTO "runs" VALUES ('held', 1, 100), ('held', 1, 200), ('held', 2, 300), ('held', 1, NULL),
+         ('let-go', 1, 400)"#,
+  )
+  .await
+  .unwrap();
+  db.execute_unprepared(SESSION_ANSWERED_AT_SQL).await.unwrap();
+
+  for (table, seeded) in [("supervisors", 300), ("own_room_sessions", 200), ("room_sessions", 200)] {
+    assert_eq!(
+      texts(
+        db,
+        &format!(r#"SELECT "answered_at"::text AS "text" FROM "{table}" WHERE "answered_at" IS NOT NULL"#)
+      )
+      .await,
+      [seeded.to_string()],
+      "{table}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn the_rest_hours_set_a_provider_at_a_time_are_copied_to_windows_at_the_same_times() {
+  let scratch = Scratch::blank().await;
+  let db = scratch.db();
+
+  db.execute_unprepared(
+    r#"CREATE TABLE "provider_peak_hours" ("id" bigint, "provider" text, "days" text, "starts" text,
+         "ends" text, "timezone" text, "updated_at" bigint);
+       INSERT INTO "provider_peak_hours" VALUES
+         (9, 'second', '[1,2]', '01:00', '04:00', 'UTC', 6),
+         (3, 'first', '[1,2]', '01:00', '04:00', 'UTC', 5);"#,
+  )
+  .await
+  .unwrap();
+  db.execute_unprepared(ACCOUNT_REST_HOURS_SQL).await.unwrap();
+  db.execute_unprepared(
+    r#"INSERT INTO "account_rest_hours" VALUES
+         (7, 'first', '[{"days":[6,7],"starts":"22:00","ends":"02:00","timezone":"Asia/Seoul"},
+           {"days":[3],"starts":"09:00","ends":"10:00","timezone":"UTC"}]', 8),
+         (7, 'second', '[]', 9)"#,
+  )
+  .await
+  .unwrap();
+  db.execute_unprepared(REST_WINDOWS_SQL).await.unwrap();
+
+  let windows = r#"SELECT concat_ws(' ', COALESCE("account"::text, 'platform'), "every_provider", "provider",
+      "days", "starts", "ends", "timezone", "updated_at")
+    FROM "rest_windows" JOIN "rest_window_providers" ON "window_id" = "id" ORDER BY "id""#;
+  let copied = [
+    "platform 0 first [1,2] 01:00 04:00 UTC 5",
+    "platform 0 second [1,2] 01:00 04:00 UTC 6",
+    "7 0 first [6,7] 22:00 02:00 Asia/Seoul 8",
+    "7 0 first [3] 09:00 10:00 UTC 8",
+  ];
+  assert_eq!(texts(db, windows).await, copied);
+  let without = r#"SELECT "account" || ' ' || "provider" FROM "account_rest_without_defaults" ORDER BY 1"#;
+  assert_eq!(texts(db, without).await, ["7 first", "7 second"]);
+  assert_eq!(scratch.count(r#"SELECT COUNT(*) FROM "provider_peak_hours""#, vec![]).await, 2);
+  assert_eq!(scratch.count(r#"SELECT COUNT(*) FROM "account_rest_hours""#, vec![]).await, 2);
+
+  db.execute_unprepared(OLD_REST_HOURS_GONE_SQL).await.unwrap();
+  db.execute_unprepared(ROOM_SESSION_SETTINGS_SQL).await.unwrap();
+  assert_eq!(texts(db, windows).await, copied);
+  assert_eq!(texts(db, without).await, ["7 first", "7 second"]);
 }
 
 #[tokio::test]
@@ -494,6 +714,32 @@ async fn a_blank_database_gets_the_baseline_and_every_migration_made_since() {
   laid.db().execute_unprepared(PIPELINES_SQL).await.unwrap();
   laid.db().execute_unprepared(AGENT_PROJECT_USE_SQL).await.unwrap();
   laid.db().execute_unprepared(TURN_GONE_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUBAGENT_MODEL_SQL).await.unwrap();
+  laid.db().execute_unprepared(TRANSLITERATOR_GONE_SQL).await.unwrap();
+  laid.db().execute_unprepared(AGENT_ROAD_IN_USE_SQL).await.unwrap();
+  laid.db().execute_unprepared(AGENT_FOLLOWS_SOURCE_SQL).await.unwrap();
+  laid.db().execute_unprepared(JOB_REVIEW_PART_REPOSITORIES_SQL).await.unwrap();
+  laid.db().execute_unprepared(WORK_CHECKS_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_LIVE_TALK_SQL).await.unwrap();
+  laid.db().execute_unprepared(PEAK_HOURS_SQL).await.unwrap();
+  laid.db().execute_unprepared(ACCOUNT_REST_HOURS_SQL).await.unwrap();
+  laid.db().execute_unprepared(PERSONAL_ROLES_SQL).await.unwrap();
+  laid.db().execute_unprepared(CATALOGUE_REGISTRY_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_LIVE_ON_SQL).await.unwrap();
+  laid.db().execute_unprepared(SESSION_ANSWERED_AT_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_MEMORY_SHARES_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_LIVE_SPEECH_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_LIVE_ANSWER_SQL).await.unwrap();
+  laid.db().execute_unprepared(MCP_SERVER_PLUGIN_SQL).await.unwrap();
+  laid.db().execute_unprepared(CATALOGUE_OWNERS_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_OUTPUT_LANGUAGE_SQL).await.unwrap();
+  laid.db().execute_unprepared(REST_WINDOWS_SQL).await.unwrap();
+  laid.db().execute_unprepared(AGENT_PROVIDER_PROMPTS_SQL).await.unwrap();
+  laid.db().execute_unprepared(SUPERVISOR_LIVE_SESSION_SQL).await.unwrap();
+  laid.db().execute_unprepared(LIVE_TALK_SESSION_SQL).await.unwrap();
+  laid.db().execute_unprepared(OLD_REST_HOURS_GONE_SQL).await.unwrap();
+  laid.db().execute_unprepared(ROOM_SESSION_SETTINGS_SQL).await.unwrap();
+  laid.db().execute_unprepared(ROOM_BOUND_SUPERVISORS_SQL).await.unwrap();
 
   assert_eq!(shape(migrated.db()).await, shape(laid.db()).await);
   assert_eq!(recorded(migrated.db()).await, every_run());
@@ -1061,4 +1307,162 @@ async fn the_builtin_holds_migration_keeps_a_declaration_s_fixed_skills_fixed() 
     .await,
     ["role_agents.mcp_off", "supervisors.mcp_off", "supervisors.skills_off"]
   );
+}
+
+// The retired transliterator role goes with its agents and everything kept for its slots and sessions, and a role
+// beside it stays whole.
+#[tokio::test]
+async fn the_retired_transliterator_role_is_taken_out_whole_and_a_role_beside_it_stays() {
+  let scratch = Scratch::new().await;
+  let db = scratch.db();
+
+  for (place, role) in ["transliterator", "reader"].into_iter().enumerate() {
+    db.execute_unprepared(&format!(
+      r#"INSERT INTO "roles" ("name", "label", "bundles", "max_concurrent", "position", "created_at", "updated_at",
+           "line", "provider_order", "fold_ratio")
+         VALUES ('{role}', '{role}', '[]', 1, 90, 1, 1, 'search', '[]', 0.5)
+         ON CONFLICT ("name") DO NOTHING;
+         INSERT INTO "role_seeded" ("name") VALUES ('{role}') ON CONFLICT DO NOTHING;
+         INSERT INTO "role_agents" ("name", "role") VALUES ('{role}-01', '{role}');
+         INSERT INTO "role_provider_prompts" ("role", "provider", "prompt", "updated_at")
+           VALUES ('{role}', 'claude-code', 'p', 0);
+         INSERT INTO "role_provider_prompt_seeded" ("role", "provider") VALUES ('{role}', 'claude-code');
+         INSERT INTO "role_slot_requests" ("token", "request_key", "owner", "source", "role", "provider", "model",
+           "effort", "capacity", "state", "enqueued_at", "class")
+           VALUES ('{role}-t', '{role}-k', 'o', 'voice', '{role}', 'deepseek', 'deepseek-flash', '', 1, 'done', 0,
+             'foreground');
+         INSERT INTO "role_slot_reservations" ("token", "reservation_key", "owner", "source", "role", "provider",
+           "model", "effort", "wanted", "state", "created_at", "rowid")
+           VALUES ('{role}-r', '{role}-rk', 'o', 'voice', '{role}', '', '', '', 1, 'held', 0, {place});
+         INSERT INTO "role_sessions" ("role", "path", "provider", "model", "command_key", "session", "opened_at")
+           VALUES ('{role}', '/p', 'claude-code', 'opus', 'key', 's', 0)"#
+    ))
+    .await
+    .unwrap();
+  }
+  db.execute_unprepared(TRANSLITERATOR_GONE_SQL).await.unwrap();
+
+  for (table, column) in [
+    ("roles", "name"),
+    ("role_seeded", "name"),
+    ("role_agents", "role"),
+    ("role_provider_prompts", "role"),
+    ("role_provider_prompt_seeded", "role"),
+    ("role_slot_requests", "role"),
+    ("role_slot_reservations", "role"),
+    ("role_sessions", "role"),
+  ] {
+    assert_eq!(
+      texts(
+        db,
+        &format!(r#"SELECT "{column}" FROM "{table}" WHERE "{column}" IN ('transliterator', 'reader')"#)
+      )
+      .await,
+      ["reader"],
+      "{table}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn a_persons_layer_over_a_role_goes_with_its_role() {
+  let scratch = Scratch::new().await;
+  let db = scratch.db();
+
+  db.execute_unprepared(
+    r#"INSERT INTO "roles" ("name", "label", "bundles", "max_concurrent", "position", "created_at", "updated_at",
+         "line", "provider_order", "fold_ratio", "owner_account")
+       VALUES ('reader-u7', 'Reader', '[]', 1, 90, 1, 1, 'search', '[]', 0.5, 7);
+       INSERT INTO "role_layers" ("role", "account", "updated_at") VALUES ('reader-u7', 7, 1)"#,
+  )
+  .await
+  .unwrap();
+  assert_eq!(texts(db, r#"SELECT "off"::text FROM "role_layers""#).await, ["0"]);
+
+  db.execute_unprepared(r#"DELETE FROM "roles" WHERE "name" = 'reader-u7'"#)
+    .await
+    .unwrap();
+
+  assert_eq!(texts(db, r#"SELECT "role" FROM "role_layers""#).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_copy_keeps_as_its_own_only_the_settings_that_differ_from_its_source() {
+  let scratch = Scratch::blank().await;
+  let db = scratch.db();
+
+  store::migration::up(db).await.unwrap();
+  db.execute_unprepared(r#"ALTER TABLE "role_agents" DROP COLUMN "overrides", DROP COLUMN "ending""#)
+    .await
+    .unwrap();
+  db.execute_unprepared(
+    r#"
+INSERT INTO "role_agents" ("name", "role", "provider", "model", "enabled", "keeps_cache", "added_at", "sessions",
+    "fallbacks", "bundles", "project_use", "owner_account")
+  VALUES ('source', 'coder', 'claude-code', 'claude-opus-5-5', 1, 0, 1, 'keep',
+    '[{"provider":"deepseek","model":"deepseek-flash","effort":null}]', '[]', 1, 7),
+    ('same', 'coder', 'claude-code', 'claude-opus-5-5', 1, 0, 2, 'keep',
+    '[{"model":"deepseek-flash","provider":"deepseek"}]', NULL, 1, 7),
+    ('other-model', 'coder', 'claude-code', 'claude-sonnet-5-5', 1, 0, 3, 'keep',
+    '[{"provider":"deepseek","model":"deepseek-flash"}]', NULL, 1, 7),
+    ('off-source', 'coder', 'claude-code', 'claude-opus-5-5', 0, 1, 4, 'keep', '[]', NULL, 1, 7),
+    ('lone', 'coder', 'claude-code', 'claude-opus-5-5', 0, 1, 5, 'keep', '[]', NULL, 1, 7);
+UPDATE "role_agents" SET "copied_from" = 'source' WHERE "name" IN ('same', 'other-model', 'off-source');
+UPDATE "role_agents" SET "copied_from" = 'gone' WHERE "name" = 'lone';
+"#,
+  )
+  .await
+  .unwrap();
+  db.execute_unprepared(AGENT_FOLLOWS_SOURCE_SQL).await.unwrap();
+
+  let rows = texts(
+    db,
+    r#"SELECT "name" || '=' || coalesce("overrides", '-') FROM "role_agents" ORDER BY "added_at""#,
+  )
+  .await;
+
+  assert_eq!(
+    rows,
+    [
+      "source=-",
+      "same=-",
+      r#"other-model=["roads"]"#,
+      r#"off-source=["roads", "enabled", "keepsCache"]"#,
+      "lone=-",
+    ]
+  );
+}
+
+#[tokio::test]
+async fn the_new_commit_check_takes_the_current_command_only_where_it_still_holds_the_old_seeds() {
+  let scratch = Scratch::new().await;
+  let db = scratch.db();
+  let old = r#"printf '%s' "$BMO_CHECK_REPOSITORIES" | jq -e 'all(.[]; .judged == null) or any(.[]; .changed and .judged != .commit)' >/dev/null"#;
+  let current = policy::work_checks::WORK_CHECKS
+    .seed
+    .iter()
+    .find(|seed| seed.name == "new-commit")
+    .unwrap()
+    .command
+    .trim();
+  let held = r#"SELECT "label" || '|' || "enabled"::text || '|' || "command" AS "text" FROM "work_checks""#;
+
+  for (command, after) in [(old, current), ("exit 0", "exit 0")] {
+    db.execute_unprepared(r#"DELETE FROM "work_checks""#).await.unwrap();
+    scratch
+      .run(
+        r#"INSERT INTO "work_checks" ("name", "label", "command", "words", "once", "enabled", "timeout_seconds",
+             "updated_at") VALUES ('new-commit', 'Mine', $1, 'w', true, false, 30, 1)"#,
+        vec![command.into()],
+      )
+      .await;
+    db.execute_unprepared(NEW_COMMIT_CHECK_SQL).await.unwrap();
+
+    assert_eq!(texts(db, held).await, [format!("Mine|false|{after}")]);
+  }
+
+  db.execute_unprepared(r#"DELETE FROM "work_checks""#).await.unwrap();
+  db.execute_unprepared(NEW_COMMIT_CHECK_SQL).await.unwrap();
+
+  assert_eq!(texts(db, held).await, Vec::<String>::new());
 }

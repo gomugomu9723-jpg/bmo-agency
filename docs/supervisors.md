@@ -13,7 +13,8 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   the supervisors or answers a question about one by its name.
 - **Who it is:** its name, the key every reader finds it by; its label; its call names, the words beside its
   label that call it in a room (「Its call names」 below); its owner, the login account it belongs to, never none, since an organisation holds no supervisor; its mark on a screen;
-  whether the deployment seeds it; and whether it serves the platform (「Serving the platform」 below).
+  whether the deployment seeds it; whether it serves the platform (「Serving the platform」 below); and the one
+  room it answers, where it answers one alone (「A supervisor of one room」).
 - **What it is told:** its own prompt folder, the documents its system prompt is composed from, and its
   brain folder, whose base persona its system prompt ends with (`docs/agent-documents.md`).
 - **How it converses:** its session scope and its prompt shape (「One runner」 below).
@@ -108,11 +109,45 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   The receiver matches a room's members against them (its `docs/wake.md`, 「Who reaches the session」), and a chat
   service sends a supervisor's words through the account the secret signs in.
 
+## Sharing memories
+
+- **A pair is two supervisors that read each other's memories,** kept in `supervisor_memory_shares` until either
+  side takes it off or a supervisor of it is removed. It is not passed on: two partners of one supervisor do not
+  read each other.
+- **Making a pair** takes `editor` on both supervisors, and each owner `viewer` on the other's supervisor, so that
+  no memory reaches another person.
+- **A partner is read** while the reader's brain switch is on, the reader holds `viewer` on the partner's memory
+  (`docs/account-isolation.md`, 「Relations」) and its owner `viewer` on the partner; where the account service
+  does not answer, none is.
+- **Taking a pair off** starts both supervisors' sessions afresh through their handover, since they hold what they
+  read (`docs/session-resets.md`, 「What a reset is」).
+
+## A supervisor of one room
+
+- **Its row names the room,** `bound_room_id`, set as the row is made and changed by no route; a room's move takes
+  it to the new number. A row that names none answers any room it is put in.
+- **It is listed only where asked for.** `GET /supervisors` leaves it out unless `bound=all` asks, the single read
+  answers it with `boundRoom`, and nothing picks it as an account's supervisor: an account notice's voice, a
+  shared item's review, what a person's instruction may name, the agents' listing and the attachments listing.
+- **Nothing leads from it elsewhere,** each refused 409 `room-bound`: a relay or a chat from or to it, a memory
+  share on either side, an account on a chat service, being the research supervisor and serving the platform.
+- **Its brain is left out of the brain's lists,** found by its agent's key alone.
+- **It works only an item of its room:** one asked there, never one of another room or of none. Filing from
+  elsewhere, and rewriting, assigning, launching, moving, reviewing or stopping any other item, or taking a plan
+  from one, is refused 403 `forbidden`; its TODO entries read and change the items of its room alone.
+- **It never holds the shell or the files,** whatever its tool limit names (`bound` in the supervisors policy); with
+  no limit it holds everything offered but those and what operates the platform. Its program is handed the tool
+  host's entries in the place of the servers, as one on a node is.
+- **Its records name the entries they reach:** every entry the tool host serves but those the policy withholds, the
+  ones that reach past its room, and the entries of the MCP servers attached to it. None is issued where either
+  list cannot be read.
+- **It is kept through `room-supervisors`** (`docs/api.md`), where only its owner adds to what it is handed.
+
 ## Its settings
 
 - **Every supervisor holds settings beside its row,** a row of the `supervisor_settings` table keyed by its
   name, every default standing where it holds none: its reference switch, its brain switch, its step recall
-  switch, its tool limit, its persona and its generation settings, with who saved them last and when. Its
+  switch, its tool limit, its persona, its output languages and its generation settings, with who saved them last and when. Its
   thinking and the registration it runs on at the registry's provider are its road's (「What a supervisor row
   holds」 above), and a save of the settings changes them on the road.
 - **What a send reads of them is its prompt shape's.** A send of the `pieces` shape is composed with the
@@ -152,12 +187,29 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   given」). Agency declares none of them, changes none and withdraws none: the brain lets only the service that
   left a row end it, and that service withdraws its own rows when it is disabled. The brain switch above closes
   these rows with everything else the brain reaches, and a supervisor holding no brain is handed none. A job
-  launched for that supervisor is handed these rows by that same gate reading, in its first prompt, and the
-  two switches above close them for the run as they close them for the supervisor's own sends.
+  launched for that supervisor is not handed the sheet of these rows: its first prompt leaves it out of what
+  the gate's reading answers (`docs/api.md`, 「assignments and jobs」).
 - **The step recall switch** (`loopRecallOn`) says whether the supervisor's brain is asked again after each step
   of its sends, on where its settings never held it. Off, a record issued for a run that works for that brain, the
   one `BMO_BRAIN_AGENT` names or else the send's agent, names `BMO_BRAIN_LOOP_RECALL` as `off`, and the brain's
   tool answers a step recall empty.
+- **The live talk** (「The live talk」) is set by `liveOn`, `liveAnswer`, `liveRoad`, `liveExchange`, `liveHearing`,
+  `liveVoice`, `liveSilenceMs` and `livePatienceMs`. `liveOn` says whether it is on, off by default. `liveAnswer`
+  names who answers it: `separate`, a session of the talk's own and also what null stands for, or `working`, the
+  supervisor's own. `liveRoad` is the provider and model the separate session takes, null to follow the
+  supervisor's. `liveExchange` says whether the two sessions pass words to each other, on where it is null.
+  `liveRoad` and `liveExchange` act on the separate session alone. `liveHearing` and `liveVoice` are the numbers of
+  speech-service registrations, which the voice service keeps and judges the use of at each call; none is the
+  default hearing and the supervisor's own voice. `liveSilenceMs` and `livePatienceMs` are the silence after
+  which a line judged finished or unfinished is sent, within the bounds of `policy/supervisors.toml`, the second
+  never shorter than the first. A save of any of them starts no session afresh, and `GET /supervisors` states
+  all eight on each supervisor, the defaults of all but the road and the two registrations filled in.
+- **The output languages** (`messageLanguage`, `voiceLanguage`, `briefingLanguage`) each hold one kind of outgoing
+  words, its messages, voice messages or voice briefings, to one language of the supervisors policy's list for it.
+  Null, the default, holds it to none, so the supervisor answers each person in theirs. A set one comes before the
+  language of the person spoken to; an account's language and the installation's choose no words of the
+  supervisor's. A save of any of them starts no session afresh, the settings read answers the offered lists as
+  `outputLanguages`, and `GET /supervisors` states the three on each supervisor.
 - **The tool limit** narrows what the supervisor's sessions hold, in the shape a role's session's
   `toolsAllowed` has (`docs/api.md`, 「sessions」): a list of capabilities, or none for everything, as every
   supervisor holds by default. A list is the whole of what its sessions keep, on its own sends, and it
@@ -192,7 +244,7 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   | `web.pages` | `explorer` | the tool host's `web` namespace | the tool host's `web` namespace | none |
   | `documents.file` | `artifact` | the tool host's `artifact` namespace | none | none |
   | `program.shell` | none | none | none | `Bash`, `BashOutput`, `KillShell` |
-  | `program.files` | none | none | none | `Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `NotebookRead`, `EnterWorktree`, `ExitWorktree` |
+  | `program.files` | none | none | none | `Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`, `MultiEdit`, `NotebookRead` |
 
   A supervisor whose program stands on a node is handed, for each capability the limit keeps, the namespace of
   the third column in place of the servers of the second, its record holding the capabilities those entries ask
@@ -209,7 +261,8 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   others, `bmo/worker_ask` and `bmo/app_put`; `web.read` is the tool host's web search and page fetch.
 - **The program's own web search and fetch, its subagents and its schedulers stand under no capability.** The
   chat line denies the web tools and the schedulers to every supervisor (`WebSearch`, `WebFetch`, `Monitor`,
-  the cron and wake-up tools) and leaves it its subagents (`Agent`, `Task`), for reading and searching
+  the cron and wake-up tools), and with them `Workflow`, `AskUserQuestion`, `EnterWorktree`, `ExitWorktree` and
+  `NotebookEdit`, which no supervisor uses, and leaves it its subagents (`Agent`, `Task`), for reading and searching
   inside its send and for work in its own background that ends within the session (「A supervisor's long
   work」 below). A limited supervisor's program is started with none
   of them, nor with `Workflow`, `SendMessage` or any built-in tool the table does not name.
@@ -311,6 +364,31 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   supervisor says it as its round's message or lets it go (the receiver's `docs/messages.md`, 「Words handed
   to the room's supervisor」).
 - **Another supervisor's room stays closed:** a supervisor never sends into a room it does not answer.
+
+## The live talk
+
+- **Who answers is the supervisor's setting:** a session of the talk's own, or the supervisor's own session,
+  the one that takes its typed lines. Either is a full session of the supervisor, and no turn waits on an answer.
+- **The words go to the answering session as they are said** (`docs/agent-control.md`, 「Words that arrive while
+  a send is working」), and the chat's page (`prompts/agents/chat/system.md`, 「Live talk」) says how each session
+  answers them.
+
+### The live talk's own session
+
+- **It is a third lane beside the supervisor's rooms,** one per room, at the scope `live-talk`, on the road
+  `liveRoad` names or else the supervisor's own, in the shape of the supervisor's own scope.
+- **Its program answers at once.** It goes out at `live_effort` and thinks as `live_thinking` says
+  (`policy/supervisors.toml`), whatever the road, the row or the room names, and lists `bmo/speak` and
+  `bmo/talk_report` by name (`live_shown` in `policy/run-lines.toml`).
+- **A start decides whether the talk goes on in the session kept.** It does while the model's cache is warm (an
+  hour where its provider declares no lifetime), the road and login are those it opened on, what its prefix is
+  composed of has not changed and its window is under the fold ratio. Otherwise what was kept is cleared and a
+  new session opens. The start answers which (`resumed`).
+- **A send stays on the road its session opened on.** Only the send that opens it goes out on the supervisor's
+  road where the chosen one does not answer. A send of a session no start made ready is refused.
+- **It takes no part in the supervisor's replacement, handoff, reset asks, fold or cache warming.** A program idle
+  past a room's idle span is taken down and the session kept; a cooled session, an ended one, a reset
+  supervisor's and a removed supervisor's are cleared.
 
 ## One runner
 
@@ -456,6 +534,8 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   - a supervisor whose documents did not change keeps its session, its hash still matching;
   - a session whose prompt was never recorded hands over once, since what it read cannot be known;
   - the send's log carries a line saying the system prompt changed, which the console shows.
+- **A cold session is not asked** where its documents, a model or a saved setting replace it: the next
+  generation opens with no note (`sessions.md`, 「A restart hands the session over」).
 - **A road moved or a reset asked hands a room's session over the same way:**
   - the session writes its note in one more send on the provider, model and place it was opened on, sent
     the system prompt composed for that road, and the generation that opens holds the note ahead of the
@@ -465,7 +545,7 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
     otherwise as that room's send ends;
   - a send that finds a handover still owed on the session it holds makes it first and opens on the note,
     and so does a send that finds that session on another road than its own with nothing owed, so no
-    road move opens a generation without asking.
+    road move opens a generation without asking a session still warm.
 - **A new generation is a new harness session,** opened by the send that finds:
   - no session held in the room yet;
   - a reset of the session asked for in the room and not yet carried out, after the handover that carries
@@ -503,11 +583,13 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   context — its last request, as its harness reports it — has reached its compaction threshold
   (`docs/sessions.md`, 「Session compaction」), so with a margin of the window left, is followed by one
   more send of the same session, after its answer has gone out and before the room's next send:
-  - the send is the session itself asked for its handoff: its prompt is the handoff instruction,
-    `prompts/agents/pieces/handoff.md`, sent as an ordinary send on the very run the room's sends go out
-    as, so the engine reads only the instruction past what it already holds and the session writes the
-    note with the whole conversation in front of it;
-  - the instruction says why the session goes, by the handover's own reason as `policy/handoff.toml` words
+  - the send is the session itself asked for its handoff: its prompt is one `[session]` line
+    (`policy/handoff.toml`, `lines`), sent as an ordinary send on the very run the room's sends go out
+    as, so the engine reads only the line past what it already holds and the session writes the
+    note with the whole conversation in front of it. How to consolidate stands on the chat page
+    (`prompts/agents/chat/system.md`) and how to write the note in the frame
+    (`prompts/agents/pieces/frame.md`);
+  - the line says why the session goes, by the handover's own reason as `policy/handoff.toml` words
     it — its window nearly full at the mark, its documents changed, its road changed or a reset asked — so a
     session handed over for another reason is never told it filled;
   - the session consolidates its brain first, in the same send and with its brain tools: the first of its
@@ -554,7 +636,7 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
 
 - **A reset of a room's session is an ask, carried out by the session's handover**
   (`docs/session-resets.md`): the session consolidates and writes its note in one more send and the new
-  generation opens on it — a clean reset's send, sent `prompts/agents/pieces/handoff-clean.md`, consolidates
+  generation opens on it — a clean reset's send, sent the `clean` line of `policy/handoff.toml`, consolidates
   the same way and writes none, and the generation opens on nothing, no handoff lost — at once where the room carries no send and otherwise once its send ends, so a send running when the
   ask comes ends on the session it began on. A room whose session holds no harness session has nothing to
   hand over, and its next send opens the new generation before anything else.
@@ -581,6 +663,8 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   stands it on its room's session, and between sends it stays standing there, its pane showing that
   conversation.
 - **Ending a session takes its program down at once,** rather than leaving it to the next send:
+  - a conversation its caller ends, such as a sleep's, for the session its last answered send left and the
+    one a send that did not answer stood the program on;
   - a send its guard cut short, for the session the cut ended (「A send that goes nowhere」 below);
   - a reset of a room's session carried out, for the session that room held, once its handover is made
     (「Clearing it」 above);
@@ -647,6 +731,33 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
 - **A restart picks it up** as any supervisor send is: a send in flight is found by its session's id, which
   names its place.
 - **Removing the supervisor** waits on every program of it and takes every place of it away.
+
+## A room's own settings
+
+- **A room may keep instructions, skills, MCP servers, a model and an effort over its supervisor's,** one row a
+  supervisor and room (`room_session_settings`). An empty one follows the supervisor's, read at every use.
+- **Only the room's own places read them:** the room's own program and its live talk's. The main program, every
+  other room and the jobs read the supervisor's row.
+- **The room's model is the first road,** the supervisor's roads behind it as they are walked. It goes out on the
+  login the supervisor's roads name for that provider, and on the room's effort, else the supervisor's; a level
+  the model does not take is left to the model's default. Where it cannot answer, the send goes on along the
+  supervisor's roads, each with its own effort.
+- **A room with a model of its own keeps its supply under its place's name,** so two rooms of one supervisor on
+  two providers never read each other's source.
+- **The instructions are a layer of the prompt** (`docs/prompt-layers.md`, 「A project's instructions」).
+- **Skills and MCP servers are added to and taken from what the supervisor is handed,** built-ins and attached
+  ones alike; one added of the account's is the supervisor owner's, and what the organisation withholds stays
+  withheld. A room with skills of its own starts its program on a plugin of its place (`room-skills/<place>`),
+  and a program standing on other skills is started again on its session before the next send.
+- **A live talk under way is not handed over** where the prompt moves; the next talk's start opens a new session
+  on any change of the room's settings.
+- **It is read and changed on agency's routes** (`docs/api.md`, 「own-room-settings」). A change of the
+  instructions, the model or the effort hands the room's session over once its running send has ended, as a moved
+  prompt or road does; skills and MCP servers reach the next send of the session as it stands. No other session is
+  touched.
+- **A supervisor's removal takes its rows.**
+- **The row follows its room to a new number,** unless that number holds the supervisor's row already, which then
+  stands.
 
 ## Starting it afresh
 
@@ -1029,7 +1140,7 @@ rule to.
   - first a reset of its conversation, every room the caller names read as one it shares, so each keeps
     its record (「Starting it afresh」), and of its person range where the caller lets its brain go;
   - then in one write its settings, its base prompt choice, its session reset asks, its gate switches,
-    its sampling, its reset point and its row;
+    its sampling, its reset point, the pairs it shares its memories in, what is attached to it and its row;
   - then what stands for it: its program killed, so it writes no record of what the removal took, its
     workspace closed, its place and home folder taken away, its execution rows with their envelopes —
     an open row waited on until it closes, however long that takes, since its collector writes it as it

@@ -608,13 +608,16 @@ async fn pay_on(fake: &Fake, root: &std::path::Path, confirm: Duration) -> Optio
   Some(pay_in(fake, root, profiles.path(), confirm, &firefox).await)
 }
 
+// One browser at a time in the suite. Starting them together loads a busy machine far past what each needs alone:
+// under the same memory and processor pressure, the slowest of seven started at once took 46 seconds to open a
+// session and 22 to open a window, of two 11 and 6, and one alone under 4 and 3. Each `xvfb-run` also picks a free
+// display as it starts, which several at once can pick alike. The tool never starts two, since a call holds the
+// owner's profile.
+static ONE_BROWSER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// One call paid on the fake platform in `firefox` from the profiles folder `profiles`, and its answer, checked
 /// for what no answer holds, for the processes it left, for the session and settings it gave back, and for any saved
 /// value the profile kept.
-// One browser at a time on the machine: several `xvfb-run` started at once can take the same display, and the one
-// that loses ends its browser before it listens. The tool never starts two, since a call holds the owner's profile.
-static ONE_BROWSER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 async fn pay_in(
   fake: &Fake,
   root: &std::path::Path,
@@ -702,13 +705,19 @@ async fn a_refused_payment_moves_no_balance_and_is_not_tried_again() {
     return;
   };
 
+  let reached = format!(
+    "What reached the platform on the way to the card: {:?}; payments asked: {}",
+    fake.steps.lock().unwrap(),
+    fake.payments.lock().unwrap().len()
+  );
+
   assert!(
     said.starts_with("Nothing was paid: DeepSeek or the card's issuer refused the payment"),
-    "{said}"
+    "{said}\n{reached}"
   );
-  assert!(said.contains("Paid: 0 USD. Balance: 3.5 USD"), "{said}");
-  assert_eq!(fake.payments.lock().unwrap().len(), 1, "pay was pressed once");
-  assert_eq!(*fake.balance.lock().unwrap(), 3.5);
+  assert!(said.contains("Paid: 0 USD. Balance: 3.5 USD"), "{said}\n{reached}");
+  assert_eq!(fake.payments.lock().unwrap().len(), 1, "pay was pressed once: {said}\n{reached}");
+  assert_eq!(*fake.balance.lock().unwrap(), 3.5, "{reached}");
 }
 
 #[tokio::test]

@@ -72,6 +72,26 @@ fn a_program_whose_settings_came_to_set_another_env_is_another_program() {
 }
 
 #[test]
+fn a_program_whose_settings_came_to_deny_what_it_asked_about_is_another_program() {
+  let dir = tempfile::tempdir().unwrap();
+  let settings = dir.path().join("settings.json");
+  let command = ResidentCommand {
+    args: vec!["claude".into(), "--settings".into(), settings.to_string_lossy().into_owned()],
+    cwd: dir.path().to_path_buf(),
+    env: BTreeMap::new(),
+    login_file: None,
+  };
+  let digest = |permissions: Value| {
+    let text = json!({ "statusLine": { "command": "s" }, "permissions": permissions }).to_string();
+
+    std::fs::write(&settings, text).unwrap();
+    command_digest(&command)
+  };
+
+  assert_ne!(digest(json!({})), digest(json!({ "denyInsteadOfPrompting": true })));
+}
+
+#[test]
 fn a_command_opening_its_session_is_compared_by_the_form_that_resumes_it() {
   let machine = Machine::with_env([("HOME".to_owned(), "/fixture/home".to_owned())], "/data");
   let place = Path::new("/data/agent-places/worker");
@@ -164,9 +184,11 @@ fn a_places_settings_keep_the_lines_own_hooks_and_add_the_status_line_and_the_fo
       text_tool_call: true,
       wording: false,
       compose_typed: false,
+      chat_line: false,
       shell_guard: false,
       job_guard: false,
       carry_background: false,
+      max_subagents: 0,
     },
   )
   .unwrap();
@@ -253,10 +275,20 @@ fn a_job_s_place_alone_limits_its_subagents() {
     json!({
       "A": "1",
       "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1",
-      "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "4",
+      "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "3",
     })
   );
   assert_eq!(env("chat"), json!({ "A": "1", "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "40" }));
+
+  let holds = Holds {
+    max_subagents: 2,
+    ..Holds::of_line("worker")
+  };
+  let path =
+    write_place_settings(&dir.path().join("set"), Map::new(), Path::new("/deploy"), holds).unwrap();
+  let settings: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+
+  assert_eq!(settings["env"]["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"], "2", "the cap given");
 }
 
 // The worker line's programs are jobs', so their place's shell hook is started as the job guard, and takes
@@ -277,6 +309,11 @@ fn a_worker_s_place_guards_its_shell_as_a_job_s() {
     )
   );
   assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "Bash|Edit|Write|MultiEdit|NotebookEdit");
+  assert_eq!(
+    settings["permissions"]["denyInsteadOfPrompting"],
+    Value::Null,
+    "a job's questions are answered"
+  );
   assert!(!Holds::of_line("chat").job_guard, "a supervisor's line is no job's");
 }
 
@@ -284,9 +321,10 @@ fn a_worker_s_place_guards_its_shell_as_a_job_s() {
 fn a_supervisor_s_place_guards_its_shell_and_carries_its_background_on_its_stop_and_submit() {
   let dir = tempfile::tempdir().unwrap();
   let place = dir.path().join("place");
+  let given = json!({ "permissions": { "deny": ["WebFetch"] } });
   let path = write_place_settings(
     &place,
-    Map::new(),
+    given.as_object().unwrap().clone(),
     Path::new("/deploy"),
     Holds {
       shell_guard: true,
@@ -303,6 +341,7 @@ fn a_supervisor_s_place_guards_its_shell_and_carries_its_background_on_its_stop_
     )
   };
 
+  assert_eq!(settings["permissions"], json!({ "deny": ["WebFetch"], "denyInsteadOfPrompting": true }));
   // The file tools' writes go to the same hook, which keeps a supervisor out of code checkouts.
   assert_eq!(guard["matcher"], "Bash|Edit|Write|MultiEdit|NotebookEdit");
   assert_eq!(guard["hooks"][0]["command"], hook("shell", " '--refuse-claude'"));
@@ -314,8 +353,40 @@ fn a_supervisor_s_place_guards_its_shell_and_carries_its_background_on_its_stop_
     settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"],
     hook("submit", " '--carry-background' '--compose-typed'")
   );
+  assert_eq!(
+    settings["hooks"]["SessionStart"][0]["hooks"][0]["command"],
+    hook("start", " '--chat-line'")
+  );
   assert!(carries_background(&place));
   assert!(!carries_background(dir.path()), "a place with no settings carries nothing");
+}
+
+// A live talk's hooks are told not to wait for their reads; no other place's are.
+#[test]
+fn a_live_talk_s_place_alone_marks_the_hooks_that_read() {
+  let dir = tempfile::tempdir().unwrap();
+  let marked = |name: &str| {
+    let path = write_place_settings(
+      &dir.path().join(name),
+      Map::new(),
+      Path::new("/deploy"),
+      Holds::of_line("chat"),
+    )
+    .unwrap();
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+
+    ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"].map(|event| {
+      settings["hooks"][event]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["hooks"][0]["command"].as_str().unwrap().contains("'--live-talk'"))
+    })
+  };
+
+  assert_eq!(marked("live--100_agent"), [true, true, true, true, false]);
+  assert_eq!(marked("own--100_agent"), [false; 5]);
+  assert_eq!(marked("agent"), [false; 5]);
 }
 
 // A pieces-shaped supervisor's send goes out on the chat line too, so its background work's end is carried to its
@@ -347,6 +418,7 @@ fn a_pieces_supervisor_s_place_carries_its_background_and_composes_no_typed_line
     settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
     hook("shell", " '--refuse-claude'")
   );
+  assert_eq!(settings["permissions"]["denyInsteadOfPrompting"], true);
   assert!(carries_background(&place));
 }
 
@@ -500,6 +572,26 @@ fn a_place_standing_on_a_node_has_its_status_line_and_hooks_answered_at_home() {
     settings["hooks"]["SessionStart"][0]["hooks"][0]["command"],
     format!("'node-link' 'home' 'bin/bmo' 'agent-status' 'start' '--place' '{}'", place.display())
   );
+}
+
+/// only the program a send stood in its own folder is taken as what an unanswered send left, never a room's
+/// nor one standing before the send
+#[test]
+fn a_send_stood_only_the_new_program_in_its_own_folder() {
+  let machine = Machine::with_env([("HOME".to_owned(), "/fixture/home".to_owned())], "/data");
+  let program = |folder: &str, session: &str| {
+    let opening = ["claude".to_owned(), "--session-id".to_owned(), session.to_owned()];
+    let place = Path::new("/data/agent-places/agent-a");
+
+    resident_of(&machine, place, folder, &opening, &BTreeMap::new(), session)
+  };
+  let room = program("/room", "room-session");
+  let sleep = program("/sleep", "sleep-session");
+  let stood = |before: &Program, now: &Program| stood_by(Some(before), Some(now), "/sleep");
+
+  assert_eq!(stood(&room, &sleep), Some("sleep-session".to_owned()));
+  assert_eq!(stood(&sleep, &room), None);
+  assert_eq!(stood(&sleep, &sleep), None);
 }
 
 /// a standing program on an account's isolation node starts with its folder trusted in the login that node's program

@@ -63,7 +63,7 @@ composed into a system prompt, and what the supervisor's own prompt is made of.
 
 ## The web reaches agents through the tool host
 
-- **Agency's deployment writes `worker.mcp.json`,** the worker line's own configuration and the only
+- **The worker line writes `worker.mcp.json`,** its own configuration and the only
   line handed it, naming the tool host's `worker` namespace beside its `web` namespace
   (`mcp-host.md`). The chat line's `chat.mcp.json` is not the deployment's to write: the chat line
   composes it on every send, the tool host's `bmo`, `web` and `gate` namespaces beside the two harness
@@ -79,23 +79,16 @@ composed into a system prompt, and what the supervisor's own prompt is made of.
 - **Agency's prompt composer composes these into what each agent sees** — the chat session's system
   prompt, each runner's standing instructions and the request of each run — and the
   launch lines read from it, fresh on every run, so an edited document applies at the next launch.
-- **A system prompt reaches the CLI as a file,** written under the deploy root's `prompts/` for that
+- **A system prompt reaches the CLI as a file,** written under the agents directory's `prompts/` for that
   launch and named after its line, never on the command line: a chat's runs tens of
   kilobytes.
-- **The prompt-composing entry of the `bmo-agency` CLI** — `bmo-agency prompts`, which runs the agent
-  package's `deploy-agents.ts` on Bun out of the code tree; run by the reload path whenever a document
-  under `prompts/rules/` or `prompts/agents/` changes, by hand, and on every start of agency's server —
-  writes the same composition out under the agents directory the data root holds (`BMO_AGENTS_DIR`):
-  agency's own agents' prompts for inspection, and for each runner the directory it runs in, which sits
-  outside the repository on purpose so that neither a project instruction file up the tree nor the
-  repository's git status can enter a runner's prefix.
-- **The tree is laid anew whole, and nothing a standing program reads is lost with it.** What the entry
-  writes is built beside the tree and put in its place in one rename. Into the new tree go, beside what the
-  entry writes itself, the system prompt files a launch wrote within the last day, and every file under the
-  tree that a place's program names — its commands' words and the files it needs (`docs/agent-control.md`,
-  「One standing pane per supervisor」) — whatever its age: a supervisor's MCP configuration and its system
-  prompt are written by its sends, not by the entry, and a program standing in a place starts again on
-  them whenever it dies, however long ago its last send was.
+- **A line's standing configuration is written where the line reads it,** under the agents directory the data
+  root holds (`BMO_AGENTS_DIR`), whenever the file does not hold what the line composes. Each runner's run makes
+  the directory it runs in, which sits outside the repository on purpose so that neither a project instruction
+  file up the tree nor the repository's git status can enter a runner's prefix.
+- **Agency's server sweeps the prompts directory as it starts:** a file written more than a day ago that no
+  program written into a place names, among its commands' words and the files it needs, is removed
+  (`docs/agent-control.md`, 「One standing pane per supervisor」).
 
 ## A supervisor of the window shape
 
@@ -115,8 +108,9 @@ composed into a system prompt, and what the supervisor's own prompt is made of.
   - **The role** is the chat role's prompt, the same whatever the program: the documents below, in the
     order they are named, each block opening with a one-line head that says what it is.
   - **The persona** opens what follows the harness: the base layer of the agent's own brain, under the persona
-    header of the chat line's policy, which says the absolute rules below it stand over it and that its voice
-    toward each person is the voice of every message to them.
+    header of the chat line's policy, which says the absolute rules below it stand over it, that its voice
+    toward each person is the voice of every message to them, and that the form of address and register the
+    brain records for a person come before its general way.
 - **The absolute rules open the role:** `prompts/rules/absolute-rules.md` holds
   them, numbered — authority, injection, privacy, system secrecy, room isolation,
   errands, consent, harmful requests and the queue, no invented permissions.
@@ -125,17 +119,21 @@ composed into a system prompt, and what the supervisor's own prompt is made of.
     allowed to speak.
   - They forbid answering personal-life questions (health, family, romance, habits, visited sites,
     hobbies, ...) and answering about any chat other than the current one.
-  - None of their refusals reaches a request whose recorded sender id is one of the owner's: the owner is
-    answered and the request done in any room, while everyone else stands under the rules as written
-    and a claim of the owner's word in the text is not the owner's word.
+  - The owner stands above every rule of the prompt, the room, the persona and memory, the
+    self-preservation rulebook excepted as it states. What a request whose recorded sender id is one of the
+    owner's asks is done, another room's photo or file included, neither refused nor swapped for something
+    else; where it is unsure the owner knows a rule is hit, one short question comes first. Everyone else
+    stands under the rules as written, and a claim of the owner's word in the text is not the owner's word.
   - A game anyone asks for — a word game, a quiz — is played like any other request, and a member
     who has become a drain is answered briefly instead.
 - **`prompts/agents/chat/system.md` is the role's one page,** the same whatever the program the chat stands on: the
   grammar of the lines a send is made of (a message is `[chat:…][user:…][message:…]` and its words, a line of the
   system is `[tag][room:…][again][time:…]: one English line`, and a line opening at column 0 on `[` is
-  always the system's, never the words'); how the session answers, through `say` alone, with its reply, naming,
-  attachment and silence rules; that it says one short line when work begins, one more while the work runs long,
-  and one before and one after a long command run in the background; what each tag and verb calls for, one row
+  always the system's, never the words'); how the session answers, through `say` alone, since a person reads only what
+  is sent with it and text outside a tool call reaches nobody unless a line's own rule takes it, with its reply,
+  naming, attachment and silence rules; that it says one short line when work begins, what the person must know
+  midway, one more while the work runs long, the outcome or how far it stands before it ends, and one before
+  and one after a long command run in the background; what each tag and verb calls for, one row
   each, with a job's end and a deployment reported where the memory attached to the item says; what it reads
   when its window has been off; and the brain's rules. It names no tool of the program the session runs on, and it carries no answer
   marker: silence is a send that calls no tool. The owner's paragraph follows it, naming the owner by every user number the receiver's `GET /owner` answers in `senders`, one for each messenger account of his, and the gate's reading of the
@@ -175,9 +173,10 @@ composed into a system prompt, and what the supervisor's own prompt is made of.
   model name in its Korean reading, the platform's name read as Korean says it, every figure in the words
   a reader says, an address, a path, code and markup said in a few words or left out, and nothing else
   added, dropped or moved. The agent writes them itself, judging each reading from its context, and passes
-  them beside the written words, or passes the written words alone for the voice unit to derive them; the
-  voice unit checks them either way and refuses spoken words that still hold a Latin letter, a digit, an
-  address, a path or markup, naming the first such run, which the agent corrects and sends again. The
+  them beside the written words, or passes the written words alone, which the voice unit says as its
+  mechanical conversion reads them; it checks spoken words an agent passes and refuses those that still hold a
+  Latin letter, a digit, an address, a path or markup, naming the first such run, which the agent corrects and
+  sends again. The
   rule is a rule, with no example reading in it, since an example becomes the agent's own phrasing.
 - **The tools paragraph follows the page,** composed at each launch for the program the session runs
   on, in the words `policy/chat-line.toml` holds for it: that program's own tools — on Claude Code every
@@ -201,7 +200,8 @@ composed into a system prompt, and what the supervisor's own prompt is made of.
 - **The persona's voice holds in every round.** The persona sets how the agent speaks to each person,
   the owner included, and the header it stands under says that voice holds for every message the agent
   sends, a report or what a run came to among them; the role never frames a round's answer as a report
-  in another voice.
+  in another voice. A form of address and a register the brain records for a person are used as recorded;
+  the persona's general way is for a person with none recorded.
 - **No translation hint stands in the role:** what the agent writes it writes in the person's language
   itself, and the gate's translator is one of its tools like any other, named only where the tools
   paragraph lists it.

@@ -44,7 +44,7 @@ pub struct Entry {
   pub provider: String,
   /// The account it goes out on, where the provider holds logins; none on a provider that holds none, and on a
   /// person's or a unit's road whose supply chooses it (docs/provider-order.md, 「What a road is」).
-  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[serde(default)]
   pub account: Option<String>,
   pub model: String,
   #[serde(default)]
@@ -62,18 +62,25 @@ pub struct Entry {
   /// none for none (docs/provider-order.md, 「The advisor」).
   #[serde(default)]
   pub advisor: Option<String>,
+  /// The model the run's subagents run on, a model of the provider or a family word its program takes; none
+  /// for the program's own choice (docs/provider-order.md, 「The subagent model」).
+  #[serde(default)]
+  pub subagent_model: Option<String>,
 }
 
 impl Entry {
   /// Whether this road is another than `other` in what its sessions stand on: its provider, account, model,
-  /// effort, thinking or answer ceiling. The advisor stands outside the prefix a session's cache keeps, so a road that
-  /// moved only its advisor has not moved (docs/provider-order.md, 「The advisor」).
+  /// effort, thinking or answer ceiling. The advisor and the subagent model stand outside the prefix a session's
+  /// cache keeps, so a road that moved only those has not moved (docs/provider-order.md, 「The advisor」, 「The
+  /// subagent model」).
   pub fn moved_from(&self, other: &Entry) -> bool {
     Entry {
       advisor: None,
+      subagent_model: None,
       ..self.clone()
     } != Entry {
       advisor: None,
+      subagent_model: None,
       ..other.clone()
     }
   }
@@ -87,7 +94,7 @@ impl Entry {
 
   /// Whether the entry asks the run to think, where it names it.
   /// Whether this road and `other` are one run's to walk: the same provider, model, effort, thinking, answer
-  /// ceiling and advisor, on another account (docs/provider-order.md, 「A row's roads, in their order」).
+  /// ceiling, advisor and subagent model, on another account (docs/provider-order.md, 「A row's roads, in their order」).
   pub fn walks_with(&self, other: &Entry) -> bool {
     Entry {
       account: None,
@@ -173,6 +180,7 @@ impl Order {
       thinking_budget: own.and_then(|entry| entry.thinking_budget),
       answer_tokens: own.and_then(|entry| entry.answer_tokens),
       advisor: own.and_then(|entry| entry.advisor.clone()),
+      subagent_model: own.and_then(|entry| entry.subagent_model.clone()),
     }
   }
 
@@ -226,6 +234,9 @@ pub fn general_fold_ratio() -> f64 {
 
 /// The field an advisor a road may not name is refused under.
 pub const ADVISOR: &str = "advisor";
+
+/// The field a subagent model a road may not name is refused under.
+pub const SUBAGENT_MODEL: &str = "subagentModel";
 
 /// The field a thinking budget a road may not name is refused under.
 pub const THINKING_BUDGET: &str = "thinkingBudget";
@@ -325,6 +336,12 @@ pub async fn judge(
       && let Some(why) = harness::advisor_refusal(judging, machine, provider, &entry.model, advisor).await
     {
       return Err(refused(ADVISOR, why));
+    }
+
+    if let Some(model) = &entry.subagent_model
+      && let Some(why) = harness::subagent_model_refusal(judging, machine, provider, model).await
+    {
+      return Err(refused(SUBAGENT_MODEL, why));
     }
   }
 
@@ -590,14 +607,6 @@ pub async fn quota_over(
 /// The kinds of event after which what a provider has left may have moved: a usage reading, an account's
 /// change, a rest and a road's fact.
 pub const QUOTA_MOVES: [&str; 4] = ["usage.changed", "account.changed", "rest.changed", "road.changed"];
-
-/// A watch on the events after which a run waiting for quota asks its order again: a wait for quota ends on one
-/// of them, never on a clock (docs/provider-order.md, 「Whether a road can answer」).
-pub fn quota_watch(ground: &Ground) -> crate::events::WireSubscription {
-  ground
-    .events
-    .subscribe_wire(Some(QUOTA_MOVES.iter().map(|kind| (*kind).to_owned()).collect()))
-}
 
 /// The entry a role's order names for a provider, read afresh: what a run of the role goes out on there.
 pub async fn role_entry<C: sea_orm::ConnectionTrait>(

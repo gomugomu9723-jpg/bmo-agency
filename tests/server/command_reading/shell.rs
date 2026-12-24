@@ -40,7 +40,8 @@ fn a_heredoc_body_is_text_beside_the_line_that_opened_it() {
     read.heredocs,
     [Heredoc {
       opener: "cat > x <<'EOF' | wc -l".into(),
-      text: "ls\npkill -f x".into()
+      text: "ls\npkill -f x".into(),
+      quoted: true,
     }]
   );
   assert!(read.commands[1].stdin_given);
@@ -61,7 +62,6 @@ fn substitutions_come_out_with_whether_they_stood_quoted() {
 fn heredoc_bodies_come_out_and_quoted_text_is_blanked() {
   let text = "bun scripts/edit.ts docs/x.md --stdin <<'EOF'\n@@from\nfor each file\nEOF\necho done";
 
-  assert_eq!(without_heredoc_bodies(text), "bun scripts/edit.ts docs/x.md --stdin <<'EOF'\necho done");
   assert_eq!(bare(text), "bun scripts/edit.ts docs/x.md --stdin << '' \n echo done");
   assert_eq!(bare("x --replace 'waits for the run' \"a $b\"c"), "x --replace '' ''c");
 }

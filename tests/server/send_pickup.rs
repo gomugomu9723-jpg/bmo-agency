@@ -8,20 +8,31 @@ use std::process::Child;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agency_server::door::aside;
 use agency_server::door::liveness::Program as LiveProgram;
+use agency_server::door::place_run::{pushed_messages, pushing_file, read_run, record_call};
+use agency_server::door::resident::AsideOutcome;
+use agency_server::door::stall::StallChange;
+use agency_server::herdr_backend::{HerdrSessions, forget_picked_up};
+use agency_server::job_listener::{JobMoment, Moment};
 use agency_server::lines::place::Place;
 use agency_server::now_ms;
-use agency_server::places::Ground;
+use agency_server::places::{Ground, Places};
 use agency_server::queue::running::EXECUTION_CANCEL_PREFIX;
 use agency_server::queue::settings;
-use agency_server::run_pickup::{InFlight, OwnPane, keep, kept, waited};
+use agency_server::run_groups::{KeptShell, kept_records};
+use agency_server::run_pickup::{InFlight, OwnPane, at_start, keep, kept, waited};
+use agency_server::seeds::deployment;
 use agent_host::identity::ProcessIdentity;
+use agent_session::{Aside, FaultKind, SessionId, Sessions};
 use harness_providers::Machine;
 use serde_json::{Value, json};
 
 use crate::support::common;
 use crate::support::common::Scratch;
 use crate::support::common::herdr::HerdrModel;
+use crate::support::rows::supervisor;
+use crate::support::shell::Shelled;
 
 // The send's program, standing for as long as the test does and taken down with it however the test ends.
 struct Program(Child);
@@ -29,6 +40,12 @@ struct Program(Child);
 impl Program {
   fn stand() -> Self {
     Self(std::process::Command::new("sleep").arg("300").spawn().unwrap())
+  }
+}
+
+impl Program {
+  fn identity(&self) -> ProcessIdentity {
+    ProcessIdentity::of(self.0.id() as i32).unwrap()
   }
 }
 
@@ -435,4 +452,1027 @@ async fn a_picked_up_job_send_at_the_limit_menu_hands_back_a_limit_failure() {
     "the road reads the send as stopped answering"
   );
   assert!(!kept(scratch.db(), &run).await, "the send is no longer kept in flight");
+}
+
+// The program standing at the limit menu under subagents it ran and notices it queued after them: the send ends
+// once as a limit, the menu is closed with the interrupt alone, and the login it ran on rests for its model.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_up_send_standing_at_the_limit_menu_closes_it_and_rests_its_login() {
+  picked_up_at_the_menu(true).await;
+  picked_up_at_the_menu(false).await;
+}
+
+async fn picked_up_at_the_menu(failure_hook: bool) {
+  use agency_server::control::claude_accounts::{Judging, accounts, reopens_at};
+  use agency_server::job_listener::{JobMoment, Moment};
+  use agent_session::{Failure, SendEnd};
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let config = home.path().join("config");
+  let login_home = home.path().join("login");
+  std::fs::create_dir_all(config.join("herdr")).unwrap();
+
+  let herdr_model = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
+  let (_workspace, pane) = herdr_model.workspace("the worker", json!(null), None);
+  herdr_model.agent_status(&pane, "blocked");
+  let at = |path: &Path| path.to_string_lossy().into_owned();
+  let machine = Machine::with_env(
+    [
+      ("HOME".to_owned(), at(home.path())),
+      ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+      ("XDG_CONFIG_HOME".to_owned(), at(&config)),
+      ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
+    ],
+    home.path().join("data"),
+  );
+  let service = common::service(&scratch, &[]);
+  let ground =
+    Arc::new(Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr_model.socket.clone()))));
+  let told = Arc::new(std::sync::Mutex::new(Vec::<(i64, Moment)>::new()));
+  let taken = told.clone();
+  ground.hooks.register::<JobMoment, _, _>(move |ask| {
+    taken.lock().unwrap().push(ask);
+
+    async { None }
+  });
+  scratch.run(r#"DELETE FROM "claude_accounts""#, vec![]).await;
+  scratch
+    .run(
+      r#"INSERT INTO "claude_accounts" ("id", "name", "place", "enabled", "credential_kind", "credential_path", "added_at")
+         VALUES ('met', 'met', 1, 1, 'directory', $1, 0)"#,
+      vec![at(&login_home).into()],
+    )
+    .await;
+
+  let place = Place::of(&ground.roots.data, "worker-1");
+  let started_at = now_ms() - 1_000;
+  let transcript = home.path().join("transcript.jsonl");
+  let session = "worker-session".to_owned();
+  let run = "job-51-1".to_owned();
+  let model = "claude-sonnet-5";
+  let limit_words = "You've hit your weekly limit · resets 2am (Asia/Seoul)";
+  let subagent = |id: &str| {
+    json!({ "type": "assistant", "timestamp": stamp(now_ms()), "message": { "id": id, "model": model,
+      "content": [{ "type": "tool_use", "id": id, "name": "Agent", "input": { "prompt": "look" } }] } })
+  };
+  let notice = |id: &str| {
+    json!({ "type": "queue-operation", "operation": "enqueue", "timestamp": stamp(now_ms()),
+      "content": format!("<task-notification>\n<task-id>{id}</task-id>\n<status>completed</status>\n</task-notification>") })
+  };
+
+  append(
+    &transcript,
+    &[
+      handed("the work", now_ms()),
+      subagent("toolu_1"),
+      subagent("toolu_2"),
+      json!({ "type": "assistant", "timestamp": stamp(now_ms()), "isApiErrorMessage": true,
+        "error": "rate_limit",
+        "message": { "id": "e", "model": "<synthetic>",
+          "content": [{ "type": "text", "text": format!("API Error: {limit_words}") }] } }),
+      json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(now_ms()) }),
+      notice("a1"),
+      notice("a2"),
+    ],
+  );
+
+  let program = Program::stand();
+  let identity = ProcessIdentity::of(program.0.id() as i32).unwrap();
+  std::fs::create_dir_all(&place.path).unwrap();
+  std::fs::write(
+    place.path.join("running.json"),
+    json!({ "identity": "old", "pid": identity.pid, "birth": identity.birth, "loop": identity,
+            "starts": 1, "startedAt": started_at, "paneId": pane, "recent": [] })
+    .to_string(),
+  )
+  .unwrap();
+  std::fs::write(
+    place.path.join("run.json"),
+    json!({ "name": run, "title": "the work", "person": false, "startedAt": started_at, "endedAt": null })
+      .to_string(),
+  )
+  .unwrap();
+  append(
+    &place.path.join("status.jsonl"),
+    &[json!({ "at": now_ms(), "payload": {}, "login": { "configDir": at(&login_home), "token": null } })],
+  );
+  append(
+    &place.path.join("hooks.jsonl"),
+    &[json!({ "at": now_ms(), "kind": "submit",
+              "payload": { "session_id": session, "transcript_path": at(&transcript) } })],
+  );
+
+  if failure_hook {
+    append(
+      &place.path.join("hooks.jsonl"),
+      &[json!({ "at": now_ms(), "kind": "failure",
+                "payload": { "session_id": session, "transcript_path": at(&transcript),
+                             "error": "rate_limit", "last_assistant_message": limit_words } })],
+    );
+  }
+
+  let send = InFlight {
+    session: session.clone(),
+    run: run.clone(),
+    key: None,
+    agent: "worker-1".to_owned(),
+    chat_id: None,
+    ledger: None,
+    job: Some(51),
+    seat: None,
+    started_at,
+  };
+
+  scratch
+    .run(
+      r#"INSERT INTO "agent_executions" ("id", "body") VALUES ('execution-1', $1)"#,
+      vec![
+        json!({ "id": "execution-1", "agent": "worker-1", "provider": "claude-code", "model": model,
+                "paneId": pane, "sessionId": session, "startedAt": started_at,
+                "inboxSend": { "name": run } })
+        .to_string()
+        .into(),
+      ],
+    )
+    .await;
+  keep(scratch.db(), &send).await;
+
+  let clock = send.clock();
+  tokio::time::timeout(Duration::from_secs(10), waited(&ground, &place, None, None, &send, clock))
+    .await
+    .expect("the picked-up job send ends at the menu");
+
+  let ends: Vec<SendEnd> = told
+    .lock()
+    .unwrap()
+    .iter()
+    .filter_map(|(_, moment)| match moment {
+      Moment::PickedUpEnded { end, .. } => Some(end.as_ref().clone()),
+      _ => None,
+    })
+    .collect();
+
+  assert_eq!(ends.len(), 1, "the send's picked-up end is told once");
+  assert!(
+    matches!(&ends[0].failure, Some(Failure::Limit { account: Some(account), .. }) if account == "met"),
+    "the send ends as that login's limit: {:?}",
+    ends[0].failure
+  );
+  assert_eq!(
+    herdr_model.keys(),
+    vec![(pane.clone(), vec!["escape".to_owned()])],
+    "the menu is closed with the interrupt and nothing else is typed"
+  );
+  assert!(herdr_model.prompts().is_empty(), "no words go into the menu");
+
+  let held = accounts(scratch.db()).await.unwrap();
+
+  assert!(
+    reopens_at(Judging::of(&ground), &held, Some(model)).await.unwrap().is_some(),
+    "the login is closed to the model"
+  );
+}
+
+// A word put into a picked-up send just before its turn ends: the stop hook run before the program has written
+// the word down closes nothing, and the mark goes once the record holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_word_put_into_a_picked_up_send_holds_its_run_open_until_the_record_holds_it() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let config = home.path().join("config");
+  std::fs::create_dir_all(config.join("herdr")).unwrap();
+
+  let herdr_model = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
+  let (_workspace, pane) = herdr_model.workspace("the worker", json!(null), None);
+  herdr_model.agent_status(&pane, "working");
+  let at = |path: &Path| path.to_string_lossy().into_owned();
+  let machine = Machine::with_env(
+    [
+      ("HOME".to_owned(), at(home.path())),
+      ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+      ("XDG_CONFIG_HOME".to_owned(), at(&config)),
+      ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
+    ],
+    home.path().join("data"),
+  );
+  let service = common::service(&scratch, &[]);
+  let ground =
+    Arc::new(Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr_model.socket.clone()))));
+  let place = Place::of(&ground.roots.data, "worker-1");
+  let started_at = now_ms() - 1_000;
+  let transcript = home.path().join("transcript.jsonl");
+  let session = "worker-session".to_owned();
+  let run = "job-52-1".to_owned();
+  let hook = json!({ "session_id": session, "transcript_path": at(&transcript) });
+
+  append(&transcript, &[handed("the work", now_ms())]);
+
+  let program = Program::stand();
+  let identity = ProcessIdentity::of(program.0.id() as i32).unwrap();
+  std::fs::create_dir_all(&place.path).unwrap();
+  std::fs::write(
+    place.path.join("running.json"),
+    json!({ "identity": "old", "pid": identity.pid, "birth": identity.birth, "loop": identity,
+            "starts": 1, "startedAt": started_at, "paneId": pane, "recent": [] })
+    .to_string(),
+  )
+  .unwrap();
+  std::fs::write(
+    place.path.join("run.json"),
+    json!({ "name": run, "title": "the work", "person": false, "startedAt": started_at, "endedAt": null })
+      .to_string(),
+  )
+  .unwrap();
+  append(&place.path.join("status.jsonl"), &[json!({ "at": now_ms(), "payload": {} })]);
+  record_call(&place.path, "submit", &hook, now_ms(), false, None).unwrap();
+
+  let send = InFlight {
+    session,
+    run: run.clone(),
+    key: None,
+    agent: "worker-1".to_owned(),
+    chat_id: None,
+    ledger: None,
+    job: Some(52),
+    seat: None,
+    started_at,
+  };
+
+  keep(scratch.db(), &send).await;
+
+  let waited_ground = ground.clone();
+  let waited_place = Place::of(&ground.roots.data, "worker-1");
+  let clock = send.clock();
+  let following = tokio::spawn(async move {
+    waited(&waited_ground, &waited_place, None, None, &send, clock).await;
+  });
+  comes_to("the picked-up send listens for words", || aside::listens(&run)).await;
+
+  let offer = aside::offer(&run, "one more thing", vec![31, 32], false).expect("the send listens");
+
+  comes_to("the words are put into the program", || !herdr_model.prompts().is_empty()).await;
+  assert_eq!(
+    pushed_messages(&place.path, &run),
+    vec![31, 32],
+    "the numbers are noted as the word goes in"
+  );
+  record_call(&place.path, "stop", &hook, now_ms(), false, None).unwrap();
+  assert_eq!(read_run(&place.path).unwrap().ended_at, None, "the word is on its way");
+
+  append(
+    &transcript,
+    &[
+      json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(now_ms()) }),
+      json!({ "type": "queue-operation", "operation": "enqueue", "content": "one more thing",
+              "timestamp": stamp(now_ms()) }),
+    ],
+  );
+  assert_eq!(offer.answer.await.unwrap(), AsideOutcome::Delivered);
+  assert!(!pushing_file(&place.path).exists(), "the record holds the word");
+  assert_eq!(aside::unread(&run), vec![31, 32], "the word stands queued");
+
+  append(
+    &transcript,
+    &[
+      json!({ "type": "queue-operation", "operation": "dequeue", "timestamp": stamp(now_ms()) }),
+      handed("one more thing", now_ms()),
+      json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(now_ms()) }),
+    ],
+  );
+  assert_eq!(aside::unread(&run), Vec::<i64>::new(), "the program took it off its queue");
+  herdr_model.agent_status(&pane, "done");
+  record_call(&place.path, "stop", &hook, now_ms(), false, None).unwrap();
+
+  tokio::time::timeout(Duration::from_secs(10), following)
+    .await
+    .expect("the picked-up send ends off its place's record")
+    .expect("the wait does not panic");
+  assert!(!kept(scratch.db(), &run).await, "the send is no longer kept in flight");
+}
+
+// A chat send adopted at the start takes the words pushed into its session, its program working or resting
+// with its turn never ended, until its end is handed back.
+#[tokio::test(flavor = "multi_thread")]
+async fn words_pushed_into_a_picked_up_chat_session_reach_its_send() {
+  for status in ["working", "done"] {
+    let scratch = Scratch::new().await;
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config");
+    std::fs::create_dir_all(config.join("herdr")).unwrap();
+
+    let herdr_model = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
+    let (_workspace, pane) = herdr_model.workspace("the supervisor", json!(null), None);
+    herdr_model.agent_status(&pane, status);
+    let at = |path: &Path| path.to_string_lossy().into_owned();
+    let machine = Machine::with_env(
+      [
+        ("HOME".to_owned(), at(home.path())),
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("XDG_CONFIG_HOME".to_owned(), at(&config)),
+        ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
+      ],
+      home.path().join("data"),
+    );
+
+    store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
+    supervisor(scratch.db(), "chat-agent", &[("session_scope", "room".into())]).await;
+
+    let service = common::service(&scratch, &[]);
+    let places = Places::new(
+      Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr_model.socket.clone()))),
+      Arc::default(),
+    );
+    let ground = places.ground.clone();
+    let sessions = HerdrSessions::new(places);
+    let place = Place::of(&ground.roots.data, "chat-agent");
+    let started_at = now_ms() - 1_000;
+    let transcript = home.path().join("transcript.jsonl");
+    let session = SessionId("chat-agent@-5".into());
+    let run = format!("chat:-5:{status}");
+    let hook = json!({ "session_id": "harness", "transcript_path": at(&transcript) });
+
+    append(&transcript, &[handed("the round", now_ms())]);
+
+    let program = Program::stand();
+    let identity = program.identity();
+    std::fs::create_dir_all(&place.path).unwrap();
+    std::fs::write(
+      place.path.join("running.json"),
+      json!({ "identity": "old", "pid": identity.pid, "birth": identity.birth, "loop": identity,
+              "starts": 1, "startedAt": started_at, "paneId": pane, "recent": [] })
+      .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+      place.path.join("run.json"),
+      json!({ "name": run, "title": "a round", "person": false, "startedAt": started_at, "endedAt": null })
+        .to_string(),
+    )
+    .unwrap();
+    append(&place.path.join("status.jsonl"), &[json!({ "at": now_ms(), "payload": {} })]);
+    record_call(&place.path, "submit", &hook, now_ms(), false, None).unwrap();
+
+    keep(
+      scratch.db(),
+      &InFlight {
+        session: session.0.clone(),
+        run: run.clone(),
+        key: None,
+        agent: "chat-agent".to_owned(),
+        chat_id: Some(-5),
+        ledger: None,
+        job: None,
+        seat: None,
+        started_at,
+      },
+    )
+    .await;
+
+    assert_eq!(at_start(&ground).await.unwrap(), 1);
+    comes_to("the picked-up send listens for words", || aside::listens(&run)).await;
+    // The end of another send of the session leaves this one's run in place.
+    forget_picked_up(&ground, &session, "chat:-5:another");
+
+    let (answered, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+      tokio::join!(sessions.push(&session, "one more thing", &[], &[31], false), async {
+        comes_to("the words are put into the program", || !herdr_model.prompts().is_empty()).await;
+        append(
+          &transcript,
+          &[
+            json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(now_ms()) }),
+            json!({ "type": "queue-operation", "operation": "enqueue", "content": "one more thing",
+                    "timestamp": stamp(now_ms()) }),
+          ],
+        );
+      })
+    })
+    .await
+    .expect("the words are answered");
+
+    assert_eq!(answered.unwrap(), Aside::Delivered, "{status}");
+
+    append(
+      &transcript,
+      &[
+        json!({ "type": "queue-operation", "operation": "dequeue", "timestamp": stamp(now_ms()) }),
+        handed("one more thing", now_ms()),
+        json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(now_ms()) }),
+      ],
+    );
+    herdr_model.agent_status(&pane, "done");
+    record_call(&place.path, "stop", &hook, now_ms(), false, None).unwrap();
+    comes_to("the send's end is handed back", || {
+      ground.outputs.read(&session).is_some_and(|output| !output.running)
+    })
+    .await;
+    assert!(ground.picked_up.lock().unwrap().is_empty(), "{status}");
+
+    let refused = sessions.push(&session, "after the end", &[], &[], false).await.unwrap_err();
+
+    assert_eq!(refused.kind, FaultKind::RunEnded, "{status}: {refused}");
+  }
+}
+
+// A wait on a condition, bounded.
+async fn comes_to(what: &str, held: impl Fn() -> bool) {
+  for _ in 0..600 {
+    if held() {
+      return;
+    }
+
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
+
+  panic!("{what}");
+}
+
+// The bytes this thread has read by now, its reads of files among them.
+fn read_by_this_thread() -> u64 {
+  let io = std::fs::read_to_string("/proc/thread-self/io").unwrap();
+
+  io.lines().find_map(|line| line.strip_prefix("rchar: ")).unwrap().parse().unwrap()
+}
+
+// A picked-up job send whose session's record holds a long history before the send: every look after the first
+// reading takes only what was written since, so what the wait reads does not grow with its looks. The runtime is
+// the test's own thread, so that thread's reads are the wait's.
+#[tokio::test]
+async fn a_picked_up_job_send_reads_its_long_record_once_and_then_what_it_gains() {
+  use agency_server::job_listener::{JobMoment, Moment};
+
+  const HISTORY_BYTES: usize = 4_000_000;
+  const LOOKS: usize = 10;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let config = home.path().join("config");
+  std::fs::create_dir_all(config.join("herdr")).unwrap();
+
+  let herdr_model = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
+  let (_workspace, pane) = herdr_model.workspace("the worker", json!(null), None);
+  herdr_model.agent_status(&pane, "working");
+  let at = |path: &Path| path.to_string_lossy().into_owned();
+  let machine = Machine::with_env(
+    [
+      ("HOME".to_owned(), at(home.path())),
+      ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+      ("XDG_CONFIG_HOME".to_owned(), at(&config)),
+      ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
+    ],
+    home.path().join("data"),
+  );
+  let service = common::service(&scratch, &[]);
+  let ground =
+    Arc::new(Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr_model.socket.clone()))));
+  let ends = Arc::new(std::sync::Mutex::new(Vec::<agent_session::SendEnd>::new()));
+  let taken = ends.clone();
+  ground.hooks.register::<JobMoment, _, _>(move |(_, moment)| {
+    if let Moment::PickedUpEnded { end, .. } = moment {
+      taken.lock().unwrap().push(*end);
+    }
+
+    async { None }
+  });
+  let place = Place::of(&ground.roots.data, "worker-1");
+  let started_at = now_ms() - 1_000;
+  let transcript = home.path().join("transcript.jsonl");
+  let session = "worker-session".to_owned();
+  let run = "job-54-1".to_owned();
+  let hook = json!({ "session_id": session, "transcript_path": at(&transcript) });
+  let said = |id: &str, text: &str, at: i64| {
+    json!({ "type": "assistant", "timestamp": stamp(at), "message": { "id": id,
+      "content": [{ "type": "text", "text": text }] } })
+  };
+  let earlier = started_at - 60_000;
+  let filler = "x".repeat(4_000);
+  let mut history: Vec<Value> = (0..HISTORY_BYTES / filler.len())
+    .map(|n| said(&format!("h{n}"), &filler, earlier))
+    .collect();
+
+  history.push(handed("the work", now_ms()));
+  append(&transcript, &history);
+
+  let program = Program::stand();
+  let identity = program.identity();
+  std::fs::create_dir_all(&place.path).unwrap();
+  std::fs::write(
+    place.path.join("running.json"),
+    json!({ "identity": "old", "pid": identity.pid, "birth": identity.birth, "loop": identity,
+            "starts": 1, "startedAt": started_at, "paneId": pane, "recent": [] })
+    .to_string(),
+  )
+  .unwrap();
+  std::fs::write(
+    place.path.join("run.json"),
+    json!({ "name": run, "title": "the work", "person": false, "startedAt": started_at, "endedAt": null })
+      .to_string(),
+  )
+  .unwrap();
+  append(&place.path.join("status.jsonl"), &[json!({ "at": now_ms(), "payload": {} })]);
+  record_call(&place.path, "submit", &hook, now_ms(), false, None).unwrap();
+
+  let send = InFlight {
+    session,
+    run: run.clone(),
+    key: None,
+    agent: "worker-1".to_owned(),
+    chat_id: None,
+    ledger: None,
+    job: Some(54),
+    seat: None,
+    started_at,
+  };
+
+  keep(scratch.db(), &send).await;
+
+  let size = std::fs::metadata(&transcript).unwrap().len();
+  let before = read_by_this_thread();
+  let waited_ground = ground.clone();
+  let waited_place = Place::of(&ground.roots.data, "worker-1");
+  let clock = send.clock();
+  let following = tokio::spawn(async move {
+    waited(&waited_ground, &waited_place, None, None, &send, clock).await;
+  });
+
+  tokio::time::timeout(Duration::from_secs(60), async {
+    while herdr_model.asked("agent.list") < LOOKS {
+      tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+  })
+  .await
+  .expect("the send is looked at");
+
+  append(
+    &transcript,
+    &[
+      said("done", "Done.", now_ms()),
+      json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(now_ms()) }),
+    ],
+  );
+  herdr_model.agent_status(&pane, "done");
+  record_call(&place.path, "stop", &hook, now_ms(), false, None).unwrap();
+
+  tokio::time::timeout(Duration::from_secs(60), following)
+    .await
+    .expect("the picked-up send ends off its place's record")
+    .expect("the wait does not panic");
+
+  let read = read_by_this_thread() - before;
+
+  assert!(read <= 4 * size, "read {read} bytes of a record of {size}");
+  assert_eq!(ends.lock().unwrap()[0].answer.as_deref(), Some("Done."));
+}
+
+// The hooks of a picked-up send name another record than the one its reader began on: the send ends on what
+// that record says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_up_job_send_ends_on_the_record_its_hooks_turn_to() {
+  use agency_server::job_listener::{JobMoment, Moment};
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let config = home.path().join("config");
+  std::fs::create_dir_all(config.join("herdr")).unwrap();
+
+  let herdr_model = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
+  let (_workspace, pane) = herdr_model.workspace("the worker", json!(null), None);
+  herdr_model.agent_status(&pane, "working");
+  let at = |path: &Path| path.to_string_lossy().into_owned();
+  let machine = Machine::with_env(
+    [
+      ("HOME".to_owned(), at(home.path())),
+      ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+      ("XDG_CONFIG_HOME".to_owned(), at(&config)),
+      ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
+    ],
+    home.path().join("data"),
+  );
+  let service = common::service(&scratch, &[]);
+  let ground =
+    Arc::new(Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr_model.socket.clone()))));
+  let ends = Arc::new(std::sync::Mutex::new(Vec::<agent_session::SendEnd>::new()));
+  let taken = ends.clone();
+  ground.hooks.register::<JobMoment, _, _>(move |(_, moment)| {
+    if let Moment::PickedUpEnded { end, .. } = moment {
+      taken.lock().unwrap().push(*end);
+    }
+
+    async { None }
+  });
+  let place = Place::of(&ground.roots.data, "worker-1");
+  let started_at = now_ms() - 1_000;
+  let first = home.path().join("first.jsonl");
+  let second = home.path().join("second.jsonl");
+  let session = "worker-session".to_owned();
+  let run = "job-55-1".to_owned();
+  let hook = |path: &Path| json!({ "session_id": session, "transcript_path": at(path) });
+
+  append(&first, &[handed("the work", now_ms())]);
+
+  let program = Program::stand();
+  let identity = program.identity();
+  std::fs::create_dir_all(&place.path).unwrap();
+  std::fs::write(
+    place.path.join("running.json"),
+    json!({ "identity": "old", "pid": identity.pid, "birth": identity.birth, "loop": identity,
+            "starts": 1, "startedAt": started_at, "paneId": pane, "recent": [] })
+    .to_string(),
+  )
+  .unwrap();
+  std::fs::write(
+    place.path.join("run.json"),
+    json!({ "name": run, "title": "the work", "person": false, "startedAt": started_at, "endedAt": null })
+      .to_string(),
+  )
+  .unwrap();
+  append(&place.path.join("status.jsonl"), &[json!({ "at": now_ms(), "payload": {} })]);
+  record_call(&place.path, "submit", &hook(&first), now_ms(), false, None).unwrap();
+
+  let send = InFlight {
+    session: session.clone(),
+    run: run.clone(),
+    key: None,
+    agent: "worker-1".to_owned(),
+    chat_id: None,
+    ledger: None,
+    job: Some(55),
+    seat: None,
+    started_at,
+  };
+
+  keep(scratch.db(), &send).await;
+
+  let waited_ground = ground.clone();
+  let waited_place = Place::of(&ground.roots.data, "worker-1");
+  let clock = send.clock();
+  let following = tokio::spawn(async move {
+    waited(&waited_ground, &waited_place, None, None, &send, clock).await;
+  });
+
+  tokio::time::timeout(Duration::from_secs(10), async {
+    while herdr_model.asked("agent.list") < 2 {
+      tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+  })
+  .await
+  .expect("the send is looked at");
+
+  append(
+    &second,
+    &[
+      handed("the work", now_ms()),
+      json!({ "type": "assistant", "timestamp": stamp(now_ms()), "message": { "id": "b",
+        "content": [{ "type": "text", "text": "From the second record." }] } }),
+      json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(now_ms()) }),
+    ],
+  );
+  herdr_model.agent_status(&pane, "done");
+  record_call(&place.path, "stop", &hook(&second), now_ms(), false, None).unwrap();
+
+  tokio::time::timeout(Duration::from_secs(10), following)
+    .await
+    .expect("the picked-up send ends off its place's record")
+    .expect("the wait does not panic");
+  assert_eq!(ends.lock().unwrap()[0].answer.as_deref(), Some("From the second record."));
+  let filed = store::all(
+    scratch.db(),
+    r#"SELECT "source_id" FROM "agent_log" WHERE "run" = $1 AND "source_id" = 'b'"#,
+    vec![run.clone().into()],
+  )
+  .await
+  .unwrap();
+  assert!(!filed.is_empty(), "the second record's lines reach the run's log");
+  assert!(!kept(scratch.db(), &run).await, "the send is no longer kept in flight");
+}
+
+// What the record of an overdue job send holds: a send that started background work of its own, answered and
+// wrote its end, or one still at that call with no end written.
+fn overdue_record(answered: bool) -> Vec<Value> {
+  background_record(answered, now_ms())
+}
+
+// The same record, written at `at`.
+fn background_record(answered: bool, at: i64) -> Vec<Value> {
+  let call = json!({ "type": "assistant", "timestamp": stamp(at), "message": { "id": "a",
+    "content": [{ "type": "tool_use", "id": "t", "name": "Bash",
+      "input": { "command": "make", "run_in_background": true } }] } });
+  let launched = json!({ "type": "user", "timestamp": stamp(at), "message": { "content": [
+    { "type": "tool_result", "tool_use_id": "t", "content": "Command running in background with ID: b1" }] } });
+  let mut lines = vec![handed("the work", at), call, launched];
+
+  if answered {
+    lines.push(json!({ "type": "assistant", "timestamp": stamp(at), "message": { "id": "b",
+      "content": [{ "type": "text", "text": "Waiting on the build." }] } }));
+    lines.push(json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(at) }));
+  }
+
+  lines
+}
+
+// How an overdue send is read: off its place's hooks with its run open, off them with its run already closed by
+// the hooks, or off a pane of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Read {
+  Hooks,
+  ClosedRun,
+  OwnPane,
+}
+
+// A job's send picked up and waited on, with what its test reads of it.
+struct PickedUp {
+  following: tokio::task::JoinHandle<()>,
+  ends: Arc<std::sync::Mutex<Vec<agent_session::SendEnd>>>,
+  stalls: Arc<std::sync::Mutex<Vec<StallChange>>>,
+  herdr_model: HerdrModel,
+  ground: Arc<Ground>,
+  scratch: Scratch,
+  _home: tempfile::TempDir,
+}
+
+// A job's send begun long past its bound picked up over `records`, its program the one named and read as at rest
+// or at work.
+async fn picked_up(
+  read: Read,
+  records: &[Value],
+  at_rest: bool,
+  run: &str,
+  identity: &ProcessIdentity,
+) -> PickedUp {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let config = home.path().join("config");
+  std::fs::create_dir_all(config.join("herdr")).unwrap();
+
+  let herdr_model = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
+  let (_workspace, pane) = herdr_model.workspace("the worker", json!(null), None);
+  herdr_model.agent_status(&pane, if at_rest { "done" } else { "working" });
+  let at = |path: &Path| path.to_string_lossy().into_owned();
+  let machine = Machine::with_env(
+    [
+      ("HOME".to_owned(), at(home.path())),
+      ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+      ("XDG_CONFIG_HOME".to_owned(), at(&config)),
+      ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
+    ],
+    home.path().join("data"),
+  );
+  let service = common::service(&scratch, &[]);
+  let ground =
+    Arc::new(Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr_model.socket.clone()))));
+  let ends = Arc::new(std::sync::Mutex::new(Vec::<agent_session::SendEnd>::new()));
+  let stalls = Arc::new(std::sync::Mutex::new(Vec::<StallChange>::new()));
+  let (taken, told) = (ends.clone(), stalls.clone());
+  ground.hooks.register::<JobMoment, _, _>(move |(_, moment)| {
+    match moment {
+      Moment::PickedUpEnded { end, .. } => taken.lock().unwrap().push(*end),
+      Moment::Stall(change) => told.lock().unwrap().push(change),
+      _ => {}
+    }
+
+    async { None }
+  });
+  let place = Place::of(&ground.roots.data, "worker-1");
+  let started_at = now_ms() - 5 * 60 * 60 * 1_000;
+  let transcript = home.path().join("transcript.jsonl");
+  let session = "worker-session".to_owned();
+
+  append(&transcript, records);
+
+  let send = InFlight {
+    session: session.clone(),
+    run: run.to_owned(),
+    key: None,
+    agent: "worker-1".to_owned(),
+    chat_id: None,
+    ledger: None,
+    job: Some(53),
+    seat: None,
+    started_at,
+  };
+  // The program stands in a pane of its own on every reading, as the send's execution row names it.
+  let own = OwnPane {
+    execution: "execution-1".to_owned(),
+    pane: Some(pane.clone()),
+    transcript: transcript.clone(),
+    session: session.clone(),
+    program: Some(LiveProgram {
+      pid: identity.pid,
+      birth: Some(identity.birth.clone()),
+    }),
+    started_at,
+    provider: "claude-code".to_owned(),
+    model: "claude-sonnet-5".to_owned(),
+    effort: None,
+    role: Some("worker".to_owned()),
+    line: Some("worker".to_owned()),
+    cwd: Some(at(home.path())),
+  };
+
+  if read != Read::OwnPane {
+    let hook = json!({ "session_id": session, "transcript_path": at(&transcript) });
+    let ended_at = (read == Read::ClosedRun).then(now_ms);
+
+    std::fs::create_dir_all(&place.path).unwrap();
+    std::fs::write(
+      place.path.join("running.json"),
+      json!({ "identity": "old", "pid": identity.pid, "birth": identity.birth, "loop": identity,
+              "starts": 1, "startedAt": started_at, "paneId": pane, "recent": [] })
+      .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+      place.path.join("run.json"),
+      json!({ "name": run, "title": "the work", "person": false, "startedAt": started_at, "endedAt": ended_at })
+        .to_string(),
+    )
+    .unwrap();
+    append(&place.path.join("status.jsonl"), &[json!({ "at": now_ms(), "payload": {} })]);
+    append(
+      &place.path.join("hooks.jsonl"),
+      &[json!({ "at": now_ms(), "kind": "submit", "payload": hook })],
+    );
+  }
+
+  keep(scratch.db(), &send).await;
+
+  let waited_ground = ground.clone();
+  let clock = send.clock();
+  let following = tokio::spawn(async move {
+    let pane = (read == Read::OwnPane).then_some(&own);
+
+    waited(&waited_ground, &place, pane, Some(&own), &send, clock).await;
+  });
+
+  PickedUp {
+    following,
+    ends,
+    stalls,
+    herdr_model,
+    ground,
+    scratch,
+    _home: home,
+  }
+}
+
+// A job's send picked up long past its bound, its program the one named, waited on until a word offered to it is
+// reached. Answers how the send ended, where it did, and the shells recorded as kept.
+async fn overdue_send(
+  read: Read,
+  answered: bool,
+  run: &str,
+  identity: &ProcessIdentity,
+) -> (Option<agent_session::SendEnd>, Vec<KeptShell>) {
+  let PickedUp {
+    following,
+    ends,
+    herdr_model,
+    ground,
+    scratch,
+    _home,
+    ..
+  } = picked_up(read, &overdue_record(answered), answered, run, identity).await;
+
+  for _ in 0..600 {
+    if aside::listens(run) {
+      break;
+    }
+
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
+
+  // A look reaches the word only past the bound check, and a send that ends answers it as it goes: it went
+  // into the program or has its answer.
+  let mut offer = aside::offer(run, "one more thing", vec![], false).expect("the send listens");
+  let mut reached = false;
+
+  for _ in 0..600 {
+    reached = !herdr_model.prompts().is_empty() || offer.answer.try_recv().is_ok();
+
+    if reached {
+      break;
+    }
+
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
+
+  assert!(reached, "{read:?}: the offered word is reached");
+
+  let ended = ends.lock().unwrap().first().cloned();
+
+  assert_eq!(
+    herdr_model.keys().iter().any(|(_, keys)| keys.iter().any(|key| key == "escape")),
+    ended.is_some(),
+    "{read:?}: only a send that is cut is interrupted"
+  );
+  assert_eq!(
+    kept(scratch.db(), run).await,
+    ended.is_none(),
+    "{read:?}: a send not cut stays in flight"
+  );
+  following.abort();
+  let _ = following.await;
+
+  let shells = kept_records(&ground.roots.data).into_iter().flat_map(|(_, shells)| shells).collect();
+
+  (ended, shells)
+}
+
+// What a send picked up resting on a shell it left running, its record twenty minutes still, was told of its
+// stalls: read until the first telling, then over further looks.
+async fn resting_stalls(read: Read, run: &str, shelled: &Shelled) -> Vec<StallChange> {
+  let records = background_record(true, now_ms() - 20 * 60 * 1_000);
+  let stage = picked_up(read, &records, true, run, &shelled.program).await;
+
+  for _ in 0..600 {
+    if !stage.stalls.lock().unwrap().is_empty() {
+      break;
+    }
+
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
+
+  let looks = stage.herdr_model.asked("agent.list");
+
+  for _ in 0..600 {
+    if stage.herdr_model.asked("agent.list") >= looks + 2 {
+      break;
+    }
+
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
+
+  stage.following.abort();
+  let _ = stage.following.await;
+
+  stage.stalls.lock().unwrap().clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_up_job_send_resting_on_a_run_that_takes_a_turn_is_not_told_as_stalled() {
+  for (read, run) in [(Read::Hooks, "job-53-8"), (Read::OwnPane, "job-53-9")] {
+    let dir = tempfile::tempdir().unwrap();
+    let shelled = Shelled::stand_as(dir.path(), "b1", "bmo-testbed check");
+
+    assert_eq!(resting_stalls(read, run, &shelled).await, [StallChange::Resumed], "{read:?}");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_up_job_send_resting_on_a_still_command_is_told_as_stalled_once_with_it() {
+  for (read, run) in [(Read::Hooks, "job-53-10"), (Read::OwnPane, "job-53-11")] {
+    let dir = tempfile::tempdir().unwrap();
+    let shelled = Shelled::stand(dir.path(), "b1", &[]);
+    let told = resting_stalls(read, run, &shelled).await;
+
+    let [StallChange::Stalled(stall)] = told.as_slice() else {
+      panic!("{read:?}: one stall is told: {told:?}");
+    };
+
+    assert_eq!(stall.waits.len(), 1, "{read:?}: {stall:?}");
+    assert!(stall.waits[0].tool.contains("make"), "{read:?}: {stall:?}");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_up_job_send_that_answered_is_not_cut_at_its_bound_while_its_background_work_goes() {
+  for (read, run) in [(Read::Hooks, "job-53-1"), (Read::ClosedRun, "job-53-2"), (Read::OwnPane, "job-53-3")]
+  {
+    let program = Program::stand();
+    let (end, _) = overdue_send(read, read != Read::ClosedRun, run, &program.identity()).await;
+
+    assert_eq!(end, None, "{read:?}");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_up_job_send_still_working_is_cut_at_its_bound() {
+  for (read, run) in [(Read::Hooks, "job-53-4"), (Read::OwnPane, "job-53-5")] {
+    let program = Program::stand();
+    let (end, _) = overdue_send(read, false, run, &program.identity()).await;
+    let end = end.expect("the send past its bound is cut");
+
+    assert_eq!(end.outcome, agent_session::Outcome::Failed, "{read:?}");
+    assert!(format!("{end:?}").contains("240-minute bound"), "{read:?}: {end:?}");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_up_job_send_cut_over_a_running_shell_keeps_it_and_kills_its_program() {
+  for (read, run) in [(Read::Hooks, "job-53-6"), (Read::OwnPane, "job-53-7")] {
+    let dir = tempfile::tempdir().unwrap();
+    let shelled = Shelled::stand(dir.path(), "b1", &[]);
+    let (end, shells) = overdue_send(read, false, run, &shelled.program).await;
+
+    assert!(end.is_some(), "{read:?}: the send past its bound is cut");
+    assert!(!shelled.program.alive(), "{read:?}: the send's program still runs");
+    assert!(shelled.shell.alive(), "{read:?}: the running shell was ended");
+
+    let kept: Vec<(i64, &str, &str)> = shells
+      .iter()
+      .map(|shell| (shell.job, shell.run.as_str(), shell.task.as_str()))
+      .collect();
+
+    assert_eq!(kept, [(53, run, "b1")], "{read:?}");
+  }
 }

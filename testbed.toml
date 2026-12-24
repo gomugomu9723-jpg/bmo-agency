@@ -1,14 +1,14 @@
 # How the testbed tests, checks, builds and deploys this repository, in the testbed's declaration format.
 
 testbed = 0
-name = "agency"
+name = "bmo-agency"
 
 [test]
 # The Cargo workspace's crates, the root package's test harness among them, and the TypeScript test files
 # under tests/packages. Each TypeScript test file imports its setup first, so it runs from any folder; the
 # bunfig.toml in tests/packages preloads the same setup for a run started there.
 languages = ["cargo", "bun"]
-# A release runs the TypeScript half of agency, so its packages are installed in every fresh tree.
+# The chat prompt runs the office reader from packages/, so its packages are installed in every fresh tree.
 setup = ["cd packages && bun install --frozen-lockfile", "cd screen-kit && bun install --frozen-lockfile"]
 # The root package's test harness holds every Rust test this repository keeps, and several of its modules
 # run a server against the test database; as one unit it needs more than the testbed's default guard on a
@@ -16,6 +16,11 @@ setup = ["cd packages && bun install --frozen-lockfile", "cd screen-kit && bun i
 # docs/suite.md, 「The guards」).
 guard_seconds = 600
 file_guard_seconds = 300
+# The top-up's payment tests drive one browser at a time, and a test's wait for its turn counts as its own time:
+# on a loaded machine each of the seven took 98 to 123 seconds, past the testbed's default of 120, and a crate's
+# test past the limit ends the whole harness. No wait for a browser is longer for it. `bun test` is handed the
+# same limit.
+test_timeout_seconds = 300
 # No silence limit is named: a command that computes without writing is working by the watch's own reading of
 # processor time, and a build that uses none for the platform's ten minutes waits on a lock, a socket or a child
 # that will not end, which is what that limit is there to end (the testbed's docs/testbed.md, 「A holder whose
@@ -74,8 +79,6 @@ binaries = [
   "bmo-agency",
   "agent-host",
   "pane-head",
-  "harness-machine",
-  "harness-providers",
   "node-link",
   "llm-gateway",
   "worker-ask-tool",
@@ -155,73 +158,25 @@ ln -sfn "$HOME/.local/share/bmo-agency/deploy/bin/bmo-agency" "$HOME/.local/bin/
 # shared Cargo target.
 [[build.step]]
 id = "place-worker-skills"
-command = '''
-set -eu
-common="$(git rev-parse --path-format=absolute --git-common-dir)"
-checkout="$(dirname "$common")/../../resources/skills"
-if [ -n "${BMO_SKILLS_DIR:-}" ]; then
-  skills="$BMO_SKILLS_DIR"
-else
-  skills="$(mktemp -d)"
-  trap 'rm -rf "$skills"' EXIT
-  git -C "$checkout" fetch -q origin main
-  git -C "$checkout" archive FETCH_HEAD | tar -x -C "$skills"
-fi
-target="${BMO_CARGO_TARGET_DIR:-$HOME/.local/share/bmo/cargo-target}"
-release="$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)"
-cargo build --quiet --release --manifest-path "$skills/Cargo.toml" --bin bmo-skills --target-dir "$target"
-"$target/release/bmo-skills" place --bundle worker --into "$release/prompts/agents/worker/plugin" --from "$skills"
-'''
+command = "sh deploy/place-skills worker"
 
 # The coder's and the producer's own bundles, each into its role's plugin directory: a run of the role
 # hands its directory to Claude Code, and every other run carries the worker's. The worker bundle's skills,
-# the ones every job needs whatever its work, are placed beside the role's own, a skill at a time after the
-# bundle, since placing a bundle writes the directory afresh.
+# the ones every job needs whatever its work (the coder takes five of them, the producer all), are placed
+# beside the role's own, a skill at a time after the bundle, since placing a bundle writes the directory afresh.
 [[build.step]]
 id = "place-coder-skills"
-command = '''
-set -eu
-common="$(git rev-parse --path-format=absolute --git-common-dir)"
-checkout="$(dirname "$common")/../../resources/skills"
-if [ -n "${BMO_SKILLS_DIR:-}" ]; then
-  skills="$BMO_SKILLS_DIR"
-else
-  skills="$(mktemp -d)"
-  trap 'rm -rf "$skills"' EXIT
-  git -C "$checkout" fetch -q origin main
-  git -C "$checkout" archive FETCH_HEAD | tar -x -C "$skills"
-fi
-target="${BMO_CARGO_TARGET_DIR:-$HOME/.local/share/bmo/cargo-target}"
-release="$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)"
-cargo build --quiet --release --manifest-path "$skills/Cargo.toml" --bin bmo-skills --target-dir "$target"
-"$target/release/bmo-skills" place --bundle coder --into "$release/prompts/agents/coder/plugin" --from "$skills"
-"$target/release/bmo-skills" list --from "$skills" | awk -F '\t' '$2 == "worker" { print $1 }' | while read -r name; do
-  "$target/release/bmo-skills" place --skill "$name" --into "$release/prompts/agents/coder/plugin"/skills --from "$skills"
-done
-'''
+command = "sh deploy/place-skills coder"
+
+# The scout's and the verifier's plugins: the worker bundle's manifest with only the skills their work uses
+# in its skills folder, so their listings hold no skill of research, investment or restaurants.
+[[build.step]]
+id = "place-reading-role-skills"
+command = "sh deploy/place-skills reading"
 
 [[build.step]]
 id = "place-producer-skills"
-command = '''
-set -eu
-common="$(git rev-parse --path-format=absolute --git-common-dir)"
-checkout="$(dirname "$common")/../../resources/skills"
-if [ -n "${BMO_SKILLS_DIR:-}" ]; then
-  skills="$BMO_SKILLS_DIR"
-else
-  skills="$(mktemp -d)"
-  trap 'rm -rf "$skills"' EXIT
-  git -C "$checkout" fetch -q origin main
-  git -C "$checkout" archive FETCH_HEAD | tar -x -C "$skills"
-fi
-target="${BMO_CARGO_TARGET_DIR:-$HOME/.local/share/bmo/cargo-target}"
-release="$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)"
-cargo build --quiet --release --manifest-path "$skills/Cargo.toml" --bin bmo-skills --target-dir "$target"
-"$target/release/bmo-skills" place --bundle producer --into "$release/prompts/agents/producer/plugin" --from "$skills"
-"$target/release/bmo-skills" list --from "$skills" | awk -F '\t' '$2 == "worker" { print $1 }' | while read -r name; do
-  "$target/release/bmo-skills" place --skill "$name" --into "$release/prompts/agents/producer/plugin"/skills --from "$skills"
-done
-'''
+command = "sh deploy/place-skills producer"
 
 # The gateway's members: the seed of the deployment's own file, the provider APIs it serves beside the
 # registry, each with the key file under the data root's env/ that holds its credential. The deployment
@@ -236,16 +191,6 @@ mkdir -p "$HOME/.local/share/bmo/data/llm-gateway"
 if [ ! -e "$HOME/.local/share/bmo/data/llm-gateway/members.json" ]; then
   cp deploy/llm-gateway-members.json "$HOME/.local/share/bmo/data/llm-gateway/members.json"
 fi
-'''
-
-# The graph service is retired: the external server an earlier deployment registered for its reads is taken out
-# of the tool host's registry, where it still stands.
-[[deploy.step]]
-id = "take-worker-graph"
-phase = "after-health"
-command = '''
-set -eu
-if bmo-pocket list | grep -q worker-graph; then bmo-pocket take worker-graph --service agency; fi
 '''
 
 # Every agent's place rewritten to hand agency's tokens as the files they stand in, once the new server stands
@@ -327,21 +272,6 @@ cp bin/person-nodes-tool tools/person-nodes/tool.toml tools/person-nodes/person_
 bmo-pocket put tools/person-nodes/.placed --placed --service agency --allow nodes.manage
 '''
 
-# The tool host's registry holds no tool of agency's named `delegate`, `room_grant` or `procedures`, since no folder under tools/
-# declares one: a deployment that finds one registered for agency takes it out, once the new server stands
-# (docs/tools.md, 「A tool's folder」).
-[[deploy.step]]
-id = "take-delegate"
-phase = "after-health"
-command = '''
-set -eu
-for name in delegate room_grant procedures; do
-  if bmo-pocket list | grep -q "^$name .* for the service agency:"; then
-    bmo-pocket take "$name" --service agency
-  fi
-done
-'''
-
 [[deploy.step]]
 id = "place-relay"
 phase = "before-flip"
@@ -388,7 +318,7 @@ brain="$HOME/.local/share/bmo-brain/deploy/bin/bmo-brain"
 "$brain" holder withdraw agency
 '''
 
-# The agent packages' own dependencies, which the server's TypeScript side runs on, installed in the build tree and
+# The packages' own dependencies, which the office reader runs on, installed in the build tree and
 # written into the release, so a release and an artifact packed from one (bmo-testbed's docs/artifacts.md) carry them.
 [[build.step]]
 id = "agent-packages"
@@ -427,7 +357,7 @@ fi
 '''
 
 # The release a person's machine runs, packed as an artifact (bmo-testbed's docs/artifacts.md): the binaries with
-# herdr, the crates' folder the gateway reads its hooks from, the agent packages with their dependencies, the placed
+# herdr, the crates' folder the gateway reads its hooks from, the packages with their dependencies, the placed
 # skills and prompts, with Bun to run the packages.
 [artifact]
 keep = ["crates", "packages", "prompts", "runtime"]

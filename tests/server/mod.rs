@@ -2,7 +2,10 @@
 
 mod account_isolation;
 mod account_mark;
+mod deployed;
+mod live_talk;
 mod one_road_send;
+mod outbox;
 mod pin_model;
 mod prompt_layers;
 mod relays;
@@ -23,6 +26,7 @@ mod composition;
 mod conversation_session;
 mod node_tools;
 mod own_agents;
+mod peak_hours;
 mod role_runs;
 mod role_sessions;
 mod command_reading {
@@ -32,8 +36,11 @@ mod command_reading {
   mod reading;
   mod records;
   mod removal;
+  mod reviewed;
   mod saved_values;
   mod shell;
+  mod unread;
+  mod waits;
   mod writes;
 }
 
@@ -82,15 +89,21 @@ mod control {
   mod github_deliveries;
   mod harness;
   mod job_log;
+  mod kept_runs;
   mod mcp;
   mod models;
+  mod organisation_supply;
   mod own_agent_add;
   mod own_agents_view;
   mod own_llm;
   mod own_node_login;
+  mod own_rest_hours;
+  mod own_roles;
+  mod own_room_settings;
   mod owned_accounts;
   mod owner_removal;
   mod path_params;
+  mod peak_hours;
   mod person_ground_routes;
   mod person_node_routes;
   mod personal_models;
@@ -100,6 +113,7 @@ mod control {
   mod repository_removal;
   mod resources;
   mod room_session_reads;
+  mod room_supervisors;
   mod route_away;
   mod run_launch;
   mod run_reads;
@@ -110,6 +124,7 @@ mod control {
   mod session_reset_clean;
   mod sessions;
   mod slot_asks;
+  mod supervisor_memory_shares;
   mod supervisor_reset;
   mod supervisor_road;
   mod supervisor_settings;
@@ -124,12 +139,12 @@ mod control {
   mod workspaces;
 }
 mod conversational;
-mod data_move;
 mod designed;
 
 mod door {
   mod apart;
   mod aside;
+  mod background_keep;
   mod chat_words;
   mod confirm;
   mod endpoint;
@@ -146,6 +161,7 @@ mod door {
   mod record_secrets;
   mod resident;
   mod rest_story;
+  mod resting_runs;
   mod rollout;
   mod session_digests;
   mod session_secrets;
@@ -160,7 +176,6 @@ mod ground;
 mod handoff;
 mod herdr_backend;
 mod hooks;
-mod host_run;
 mod job_logins;
 
 // The job run members built so far; the reset stands beside this and is declared with its module.
@@ -174,6 +189,7 @@ mod job_run {
   mod openrouter_tap;
 }
 mod agent_labels;
+mod agent_road_in_use;
 mod label_values;
 mod keepalive {
   mod logins;
@@ -182,8 +198,10 @@ mod order_run {
   mod places;
 }
 mod catalogue;
+mod catalogue_registry;
 mod person_nodes;
 mod personal_apps;
+mod platform_items;
 mod platform_reads;
 
 mod lines {
@@ -200,7 +218,8 @@ mod lines {
   mod prefix;
   mod runner;
   mod standing;
-  mod token;
+  mod subagent_model;
+  pub(crate) mod token;
   mod trees;
   mod worker;
 }
@@ -228,6 +247,7 @@ mod places {
 }
 mod queue {
   mod cancels;
+  mod job_browser;
   mod leftovers;
   mod orderer;
   mod paths;
@@ -241,6 +261,8 @@ mod relations;
 mod rest;
 mod road;
 mod role_slots;
+mod room_bound_supervisors;
+mod room_supervisor_limits;
 mod rooms;
 mod run_clock;
 mod run_groups;
@@ -279,6 +301,7 @@ mod verbs {
   mod node_service;
   mod quiet;
   mod reload;
+  mod session_key;
   mod step_recall;
   mod tool_brief;
   mod work_node_setup;
@@ -291,6 +314,7 @@ mod watches {
   mod machine;
   mod pressure;
   mod pull_requests;
+  mod recall;
 }
 mod wording;
 

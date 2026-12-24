@@ -18,9 +18,20 @@ round_lead = ""
 # task of a run apart, named as such. The role's prompt says the task is taken whole.
 apart_lead = "The text pasted after this line is the task of this run, put in by the bot you run inside."
 
+# What the typed lead says about words put into a send already working (docs/agent-control.md, 「Words put into
+# a working send are kept in the record」): a notice of agency's own, which asks for no work of its own, and
+# words that add to the work under way. The record's reading tells a notice's send from a handed one by the
+# first of the two.
+notice_lead = "The text pasted after this line is put in by the bot you run inside, on the owner's behalf, as a notice about the work under way: it is no new task."
+joined_lead = "The text pasted after this line is put in by the bot you run inside, on the owner's behalf, as an addition to the work under way rather than the whole of it."
+
 # How often the agent is asked what it is doing. A send runs for minutes or hours, so this is paced for
 # the watching rather than for the answer.
 poll_ms = 1000
+
+# How often the record is looked at while a word asked to be read at once is not yet in it, so the keys that
+# have it read follow it without a whole pace's wait.
+word_look_ms = 100
 
 # How long a question just answered may still stand on the screen before its answer is read as not taken
 # and typed again: the program redraws within a poll or two of the keys.
@@ -76,7 +87,7 @@ hooks_end_wait_ms = 30000
 # Claude Code's own default share of its model's window.
 fold_ratio = 0.85
 
-# How long a send picked up across agency's restart that no job holds may go from its start before it is cut
+# How long a send picked up across agency's restart that no job holds may go from its start unanswered before it is cut
 # (docs/sessions.md, 「A restart hands the session over」): its caller went away with the process before, so
 # nothing else would ever end it. A job's send is held to the job's own bound (`tool-clock.toml`, `[send]`).
 adopted_bound_minutes = 240

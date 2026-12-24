@@ -41,6 +41,7 @@ fn entry(provider: &str, model: &str) -> Entry {
     thinking_budget: None,
     answer_tokens: None,
     advisor: None,
+    subagent_model: None,
   }
 }
 
@@ -1366,9 +1367,24 @@ fn a_road_that_moved_only_its_advisor_has_not_moved() {
     ..held.clone()
   };
 
+  let delegating = Entry {
+    subagent_model: Some("haiku".to_owned()),
+    ..held.clone()
+  };
+
   assert!(!advised.moved_from(&held));
+  assert!(!delegating.moved_from(&held), "nor has one that moved only its subagent model");
   assert!(harder.moved_from(&held));
   assert_eq!(advised.advisor_taken().as_deref(), Some("opus"));
+  assert_eq!(
+    Entry {
+      advisor: Some("claude-opus-5-5".to_owned()),
+      ..entry("anthropic", "claude-sonnet-5-5")
+    }
+    .advisor_taken()
+    .as_deref(),
+    Some("claude-opus-5-5")
+  );
   assert_eq!(
     Entry {
       advisor: Some("opus".to_owned()),
@@ -1614,4 +1630,64 @@ async fn a_road_naming_a_key_that_is_off_refused_or_gone_is_passed_over_for_the_
       (Some("key:999999".to_owned()), "key:999999 is no key of it any more".to_owned()),
     ]
   );
+}
+
+// A refusal for the conversation's size is told from every other refused request, and blocks no road
+// (docs/job-review.md, 「Parts」).
+#[test]
+fn a_refusal_for_the_context_s_size_is_told_from_any_other_refused_request() {
+  for said in [
+    "API Error: 400 prompt of 397005 tokens plus an output limit of 128000 tokens exceeds this server's context of 524288 tokens",
+    "API Error: 400 prompt (491605 tokens) + max tokens (32768) exceeds the context (524288)",
+    "Prompt is too long",
+    "API Error: 400 This model's maximum context length is 524288 tokens",
+  ] {
+    let end = SendEnd::failed("r", said, None);
+
+    assert!(context_refused(&end), "{said}");
+    assert!(stopped_answering(&end, "r").is_none(), "{said}");
+  }
+
+  assert!(!context_refused(&SendEnd::failed("r", "API Error: 400 the request is malformed", None)));
+  assert!(!context_refused(&SendEnd::failed("r", "API Error: 503 the server is busy", None)));
+  assert!(!context_refused(&SendEnd::failed(
+    "r",
+    "prompt (1 tokens) + max tokens (2) exceeds the context (3)",
+    Some(EngineError {
+      kind: Some("max_output_tokens".into())
+    })
+  )));
+  assert!(!context_refused(&SendEnd::answered("r", "Prompt is too long")));
+  assert!(!context_refused(&SendEnd::of("r", Outcome::Stopped)));
+}
+
+#[test]
+fn a_closure_closes_a_provider_an_account_of_it_or_one_model_on_one_account() {
+  let on = |account: Option<&str>, model: &str| Entry {
+    account: account.map(str::to_owned),
+    ..entry("p", model)
+  };
+  let all = Closed::plain("p", "why");
+  let account = Closed {
+    account: Some("a".to_owned()),
+    ..all.clone()
+  };
+  let model = Closed {
+    model: Some("m".to_owned()),
+    ..account.clone()
+  };
+  let closes = |closed: &Closed| {
+    [
+      on(Some("a"), "m"),
+      on(Some("a"), "n"),
+      on(Some("b"), "m"),
+      on(None, "m"),
+      entry("q", "m"),
+    ]
+    .map(|road| closed.closes(&road))
+  };
+
+  assert_eq!(closes(&all), [true, true, true, true, false]);
+  assert_eq!(closes(&account), [true, true, false, false, false]);
+  assert_eq!(closes(&model), [true, false, false, false, false]);
 }

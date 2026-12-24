@@ -155,6 +155,28 @@ pub fn front_matter(text: &str) -> Result<FrontMatter, String> {
   Ok(read)
 }
 
+/// The description a skill of the release or of a built-in is shown with: its front matter's, else, where the YAML
+/// refuses a plain one-line `description` holding `: `, which the programs that run a skill read, the line itself.
+/// Saving and sharing read strictly.
+pub fn shown_description(text: &str) -> Option<String> {
+  if let Ok(front) = front_matter(text) {
+    return Some(front.description);
+  }
+
+  let mut lines = text.lines();
+
+  if lines.next()?.trim_end() != "---" {
+    return None;
+  }
+
+  let mut front = lines.take_while(|line| line.trim_end() != "---");
+  let value = front.find_map(|line| line.strip_prefix("description: "))?.trim();
+  let continued = front.next().is_some_and(|line| line.starts_with([' ', '\t']));
+  let plain = !value.starts_with(['"', '\'', '|', '>', '[', '{', '&', '*', '!']);
+
+  (plain && !continued && !value.is_empty()).then(|| value.to_owned())
+}
+
 /// The folder an account's skills stand in.
 pub fn folder_of(data: &Path, account: &str) -> PathBuf {
   data.join(STORE).join(account)
@@ -350,7 +372,7 @@ pub fn files(data: &Path, account: &str, name: &str) -> Result<(Held, BTreeMap<S
 }
 
 // A version's name: the moment it is saved and a random suffix, as the runner names an app's.
-fn fresh_version() -> String {
+pub(crate) fn fresh_version() -> String {
   let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
   let suffix = (now.subsec_nanos() ^ std::process::id().rotate_left(16)) & 0x00ff_ffff;
 

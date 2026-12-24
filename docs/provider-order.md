@@ -33,7 +33,9 @@ person's run goes out inside its road is `docs/supply.md`.
   - whether the run thinks, where the provider takes the switch;
   - on the registry's provider, the answer ceiling, or none for the registration's own;
   - the advisor, a stronger model the run's program may consult, or none, where the provider takes one
-    (「The advisor」 below).
+    (「The advisor」 below);
+  - on an agent's road, the model the run's subagents run on, or none, where the provider takes one (「The
+    subagent model」 below).
 - **A road names only a provider agency carries,** on whatever line its row runs on (the chat line for a
   supervisor, the role's own line for an agent): every provider stands on every line. A write naming another
   is refused with the provider and why. A road on a provider that holds logins names an account of it the row's owner may use, a gateway road
@@ -49,7 +51,7 @@ person's run goes out inside its road is `docs/supply.md`.
   hold the same provider and model on several accounts, and roads of different providers between them, as
   a subscription login, then an API key, then another login, then another key.
 - **A run goes out on the first road of its list that can take it now** (「Whether a road can answer」 below),
-  judged from the top as the run starts. A supervisor's list is walked from its road in use and then from the top
+  judged from the road its agent runs on now as the run starts. A supervisor's list is walked from its road in use and then from the top
   (`docs/supervisors.md`, 「What a supervisor row holds」). A road that cannot take it for a clear reason — read
   before anything
   goes out, or a send its provider refused for the credential or a limit (「A road that fails」) — is passed
@@ -62,11 +64,11 @@ person's run goes out inside its road is `docs/supply.md`.
   waits as its row's line says.
 - **Roads that follow each other on one provider and model are one run's to walk.** A run goes out on a road and,
   where its account fails under it for a clear reason, goes out again at once on the next road of its list where
-  that road names the same provider, model, effort, thinking and advisor on another account, as a list of logins
+  that road names the same provider, model, effort, thinking, answer ceiling, advisor and subagent model on another account, as a list of logins
   and keys of one provider is meant to be walked. A road of another provider or model is taken by a job's next send (「A road that fails」), never inside the same run. A supervisor's send walks none: its next send stands on
   the first road of its walk that answers (`docs/supervisors.md`).
-- **The list is judged from the top every time,** so a row returns to the head of its walk — its first road, or a
-  supervisor's road in use — as soon as that road can answer again, and a supervisor's session moves back through
+- **The list is judged from the road in use every time,** so a row returns to the head of its walk — a
+  supervisor's or an agent's road in use — as soon as that road can answer again, and a supervisor's session moves back through
   its handoff as it moved away.
 - **A supervisor always holds one road at least.** An agent may hold none and follow the supervisor that asks it
   (「Runs on another's road」 below).
@@ -155,7 +157,8 @@ person's run goes out inside its road is `docs/supply.md`.
   many requests or a spent window (a 429, `rate_limit`), and a refused credential or balance (a 401 or 402,
   `authentication_failed`, `billing_error`).
 - **A request the provider refused for its shape is the work's own:** a 400, 413 or 422, the kinds
-  `invalid_request` and `max_output_tokens`. The run ends failed with that error. A 400 whose words say the key
+  `invalid_request` and `max_output_tokens`. The run ends failed with that error, except a job's send refused for
+  its context's size, which goes on in a new session (`docs/job-review.md`, 「Parts」); that refusal blocks no road. A 400 whose words say the key
   itself cannot be used as it is — the Anthropic API's key that is not scoped to a workspace — is no request's
   shape but the credential's, and reads as a refused credential.
 - **No account outside the road is walked:** a run that fails on its road's account rests that account as the
@@ -314,9 +317,12 @@ person's run goes out inside its road is `docs/supply.md`.
   words the provider names its families by. A run of a road naming none consults nothing.
 - **Each provider answers for itself whether its runs take an advisor,** declared beside its harness, and
   answers `takesAdvisor` on the provider (`docs/api.md`, 「providers, models and model files」). Claude Code
-  on its own logins takes one, as `--advisor` on its program's line (`docs/launch-lines.md`); every provider
-  carried through agency's gateway takes none, since the advisor is a tool Anthropic's own service runs and the
-  gateway hands no request to it. A road of a provider that takes none is refused an advisor as it is written.
+  on its own logins takes one, as `--advisor` on its program's line (`docs/launch-lines.md`), and so does the
+  Anthropic API, whose requests the gateway hands on with the advisor tool as it came; every other provider
+  carried through agency's gateway takes none, since the advisor is a tool Anthropic's own service runs. A road
+  of a provider that takes none is refused an advisor as it is written.
+- **The Anthropic API's advisor is a member of its road whose name is its API id,** since the program sends the
+  name as the advisor's model; a family word is refused there, every family being read as the run's own model.
 - **An advisor ranks at or above the model it advises.** Claude Code's declaration holds the pairings its
   program attaches (`policy/providers/claude-code.toml`, `[advisor]`): for each model, by the start of its name,
   the models that may advise it, also by the start of theirs, the longest start naming a model taking it. A
@@ -333,6 +339,26 @@ person's run goes out inside its road is `docs/supply.md`.
   is no part of a session's key and no road move (`docs/sessions.md`, 「A role's session」 and 「Session
   replacement」): a supervisor's program is started again on its own session with it, and an agent's next run
   resumes its kept session with it.
+
+## The subagent model
+
+- **An agent's road names the model its subagents run on, or names none,** none by default: a model of the
+  provider's own catalogue, or one of the words the provider names its families by. A run of a road naming none
+  is handed nothing, and its program chooses as it does on its own. A supervisor's road names none.
+- **Each provider answers for itself whether its runs take one,** declared beside its harness, and answers
+  `takesSubagentModel` on the provider (`docs/api.md`, 「providers, models and model files」). Claude Code on its
+  own logins takes one (`policy/providers/claude-code.toml`, `[subagent]`). A provider carried through agency's
+  gateway takes none, since its subagents already run on the road's model, and its road is refused one as it is
+  written. A road of Claude Code is refused a model its catalogue does not hold; a family word is kept, and so is any model
+  where the catalogue cannot be read. No pairing with the road's model is asked.
+- **Claude Code is handed two variables,** `CLAUDE_CODE_SUBAGENT_MODEL` naming the model and
+  `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`. The first alone gives way to a model an Agent call or an agent's
+  definition names and does not reach the built-in Explore and Plan agents; with the second every subagent runs
+  on it. The program reads the second from version 2.1.257.
+- **The value is that of the road the run takes,** so a run on a later road of the list runs its subagents as
+  that road says.
+- **A changed subagent model moves no session.** It stands outside the prefix the model's cache keeps and is no
+  part of a session's key.
 
 ## The Claude catalogue
 

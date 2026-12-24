@@ -340,7 +340,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read which words pushed into a session's working run its program has not read. */
+        get: operations["getSessionsWords"];
         put?: never;
         /** Push words into a session's working run. */
         post: operations["createSessionsWords"];
@@ -593,6 +594,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/kept-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The shells jobs left running past their ends. */
+        get: operations["listKeptRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tool-calls": {
         parameters: {
             query?: never;
@@ -687,6 +705,23 @@ export interface paths {
         };
         /** What one task of a supervisor's background work has written: its last lines, or the whole of it within a bound. */
         get: operations["readBackgroundWorkOutput"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/background-work/{task}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A background subagent's record as log lines: the newest page, or a page before or after an id. */
+        get: operations["readBackgroundWorkLines"];
         put?: never;
         post?: never;
         delete?: never;
@@ -854,6 +889,41 @@ export interface paths {
         head?: never;
         /** Change a provider. */
         patch: operations["changeProvider"];
+        trace?: never;
+    };
+    "/peak-hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a window to the platform's peak hours, for every provider or those it names. A platform administrator's alone. */
+        post: operations["addPeakHours"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/peak-hours/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write a window of the platform's peak hours anew. A platform administrator's alone. */
+        put: operations["changePeakHours"];
+        post?: never;
+        /** Remove a window of the platform's peak hours, a seeded one included: a removed seed is not given again. A platform administrator's alone. */
+        delete: operations["removePeakHours"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/gateway-members": {
@@ -1153,6 +1223,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/owned-pipelines/{owner}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The pipelines of one owner and the shared ones beside them, a shared one left out where the owner holds its name, and the owner's default. */
+        get: operations["readOwnedPipelinesByOwner"];
+        put?: never;
+        /** Define a pipeline of the owner's own, checked as a shared one is; a name a shared pipeline or one of the owner's stands under is refused. */
+        post: operations["createOwnedPipelinesByOwner"];
+        /** Remove every pipeline of the owner's and the owner's default, also where there is none. Refused whole while an unfinished job runs on one. */
+        delete: operations["deleteOwnedPipelinesByOwner"];
+        options?: never;
+        head?: never;
+        /** Name the pipeline the owner's jobs run where their items name none, the owner's own or a shared one; null takes the choice back. */
+        patch: operations["changeOwnedPipelinesByOwner"];
+        trace?: never;
+    };
+    "/owned-pipelines/{owner}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The owner's pipeline of a name, else the shared one, saying which: its latest version or the one asked for. */
+        get: operations["readOwnedPipelinesByOwnerByName"];
+        /** Write the next version of a pipeline of the owner's own; a shared one is not reached. */
+        put: operations["changeOwnedPipelinesByOwnerByName"];
+        post?: never;
+        /** Remove a pipeline of the owner's own; a shared one is not reached. Refused for the owner's default and for one an unfinished job runs on. */
+        delete: operations["deleteOwnedPipelinesByOwnerByName"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/work-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The checks run when a coder says the work is done, each with its command, the words handed back to the coder where it fails, the repositories it is for and whether it is on. */
+        get: operations["listWorkChecks"];
+        put?: never;
+        /** Add a check. A platform administrator's alone, since its command runs on the platform's machine. */
+        post: operations["createWorkChecks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/work-checks/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write a check's content over, its name staying. A platform administrator's alone. */
+        put: operations["changeWorkChecksByName"];
+        post?: never;
+        /** Remove a check, a seeded one included: a removed seed is not given again. A platform administrator's alone. */
+        delete: operations["deleteWorkChecksByName"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pipeline-default": {
         parameters: {
             query?: never;
@@ -1408,7 +1553,7 @@ export interface paths {
         delete: operations["deletePersonalSupply"];
         options?: never;
         head?: never;
-        /** Change one of the person's keys: its place or its switch. */
+        /** Change one of the person's keys: its place, its secret or its switch. */
         patch: operations["changePersonalSupply"];
         trace?: never;
     };
@@ -1516,7 +1661,7 @@ export interface paths {
         delete: operations["deleteOrganisationSupply"];
         options?: never;
         head?: never;
-        /** Turn one of an organisation unit's keys or accounts on or off. */
+        /** Turn one of an organisation unit's keys or accounts on or off, or rename an account. */
         patch: operations["changeOrganisationSupply"];
         trace?: never;
     };
@@ -1699,7 +1844,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Agency's own switches: the research supervisor, the downgrade return, the DeepSeek top-up's card and login, the deploy queue's flush minutes, and the queue notices' spans and sizes. */
+        /** Agency's own switches: the research supervisor, the downgrade return, the DeepSeek top-up's card and login, the deploy queue's flush minutes, the queue notices' spans and sizes, and the subagent cap. */
         get: operations["getSettings"];
         put?: never;
         post?: never;
@@ -1840,7 +1985,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say, from a running job, that the step its send works is done, naming the checks owed once the change is live: kept with where each checkout the job holds stands, for the send's end to take, and refused while a checkout holds files no commit took. Asked with the control token or a unit's key, or with the job's own session token. */
+        /** Say, from a running job, that the step its send works is done, naming the checks owed once the change is live: kept with where each checkout the job holds stands, for the send's end to take, and refused while a checkout holds files no commit took or while a work check fails, with the words of each failed check. Asked with the control token or a unit's key, or with the job's own session token. */
         post: operations["createWorkDone"];
         delete?: never;
         options?: never;
@@ -2340,6 +2485,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/supervisors/{supervisorName}/memory-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The supervisors a supervisor shares its memories with. */
+        get: operations["getSupervisorMemoryShares"];
+        /** Set whom a supervisor shares its memories with. */
+        put: operations["setSupervisorMemoryShares"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/supervisors/{supervisorName}/typed-line": {
         parameters: {
             query?: never;
@@ -2368,6 +2531,129 @@ export interface paths {
         put?: never;
         /** Start a supervisor afresh in the ranges named; dryRun counts it first. */
         post: operations["createSupervisorReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/own-room-settings/{roomId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The supervisors a room keeps settings of, and what each sets. */
+        get: operations["listOwnRoomSettings"];
+        put?: never;
+        post?: never;
+        /** A room follows every supervisor in everything again. */
+        delete: operations["forgetAllOwnRoomSettings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/own-room-settings/{roomId}/{supervisorName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A room's settings of one supervisor, each beside the supervisor's. */
+        get: operations["getOwnRoomSettings"];
+        put?: never;
+        post?: never;
+        /** A room follows one supervisor in everything again. */
+        delete: operations["forgetOwnRoomSettings"];
+        options?: never;
+        head?: never;
+        /** Set what a room keeps over one supervisor's settings, null giving a field back. Takes a person's Owner-Key. */
+        patch: operations["changeOwnRoomSettings"];
+        trace?: never;
+    };
+    "/own-room-settings/{roomId}/{supervisorName}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The models a room may be given. */
+        get: operations["listOwnRoomModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/room-supervisors/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the caller may choose for a supervisor of one room. Takes a person's Owner-Key. */
+        get: operations["getRoomSupervisorChoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/room-supervisors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a supervisor of one room, its maker its owner. Takes a person's Owner-Key. */
+        post: operations["createRoomSupervisor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/room-supervisors/{supervisorName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One supervisor of one room. */
+        get: operations["getRoomSupervisor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a supervisor of one room; only its owner adds to what it is handed. Takes a person's Owner-Key. */
+        patch: operations["changeRoomSupervisor"];
+        trace?: never;
+    };
+    "/room-supervisors/{supervisorName}/rest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turn a supervisor of one room's nightly sleep off while it rests, and on again. */
+        put: operations["restRoomSupervisor"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2456,7 +2742,7 @@ export interface paths {
         /** Every agent of every role the caller reaches, by role and name, or one role's. A run's session token takes it. */
         get: operations["listRoleAgents"];
         put?: never;
-        /** Add an agent to a role. */
+        /** Add an agent to a role. A run's session token takes it. */
         post: operations["createRoleAgent"];
         delete?: never;
         options?: never;
@@ -2530,7 +2816,7 @@ export interface paths {
         delete: operations["removeOwnAgent"];
         options?: never;
         head?: never;
-        /** Lay a person's agent on another road, or switch it on or off. */
+        /** Lay a person's agent on another road, switch it on or off, or give it settings of its own. */
         patch: operations["changeOwnAgent"];
         trace?: never;
     };
@@ -2549,6 +2835,79 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/own-agents/{ownerAccount}/rest-hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A person's own rest windows, the platform's they add to, and the providers that may be chosen. */
+        get: operations["ownRestHours"];
+        /** Write the providers a person takes none of the platform's windows for. */
+        put: operations["setOwnRestDefaults"];
+        /** Add a rest window of a person's own. */
+        post: operations["addOwnRestHours"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/own-agents/{ownerAccount}/rest-hours/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write a rest window of a person's own anew. */
+        put: operations["changeOwnRestHours"];
+        post?: never;
+        /** Remove a rest window of a person's own. */
+        delete: operations["dropOwnRestHours"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/own-roles/{ownerAccount}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The platform's roles as a person reads them, their own roles, and what they may change. */
+        get: operations["ownRoles"];
+        put?: never;
+        /** Add a role of the person's own, with one agent of it. */
+        post: operations["createOwnRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/own-roles/{ownerAccount}/{roleName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a role of the person's own, or put a role of the platform's back as it stands there. */
+        delete: operations["removeOwnRole"];
+        options?: never;
+        head?: never;
+        /** Change a role of the person's own, or what they lay over one of the platform's. */
+        patch: operations["changeOwnRole"];
         trace?: never;
     };
     "/own-instructions/{ownerAccount}": {
@@ -2683,11 +3042,11 @@ export interface paths {
         get: operations["getRoleAgent"];
         put?: never;
         post?: never;
-        /** Remove an agent that carries no run. */
+        /** Remove an agent that carries no run. A run's session token takes it. */
         delete: operations["deleteRoleAgent"];
         options?: never;
         head?: never;
-        /** Change any field of an agent. */
+        /** Change any field of an agent. A run's session token takes it. */
         patch: operations["changeRoleAgent"];
         trace?: never;
     };
@@ -3056,6 +3415,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every app, tool and skill, with the roles, supervisors and agents the caller reaches that use each, and an account's own skills and MCP servers. */
+        get: operations["listPlatformItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/attachments/{ownerAccount}": {
         parameters: {
             query?: never;
@@ -3169,6 +3545,74 @@ export interface paths {
         put?: never;
         /** An item of a GitHub repository installed for the account: shared into its company's catalogue aimed at it alone, offered at its home unit, and pinned to the commit it came from. */
         post: operations["installCatalogueGithub"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalogue/{ownerAccount}/registries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The outside skill registries attached to the store for the account. */
+        get: operations["listCatalogueRegistries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalogue/{ownerAccount}/registries/{registry}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A registry's skills for a query, or its most downloaded ones a page at a time for none. */
+        get: operations["searchCatalogueRegistry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalogue/{ownerAccount}/registries/{registry}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A registry's skill read whole and shown before anything is kept: its manifest, what it asks for, the version and source hash it would be pinned to, and the registry's verdict. */
+        post: operations["previewCatalogueRegistry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalogue/{ownerAccount}/registries/{registry}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A registry's skill installed for the account once it passes the hash check, the registry's malware flag and our review, pinned to its version and source hash. */
+        post: operations["installCatalogueRegistry"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3338,8 +3782,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set one locale's text of the item, or clear it, for its maker or owner. */
+        /** Set one locale's text of the item, or clear it, for its owner. */
         post: operations["textCatalogueApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalogue/{ownerAccount}/apps/{appId}/listing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the plugin's listing, with no new version, for its owner. */
+        post: operations["setCatalogueAppListing"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3751,6 +4212,8 @@ export interface components {
             holder: string | null;
             prefixChangeReason: string | null;
             options: unknown;
+            /** @description On the answer to a live talk's start, whether it went on in the session it kept rather than opening one. */
+            resumed?: boolean | null;
             /**
              * Format: double
              * @description The share of its model's window the session may fill before it is folded once the send that crossed it is
@@ -3784,6 +4247,16 @@ export interface components {
              */
             handoffLost: boolean;
             /**
+             * @description Whether that handoff was skipped on purpose, the session's cache having cooled.
+             * @default false
+             */
+            handoffSkipped: boolean;
+            /**
+             * @description Why agency owes a replacement of a supervisor's session and makes it itself, or none where it owes none.
+             * @default null
+             */
+            replacementOwed: string | null;
+            /**
              * @description The run the session carries as this member is read, none while it carries none. A listing does not say it.
              * @default null
              */
@@ -3793,7 +4266,7 @@ export interface components {
          * @description One of the values the API accepts.
          * @enum {string}
          */
-        SessionScope: "room" | "agent" | "role" | "conversation";
+        SessionScope: "room" | "own-room" | "live-talk" | "agent" | "role" | "conversation";
         /**
          * @description The body that starts a session: the agent, the scope, the room and the options, with the older
          *     top-level names read where the options name none.
@@ -3884,7 +4357,7 @@ export interface components {
         };
         /**
          * @description The parts of a road a role's session's caller resolved: its answer ceiling, whether it thinks, the most its
-         *     thinking may spend, and the accounts its send walks, in order.
+         *     thinking may spend, the model its subagents run on, and the accounts its send walks, in order.
          */
         RoadParts: {
             /** Format: uint64 */
@@ -3892,6 +4365,7 @@ export interface components {
             thinking?: boolean | null;
             /** Format: int64 */
             thinkingBudget?: number | null;
+            subagentModel?: string | null;
             accounts?: string[] | null;
         };
         /** @description A pool the demands of a work stand in: its key, and the most cards they use of one service at once. */
@@ -3989,6 +4463,11 @@ export interface components {
             text: string;
             /** @description What opened that send. */
             opened: components["schemas"]["SpannedAnswerOpened"];
+            /**
+             * Format: int64
+             * @description When that send ended, in epoch milliseconds, where its record stamps it.
+             */
+            endedAt?: number | null;
         };
         /**
          * @description What opened a send of a round: `handed` for words handed over, the round's own prompt or words pushed
@@ -4007,6 +4486,11 @@ export interface components {
              *     is answered with its end once it has ended.
              */
             key?: string | null;
+            /**
+             * @description Whether agency ends the session once this send has ended, however it ended and whether or not its sender
+             *     still waits.
+             */
+            endsSession?: boolean | null;
             room?: components["schemas"]["RoomBlockAsk"] | null;
             via?: string | null;
             basePersona?: string | null;
@@ -4020,6 +4504,11 @@ export interface components {
              *     stands on where that is an isolation node of this machine.
              */
             files?: string[] | null;
+            /**
+             * @description Whether this is one of the sends of a handoff agency asked for, which alone goes into the session lent to
+             *     it.
+             */
+            handoff?: boolean | null;
             /** Format: int64 */
             job?: number | null;
             /** Format: int64 */
@@ -4102,6 +4591,16 @@ export interface components {
             words: string;
             /** @description The room files the words name, laid as a send's are. */
             files?: string[] | null;
+            /** @description The numbers of the room messages the words carry, which the run's items may then answer. */
+            answers?: number[];
+            /** @description Whether the working program is to read the words at once rather than at its next step. */
+            now?: boolean;
+        };
+        /** @description WordsUnread: the words pushed into a session's run that its program has not read. */
+        WordsUnread: {
+            run: string;
+            /** @description the numbers of the room messages those words carry */
+            unread: number[];
         };
         /** @description What became of words said to a run or a worker. */
         WordsSent: {
@@ -4480,6 +4979,11 @@ export interface components {
             rests: components["schemas"]["RunWaitRest"][];
             /** @description The shell commands the run's send stands in. */
             commandRun: components["schemas"]["RunWaitCommands"] | null;
+            /**
+             * @description Every shell the send has left running in the background, at rest or at work, oldest first.
+             * @default []
+             */
+            background: components["schemas"]["RunWaitRest"][];
         };
         /** @description The question a send waits on, and when its call was first seen waiting. */
         RunWaitAnswer: {
@@ -4497,7 +5001,7 @@ export interface components {
             /** Format: int64 */
             failed: number | null;
         };
-        /** @description One shell command a resting round waits on, moved into the background at `at`. */
+        /** @description One shell command moved into the background at `at`. */
         RunWaitRest: {
             task: string;
             command: string;
@@ -4517,6 +5021,36 @@ export interface components {
             description: string | null;
             /** Format: int64 */
             at: number;
+        };
+        /** @description The shells kept past their jobs' ends, the longest kept first. */
+        KeptRunList: {
+            items: components["schemas"]["KeptRun"][];
+        };
+        /** @description One shell a job left running past its end, as agency's record keeps it. */
+        KeptRun: {
+            /** @description The run's name of the job that started it. */
+            run: string;
+            /** Format: int64 */
+            job: number;
+            /** @description The background task the shell ran as in that job's session. */
+            task: string;
+            command: string;
+            description: string | null;
+            /** Format: int64 */
+            backgroundedAt: number;
+            /** Format: int64 */
+            keptAt: number;
+            /**
+             * Format: int32
+             * @description The first of the shell's recorded processes, none where none was recorded.
+             */
+            pid: number | null;
+            /** @description Whether any of its recorded processes still runs. */
+            running: boolean;
+            /** @description The file the task's output goes to. */
+            output: string;
+            /** @description The log the command writes, where one was found. */
+            log: string | null;
         };
         /** @description A tool call made, and the result as the tool answered it. */
         ToolCalled: {
@@ -4826,6 +5360,16 @@ export interface components {
              * @default []
              */
             advisorWords: string[];
+            /**
+             * @description Whether a road of it may name the model its subagents run on.
+             * @default false
+             */
+            takesSubagentModel: boolean;
+            /**
+             * @description The family words such a road may name that model by beside a model of its own; empty where it takes none.
+             * @default []
+             */
+            subagentModelWords: string[];
             /** @description Every launch line, the same on every provider. */
             lines: string[];
             quota: components["schemas"]["ProviderQuota"];
@@ -4879,6 +5423,11 @@ export interface components {
             headers?: {
                 [key: string]: string;
             } | null;
+            /**
+             * @description The platform's windows of peak hours that are for it, in the order they were added (docs/peak-hours.md).
+             * @default []
+             */
+            peakHours: components["schemas"]["PeakHours"][];
         };
         /** @description ProviderQuota: what a provider has left as an order reads it. */
         ProviderQuota: {
@@ -4952,6 +5501,31 @@ export interface components {
             answerTokens: number;
             thinking: boolean;
         };
+        /** @description One rest window, of the platform's peak hours or of a person's own. */
+        PeakHours: {
+            /** Format: int64 */
+            id: number;
+            /** @description The providers it is for, or null for every provider. */
+            providers: string[] | null;
+            /** @description ISO weekdays it starts on, 1 Monday to 7 Sunday. */
+            days: number[];
+            /** @description `HH:MM` on the zone's clock. */
+            starts: string;
+            /** @description `HH:MM`; earlier than the start it ends the next day, equal to it it lasts 24 hours. */
+            ends: string;
+            /** @description An IANA time zone name. */
+            timezone: string;
+            /**
+             * Format: int64
+             * @description The start of the occurrence running or to come, in epoch seconds.
+             */
+            startsAt: number | null;
+            /**
+             * Format: int64
+             * @description That occurrence's end, in epoch seconds.
+             */
+            endsAt: number | null;
+        };
         /** @description The body that throws a provider's switch. */
         ProviderChange: {
             enabled?: boolean | null;
@@ -5012,6 +5586,15 @@ export interface components {
             } | null;
             /** @description On where absent. */
             enabled?: boolean | null;
+        };
+        /** @description The whole of a rest window, as it is added or written anew. */
+        PeakHoursWrite: {
+            /** @description The providers it is for, or null for every provider. */
+            providers: string[] | null;
+            days: number[];
+            starts: string;
+            ends: string;
+            timezone: string;
         };
         /** @description The gateway's members, in the members file's order. */
         GatewayMemberPage: {
@@ -5847,14 +6430,16 @@ export interface components {
             come: boolean | null;
         };
         /**
-         * @description JobWaiting: what a job under way waits on, as one kind and its facts, never as a sentence (docs/api.md,
+         * @description JobWaiting: what a job under way waits on, as one kind and its facts (docs/api.md,
          *     「assignments and jobs」, 「item states」). `for` is the kind: `background-work`, `command`, `answer`, `seat`,
-         *     `road`, `card`, `supply`, `checkout` or `review`. `since` is the epoch milliseconds the wait began; a live job
+         *     `road`, `card`, `supply`, `checkout`, `room` or `review`. `since` is the epoch milliseconds the wait began; a live job
          *     that is not on the model answers one for every kind. The kind's own value stands under the key that names the thing it names and under no
          *     other: `seat` for the agent or role behind a seat, beside `place`, the queue whose seat of a role is waited for, `checkout` for the repository, `service` for the card
          *     service, `check` and `orderer` for a report before its orderer and `owes` for the send a review owes of its
          *     own (`close` or `live`). `resting` tells a round resting on its own background work (`true`) from a send holding its commands
-         *     open (`false`), and `waits` names each thing it stands on.
+         *     open (`false`), and `waits` names each thing it stands on. `reason` is the code of why a `seat` wait of a stage
+         *     stands, null on every other kind and where none is read. `said` is the words that go with it: the supervisor's
+         *     own for `seat-wait`, and for a `room` wait the refusal with its figures; null otherwise.
          */
         JobWaiting: {
             for: string;
@@ -5869,6 +6454,10 @@ export interface components {
             place: string | null;
             checkout: string | null;
             service: string | null;
+            /** @default null */
+            reason: string | null;
+            /** @default null */
+            said: string | null;
             /** Format: int64 */
             question: number | null;
             parked: boolean | null;
@@ -6312,6 +6901,103 @@ export interface components {
             node: components["schemas"]["PipelineNode"][];
             edge: components["schemas"]["PipelineEdge"][];
         };
+        /** @description OwnedPipelineList: what one owner's jobs can run. */
+        OwnedPipelineList: {
+            /** @description The owner's own choice; null where the owner made none and the shared default runs. */
+            default: components["schemas"]["OwnedPipelineDefault"] | null;
+            /** @description The owner's own; `default` marks the one the owner chose. */
+            pipelines: components["schemas"]["PipelineSummary"][];
+            /** @description The shared ones no pipeline of the owner's shares a name with; `default` marks the shared default. */
+            shared: components["schemas"]["PipelineSummary"][];
+        };
+        /** @description OwnedPipelineDefault: the pipeline an owner's jobs run where their items name none. */
+        OwnedPipelineDefault: {
+            name: string;
+            /** @description Whether it is a shared pipeline rather than one of the owner's own. */
+            shared: boolean;
+        };
+        /**
+         * @description OwnedPipelineDefaultChange: the pipeline an owner's jobs run where their items name none, the owner's own or a
+         *     shared one; null takes the choice back. The member is always said.
+         */
+        OwnedPipelineDefaultChange: {
+            default: string | null;
+        };
+        /** @description OwnedPipelineRecord: one pipeline as an owner reads it. */
+        OwnedPipelineRecord: {
+            /**
+             * @description Whether it is a shared pipeline rather than one of the owner's own; `default` marks the shared default on a
+             *     shared one and the owner's choice on the owner's own.
+             */
+            shared: boolean;
+            name: string;
+            /**
+             * Format: int64
+             * @description The version `node` and `edge` are.
+             */
+            version: number;
+            /** @description Whether the pipeline is the one a job runs where its item names none. */
+            default: boolean;
+            node: components["schemas"]["PipelineNode"][];
+            edge: components["schemas"]["PipelineEdge"][];
+            versions: components["schemas"]["PipelineVersion"][];
+        };
+        /** @description WorkCheckList: the checks that stand. */
+        WorkCheckList: {
+            checks: components["schemas"]["WorkCheck"][];
+        };
+        /**
+         * @description WorkCheck: one check run when a coder says the work is done (docs/job-review.md, 「The worker's word that the work
+         *     is done」): a shell command run in a checkout, which passes on exit code 0, and the words handed back to the coder
+         *     where it fails.
+         */
+        WorkCheck: {
+            /** @description The key that never changes. */
+            name: string;
+            label: string;
+            command: string;
+            /** @description The words handed back, with `{repository}`, `{path}`, `{commit}` and `{output}` filled in. */
+            words: string;
+            /** @description The repositories it is for; none is every one. */
+            repositories: string[];
+            /** @description Whether it runs once a job rather than once for every changed repository. */
+            once: boolean;
+            enabled: boolean;
+            /** Format: int64 */
+            timeoutSeconds: number;
+            /**
+             * Format: int64
+             * @description Epoch milliseconds.
+             */
+            updatedAt: number;
+        };
+        /** @description WorkCheckCreate: a check to add. */
+        WorkCheckCreate: {
+            name: string;
+            label: string;
+            command: string;
+            words: string;
+            /** @default [] */
+            repositories: string[];
+            /** @default false */
+            once: boolean;
+            enabled: boolean;
+            /** Format: int64 */
+            timeoutSeconds: number;
+        };
+        /** @description WorkCheckChange: a check's new content, written over the whole of it; its name stays. */
+        WorkCheckChange: {
+            label: string;
+            command: string;
+            words: string;
+            /** @default [] */
+            repositories: string[];
+            /** @default false */
+            once: boolean;
+            enabled: boolean;
+            /** Format: int64 */
+            timeoutSeconds: number;
+        };
         /** @description PipelineDefaultChange: the pipeline a job runs where its item names none. */
         PipelineDefaultChange: {
             name: string;
@@ -6678,10 +7364,12 @@ export interface components {
             /** @description One plain file name in the person's space of the secret store. */
             secret: string;
         };
-        /** @description A change of one of the person's keys: its place, its switch, or both. */
+        /** @description A change of one of the person's keys: any of its place, its secret and its switch. */
         PersonalSupplyChange: {
             /** Format: int64 */
             place?: number | null;
+            /** @description One plain file name in the person's space of the secret store. */
+            secret?: string | null;
             enabled?: boolean | null;
         };
         /** @description The signed-in person's own usage sources. */
@@ -6838,9 +7526,11 @@ export interface components {
             /** @description One plain file name in the unit's space of the secret store. */
             secret: string;
         };
-        /** @description One of an organisation unit's keys or accounts turned on or off. */
+        /** @description A change of one of an organisation unit's keys or accounts: its switch, an account's name, or both. */
         OrganisationSupplyChange: {
-            enabled: boolean;
+            enabled?: boolean | null;
+            /** @description A Claude account's name; a gateway key takes none. */
+            name?: string | null;
         };
         /** @description Every credential a row's owner may name on a road (docs/supply.md, 「A road naming a credential」). */
         Credentials: {
@@ -7156,6 +7846,12 @@ export interface components {
              * @default null
              */
             deployStaleMinutes: number | null;
+            /**
+             * Format: uint64
+             * @description How many subagents a session may run at once.
+             * @default null
+             */
+            maxSubagents: number | null;
         };
         /** @description The body that changes agency's own switches. */
         SettingsAsk: {
@@ -7179,6 +7875,8 @@ export interface components {
             startingSeconds?: unknown;
             /** @description How long a commit waits for its batch deployment before it is told as not going live, in minutes: a whole number no smaller than its least, or null for its default. */
             deployStaleMinutes?: unknown;
+            /** @description How many subagents a session may run at once: a positive whole number, or null for the policy's. */
+            maxSubagents?: unknown;
         };
         /** @description WorkerDefinition: */
         WorkerDefinition: {
@@ -7323,7 +8021,7 @@ export interface components {
             liveChecks: string[];
             /** @default [] */
             parts: string[];
-            /** @description what stands outside the code in the work's way, where the verification said it cannot pass */
+            /** @description what blocks the work and the answer needed, where the send said only the supervisor can unblock it */
             blocked?: string | null;
         };
         /**
@@ -7336,11 +8034,18 @@ export interface components {
             liveChecks?: string[];
             /** @description the parts an investigation divides its work into, each in a sentence; two or more split the work */
             parts?: string[];
+            /** @description the repository each part is meant for, in the order of `parts`; empty where the parts name none */
+            partRepositories?: string[];
             /**
-             * @description a verification's word that the work cannot pass by any change to its code, and what stands outside the code
-             *     in its way; the work goes to the supervisor at once instead of back to its implementation
+             * @description the word, at any stage, that work is left which only the supervisor can unblock: what blocks it and the
+             *     answer needed; the question goes to the supervisor and the job waits for the answer
              */
             blocked?: string | null;
+            /**
+             * Format: int64
+             * @description the number, counted from 1, of the part this send carried out, where its work was handed one part of several
+             */
+            didPart?: number | null;
         };
         /** @description A checkout lent to a job: the checkout's name, where it stands, and the assignment held in the job's name. */
         Borrowing: {
@@ -7597,6 +8302,57 @@ export interface components {
             researchRoad: components["schemas"]["ResearchRoad"];
             gates: unknown;
             voice: string | null;
+            /**
+             * @description whether its live talk is on
+             * @default false
+             */
+            liveOn: boolean;
+            /** @description which session answers its live talk, `separate` or `working`, the default filled in */
+            liveAnswer: string;
+            /**
+             * @description the provider and model its separate live talk session takes, none to follow the supervisor's
+             * @default null
+             */
+            liveRoad: components["schemas"]["LiveRoad"] | null;
+            /** @description whether its two sessions pass words during a live talk, the default filled in */
+            liveExchange: boolean;
+            /**
+             * Format: int64
+             * @description the speech-service registration its live talk hears with, none for the default
+             * @default null
+             */
+            liveHearing: number | null;
+            /**
+             * Format: int64
+             * @description the speech-service registration its live talk speaks with, none for the default
+             * @default null
+             */
+            liveVoice: number | null;
+            /**
+             * Format: int64
+             * @description the silence after a line judged finished before it is sent, in milliseconds, the default filled in
+             */
+            liveSilenceMs: number;
+            /**
+             * Format: int64
+             * @description the same after a line judged unfinished
+             */
+            livePatienceMs: number;
+            /**
+             * @description the language its messages are held to, none for no one language
+             * @default null
+             */
+            messageLanguage: string | null;
+            /**
+             * @description the same of its voice messages
+             * @default null
+             */
+            voiceLanguage: string | null;
+            /**
+             * @description the same of its voice briefings
+             * @default null
+             */
+            briefingLanguage: string | null;
             sampling: unknown;
             /**
              * @description Whether the deployment seeds it: its removal is refused 409 `seeded`.
@@ -7615,6 +8371,12 @@ export interface components {
              * @default null
              */
             resetPoint: number | null;
+            /**
+             * Format: int64
+             * @description the one room it answers; null for one that answers any room it is put in
+             * @default null
+             */
+            boundRoom: number | null;
         };
         /**
          * @description SupervisorAccount: one of a supervisor's accounts on a chat service: the service's key, the account's number
@@ -7653,6 +8415,11 @@ export interface components {
             answerTokens: number | null;
             /** @default null */
             advisor: string | null;
+            /**
+             * @description the model an agent's road names for its subagents, or null for the road's own; no supervisor's road names one
+             * @default null
+             */
+            subagentModel: string | null;
         };
         /**
          * @description ResearchRoad: the road the researches a supervisor asks go out on (docs/supervisors.md, 「The road its
@@ -7670,6 +8437,11 @@ export interface components {
         };
         /** @description Which road a supervisor's researches take. */
         ResearchRoadKind: "agent" | "supervisor" | "chosen";
+        /** @description The provider and model a supervisor's separate live talk session takes. */
+        LiveRoad: {
+            provider: string;
+            model: string;
+        };
         /** @description SupervisorRegistered: a supervisor registered, and what became of its brain. */
         SupervisorRegistered: {
             supervisor: components["schemas"]["Supervisor"];
@@ -7813,6 +8585,11 @@ export interface components {
             /** @default null */
             advisor: string | null;
             /**
+             * @description the model an agent's road names for its subagents, or null for the road's own; no supervisor's road names one
+             * @default null
+             */
+            subagentModel: string | null;
+            /**
              * Format: int64
              * @default null
              */
@@ -7830,6 +8607,7 @@ export interface components {
             /** Format: int64 */
             answerTokens?: number | null;
             advisor?: string | null;
+            subagentModel?: string | null;
         };
         /** @description FallbackMove: the position a road of a list, or a role in the roles' order, moves to, counted from 0. */
         FallbackMove: {
@@ -7900,12 +8678,18 @@ export interface components {
             serving: string | null;
             modelUse: unknown;
             /**
-             * @description `referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed`, `persona`, `generation`, `updatedAt` and
-             *     `updatedBy`.
+             * @description `referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed`, `persona`, `liveOn`,
+             *     `liveAnswer`, `liveRoad`, `liveExchange`,
+             *     `liveHearing`, `liveVoice`, `liveSilenceMs`, `livePatienceMs`,
+             *     `messageLanguage`, `voiceLanguage`, `briefingLanguage`, `generation`, `updatedAt` and `updatedBy`.
              */
             settings: unknown;
             /** @description Every generation setting with its bounds. */
             generationSettings: unknown[];
+            /** @description The bounds and default of `liveSilenceMs` and `livePatienceMs`, each `min`, `max` and `default`. */
+            liveWaits: unknown;
+            /** @description The languages each of `messageLanguage`, `voiceLanguage` and `briefingLanguage` may be set to, by its name. */
+            outputLanguages: unknown;
             thinking: boolean | null;
             personaFile: string;
             basePrompt: string | null;
@@ -7926,6 +8710,28 @@ export interface components {
             /** @description The capabilities its sessions keep, a list, or null for everything they are given. */
             toolsAllowed?: unknown;
             persona?: string | null;
+            /** @description Whether its live talk is on. */
+            liveOn?: boolean | null;
+            /** @description Which session answers its live talk, `separate` or `working`, or null for `separate`. */
+            liveAnswer?: unknown;
+            /** @description The provider and model its separate live talk session takes, or null to follow the supervisor's. */
+            liveRoad?: unknown;
+            /** @description Whether its two sessions pass words during a live talk, or null for on. */
+            liveExchange?: unknown;
+            /** @description The speech-service registration its live talk hears with, or null for the default. */
+            liveHearing?: unknown;
+            /** @description The speech-service registration its live talk speaks with, or null for the default. */
+            liveVoice?: unknown;
+            /** @description The silence after a line judged finished before it is sent, in milliseconds, or null for the default. */
+            liveSilenceMs?: unknown;
+            /** @description The same after a line judged unfinished. */
+            livePatienceMs?: unknown;
+            /** @description The language its messages are held to, or null for no one language. */
+            messageLanguage?: unknown;
+            /** @description The same of its voice messages. */
+            voiceLanguage?: unknown;
+            /** @description The same of its voice briefings. */
+            briefingLanguage?: unknown;
             registration?: string | null;
             generation?: unknown;
             thinking?: boolean | null;
@@ -7957,6 +8763,26 @@ export interface components {
             sleptOn: string | null;
             /** Format: int64 */
             triedAt: number | null;
+        };
+        /**
+         * @description The supervisors a supervisor shares its memories with (docs/supervisors.md, 「Sharing memories」): the partners
+         *     chosen, and those it can read now.
+         */
+        SupervisorMemoryShares: {
+            with: string[];
+            reads: components["schemas"]["SupervisorMemoryRead"][];
+        };
+        /** @description A partner whose memory is read now, with the account its brain is filed under. */
+        SupervisorMemoryRead: {
+            name: string;
+            label: string | null;
+            /** Format: int64 */
+            ownerAccount: number;
+        };
+        /** @description The body that sets whom a supervisor shares its memories with: the whole list, and who saves it. */
+        SupervisorMemorySharesChange: {
+            with: string[];
+            by?: string | null;
         };
         /** @description The line a person typed into a supervisor's program that the program is on now, or none. */
         SupervisorTypedLine: {
@@ -8058,6 +8884,191 @@ export interface components {
             seeded?: boolean | null;
             /** @description Whether the supervisor serves the platform, set by the platform's or the administrator's call alone. */
             servesPlatform?: boolean | null;
+        };
+        OwnRoomList: {
+            supervisors: components["schemas"]["OwnRoomSummary"][];
+        };
+        /** @description One supervisor a room keeps settings of, with the names of what it sets. */
+        OwnRoomSummary: {
+            supervisor: string;
+            /** @description Of `instructions`, `model`, `effort`, `skills` and `mcp`. */
+            apart: string[];
+        };
+        /**
+         * @description A room's settings of one supervisor, each with the supervisor's value beside the one in use. The text of the
+         *     supervisor's own instructions is never among them.
+         */
+        OwnRoomSettings: {
+            supervisor: string;
+            /** Format: int64 */
+            roomId: number;
+            origins: components["schemas"]["OwnRoomOrigins"];
+            /** @description What the room adds to the prompt. */
+            instructions: string | null;
+            model: components["schemas"]["OwnRoomModelValue"];
+            effort: components["schemas"]["OwnRoomEffort"];
+            skills: components["schemas"]["OwnRoomExtension"][];
+            mcp: components["schemas"]["OwnRoomExtension"][];
+            /** @description Whether the caller may change this supervisor, so may add what it is not handed. */
+            mayAdd: boolean;
+        };
+        /** @description Where each setting of a room's session comes from. */
+        OwnRoomOrigins: {
+            instructions: components["schemas"]["OwnRoomOrigin"];
+            model: components["schemas"]["OwnRoomOrigin"];
+            effort: components["schemas"]["OwnRoomOrigin"];
+            skills: components["schemas"]["OwnRoomOrigin"];
+            mcp: components["schemas"]["OwnRoomOrigin"];
+        };
+        /**
+         * @description Where a setting of a room's session comes from: `supervisor`, it follows the supervisor; `own`, set for the
+         *     room.
+         * @enum {string}
+         */
+        OwnRoomOrigin: "supervisor" | "own";
+        /** @description The supervisor's model and the one the room's sessions go out on first. */
+        OwnRoomModelValue: {
+            supervisor: components["schemas"]["OwnRoomModelChoice"] | null;
+            value: components["schemas"]["OwnRoomModelChoice"] | null;
+        };
+        OwnRoomModelChoice: {
+            provider: string;
+            model: string;
+        };
+        /** @description The supervisor's effort level and the one the room's sessions go out on, null for the model's default. */
+        OwnRoomEffort: {
+            supervisor: string | null;
+            value: string | null;
+        };
+        /** @description One skill or MCP server as it stands for a room's sessions. */
+        OwnRoomExtension: {
+            name: string;
+            builtIn: boolean;
+            /** @description Whether the supervisor is handed it. */
+            supervisor: boolean;
+            /** @description What the room does with it, null where it follows the supervisor. */
+            change: components["schemas"]["OwnRoomChange"] | null;
+        };
+        /** @enum {string} */
+        OwnRoomChange: "added" | "removed";
+        /** @description The models a room may be given: those the supervisor's owner and the caller both may use and are supplied. */
+        OwnRoomModels: {
+            providers: components["schemas"]["OwnRoomProvider"][];
+        };
+        OwnRoomProvider: {
+            provider: string;
+            models: components["schemas"]["OwnRoomModel"][];
+            /** @description `catalogue-unread` where the provider's catalogue was not read, so its models are unknown. */
+            unread: string | null;
+        };
+        OwnRoomModel: {
+            id: string;
+            /** @description The levels it takes, null in the list for the provider's own default. */
+            efforts: (string | null)[];
+            inService: boolean | null;
+        };
+        /**
+         * @description A change of a room's settings of one supervisor: a field left out stands as it is, and null gives it back to
+         *     the supervisor's. `provider` and `model` are named together.
+         */
+        OwnRoomSettingsChange: {
+            instructions?: string | null;
+            provider?: string | null;
+            model?: string | null;
+            effort?: string | null;
+            skills?: components["schemas"]["OwnRoomExtensionsChange"] | null;
+            mcp?: components["schemas"]["OwnRoomExtensionsChange"] | null;
+        };
+        /** @description The whole of what a room adds to a kind and takes from it. */
+        OwnRoomExtensionsChange: {
+            /** @default [] */
+            added: components["schemas"]["OwnRoomItem"][];
+            /** @default [] */
+            removed: components["schemas"]["OwnRoomItem"][];
+        };
+        /** @description One skill or MCP server a change names. */
+        OwnRoomItem: {
+            name: string;
+            builtIn: boolean;
+        };
+        /** @description What a person may choose for a supervisor of one room. */
+        RoomSupervisorChoices: {
+            providers: components["schemas"]["OwnRoomProvider"][];
+            skills: components["schemas"]["RoomSupervisorItem"][];
+            mcp: components["schemas"]["RoomSupervisorItem"][];
+            /** @description The capabilities a tool limit may name. */
+            capabilities: string[];
+            /** @description Those of them a supervisor of one room with no tool limit holds. */
+            unlimited: string[];
+        };
+        /** @description One skill or MCP server a supervisor of one room is handed: one of the system's own, or one of its owner's. */
+        RoomSupervisorItem: {
+            name: string;
+            builtIn: boolean;
+        };
+        RoomSupervisorCreated: {
+            supervisor: components["schemas"]["RoomSupervisor"];
+            brain: components["schemas"]["BrainBirth"];
+        };
+        /** @description A supervisor of one room as it stands. */
+        RoomSupervisor: {
+            name: string;
+            /** Format: int64 */
+            boundRoom: number;
+            label: string | null;
+            icon: string | null;
+            persona: string | null;
+            provider: string | null;
+            model: string | null;
+            effort: string | null;
+            /** @description Null for everything it may hold. */
+            toolsAllowed: string[] | null;
+            skills: components["schemas"]["RoomSupervisorItem"][];
+            mcp: components["schemas"]["RoomSupervisorItem"][];
+            liveOn: boolean;
+            /** @description Whether its nightly sleep is off. */
+            resting: boolean;
+            /** @description Whether the caller is its owner, who alone adds to what it is handed. */
+            mayAdd: boolean;
+        };
+        /** @description A supervisor of one room to be made, its maker its owner. */
+        RoomSupervisorCreate: {
+            /** Format: int64 */
+            room: number;
+            label: string;
+            icon?: string | null;
+            persona?: string | null;
+            provider: string;
+            model: string;
+            effort?: string | null;
+            /** @description Left out or null for everything it may hold. */
+            toolsAllowed?: string[] | null;
+            /** @description The whole of what it is handed; left out for the system's own alone. */
+            skills?: components["schemas"]["RoomSupervisorItem"][] | null;
+            mcp?: components["schemas"]["RoomSupervisorItem"][] | null;
+        };
+        /**
+         * @description A change of a supervisor of one room: a field left out stands as it is. `provider` and `model` are named
+         *     together; `skills` and `mcp` are each the whole of what it is handed.
+         */
+        RoomSupervisorChange: {
+            label?: string | null;
+            /** @description Null for the mark a supervisor is given. */
+            icon?: string | null;
+            persona?: string | null;
+            provider?: string | null;
+            model?: string | null;
+            /** @description Null for the provider's own default. */
+            effort?: string | null;
+            /** @description Null for everything it may hold. */
+            toolsAllowed?: string[] | null;
+            skills?: components["schemas"]["RoomSupervisorItem"][] | null;
+            mcp?: components["schemas"]["RoomSupervisorItem"][] | null;
+            liveOn?: boolean | null;
+        };
+        /** @description Whether a supervisor of one room rests. */
+        RoomSupervisorRest: {
+            resting: boolean;
         };
         /**
          * @description RoleList: every role, every bundle a role may give, every skill a role or an agent may name and every line
@@ -8222,6 +9233,11 @@ export interface components {
              * @default null
              */
             advisor: string | null;
+            /**
+             * @description the model its subagents run on, or null for its own
+             * @default null
+             */
+            subagentModel: string | null;
             /** @description an agent switched off takes no run */
             enabled: boolean;
             /** @description whether the session its last answered run kept is pinged before its cache cools */
@@ -8233,6 +9249,23 @@ export interface components {
              * @default false
              */
             rest: boolean;
+            /**
+             * @description whether it rests while the provider of its road is at its peak hours (docs/peak-hours.md)
+             * @default false
+             */
+            peakRest: boolean;
+            /**
+             * Format: int64
+             * @description until when, in epoch seconds, it was told to work through the peak; null where it was not
+             * @default null
+             */
+            peakWorkUntil: number | null;
+            /**
+             * Format: int64
+             * @description when it is free of the peak hours it rests for now, in epoch seconds; null where it does not
+             * @default null
+             */
+            peakRestUntil: number | null;
             /**
              * @description whether it is used in projects: off, it is copied into no project and its copies take no work
              * @default true
@@ -8282,6 +9315,14 @@ export interface components {
             foldRatio: number | null;
             /** @description what it lays over its role's preset, each null where the role's own stands */
             prompt: string | null;
+            /**
+             * @description by provider, the text in place of its role's provider prompt, an empty one giving none; a provider it does
+             *     not name follows its role
+             * @default {}
+             */
+            providerPrompts: {
+                [key: string]: string;
+            };
             bundles: string[] | null;
             skills: string[] | null;
             /**
@@ -8318,10 +9359,27 @@ export interface components {
              */
             roads: components["schemas"]["AgentRoad"][];
             /**
+             * Format: int64
+             * @description the position in `roads` of the road its runs go out on now, which a run tries first and passes to the next
+             *     where it cannot answer for a clear reason (docs/role-agents.md, 「An agent's roads」)
+             * @default 0
+             */
+            roadInUse: number;
+            /**
              * @description on a role read for a supervisor (`askedBy`), that supervisor's roads a run it asks goes out on before this
              *     agent's own: all of them where the agent follows its asker, none where it does not
              */
             askerRoads?: components["schemas"]["AgentRoad"][] | null;
+            /**
+             * @description for a copy, the settings its project set for itself, which its source's changes do not reach
+             * @default []
+             */
+            overrides: string[];
+            /**
+             * @description for a copy, whether its source is gone: it stays off until its work ends and is then removed
+             * @default false
+             */
+            ending: boolean;
             /**
              * @description on a change, what the change does to the run it carries: `run-to-end`, the run finishing as it was admitted
              *     and the change holding from the next admission (docs/change-branches.md); absent where it carries none
@@ -8452,8 +9510,16 @@ export interface components {
             add: components["schemas"]["OwnPermission"];
             /** @description Whether they may choose their agents' roads. */
             road: components["schemas"]["OwnPermission"];
+            /** @description Whether they may write their agents' prompts, provider prompts and bundles. */
+            ownRoles: components["schemas"]["OwnPermission"];
+            /** @description Whether they may change their agents' skills and MCP tools. */
+            extensions: components["schemas"]["OwnPermission"];
             roles: components["schemas"]["OwnRole"][];
             providers: components["schemas"]["OwnProvider"][];
+            /** @description The bundles an agent may be given. */
+            bundles: components["schemas"]["RoleBundle"][];
+            /** @description The skills an agent may be given. */
+            skills: string[];
         };
         /** @description Whether a person may make one kind of change over the agents supplied to them, and the link that said so. */
         OwnPermission: {
@@ -8475,7 +9541,19 @@ export interface components {
              * @description The most agents of the role a person holds.
              */
             most: number;
+            preset: components["schemas"]["OwnPreset"];
             agents: components["schemas"]["OwnAgent"][];
+        };
+        /** @description What an agent of a role follows where it lays nothing of its own, as it holds for the person. */
+        OwnPreset: {
+            prompt: string | null;
+            providerPrompts: {
+                [key: string]: string;
+            };
+            /** @description The bundles' names. */
+            bundles: string[];
+            skills: string[];
+            followsAsker: boolean;
         };
         /**
          * @description One agent of a person's: the agent where it stands, the seat supplied where it is one, and whether the person's
@@ -8490,9 +9568,34 @@ export interface components {
              *     whose composition supplied it, null for the platform's own rule. None for an agent of the person's own.
              */
             supplied: unknown;
-            /** @description Whether the agent stands otherwise than supplied: on another road, or switched off. */
+            /** @description the groups a declaration holds fixed on it: `roads`, `switch`, `instructions`, `extensions`, `settings` */
+            fixed: string[];
+            /** @description where each of its settings comes from */
+            origins: components["schemas"]["OwnOrigins"];
+            /** @description Whether a supplied agent stands otherwise than supplied in any group. */
             changed: boolean;
         };
+        /** @description Where each setting of a person's agent comes from, by the setting's name. */
+        OwnOrigins: {
+            prompt: components["schemas"]["OwnOrigin"];
+            /** @description by provider, for the providers the agent names; one it does not name follows its role */
+            providerPrompts: {
+                [key: string]: components["schemas"]["OwnOrigin"];
+            };
+            bundles: components["schemas"]["OwnOrigin"];
+            skills: components["schemas"]["OwnOrigin"];
+            followsAsker: components["schemas"]["OwnOrigin"];
+            mcpOff: components["schemas"]["OwnOrigin"];
+            sessions: components["schemas"]["OwnOrigin"];
+            keepsCache: components["schemas"]["OwnOrigin"];
+            foldRatio: components["schemas"]["OwnOrigin"];
+        };
+        /**
+         * @description Where a setting of a person's agent comes from: `role`, it follows its role; `default`, it stands as an added
+         *     agent starts, its role holding no value for it; `supplied`, the organisation's value; `own`, set for this agent.
+         * @enum {string}
+         */
+        OwnOrigin: "role" | "default" | "supplied" | "own";
         /**
          * @description A provider a person's road may name: every provider the build carries, each standing off for the person
          *     where the owner's switch or their chain says so.
@@ -8543,20 +9646,152 @@ export interface components {
             effort: string | null;
         };
         /**
-         * @description A change of a person's agent: its road, a provider with a model or both null to follow the asker, its switch, or
-         *     whether it is used in projects.
+         * @description A change of a person's agent: its road, a provider with a model or both null to follow the asker, its switch,
+         *     whether it is used in projects, what it does at its provider's peak hours, and the settings it lays over its
+         *     role's. A field left out stands. `prompt`, `bundles`, `skills` and `followsAsker` given as null follow the role
+         *     again, and `foldRatio` and `mcpOff` take their default; `sessions` and `keepsCache` take no null.
          */
         OwnAgentChange: {
-            /** @default null */
-            provider: string | null;
-            /** @default null */
-            model: string | null;
-            /** @default null */
-            effort: string | null;
-            /** @default null */
-            enabled: boolean | null;
-            /** @default null */
-            projectUse: boolean | null;
+            provider?: string | null;
+            model?: string | null;
+            effort?: string | null;
+            enabled?: boolean | null;
+            projectUse?: boolean | null;
+            peakRest?: boolean | null;
+            /** @description true works through the peak it rests for now, false rests again */
+            peakWork?: boolean | null;
+            followsAsker?: boolean | null;
+            sessions?: components["schemas"]["RoleSessions"] | null;
+            keepsCache?: boolean | null;
+            /** Format: double */
+            foldRatio?: number | null;
+            prompt?: string | null;
+            /**
+             * @description by provider: a text in place of its role's provider prompt, an empty one for none, or null to give the
+             *     role's back; a provider not named stands as it is
+             */
+            providerPrompts?: {
+                [key: string]: string | null;
+            } | null;
+            bundles?: string[] | null;
+            skills?: string[] | null;
+            /** @description the built-in extensions whose MCP tools it is held off, by name; null or empty holds none off */
+            mcpOff?: string[] | null;
+        };
+        /** @description A person's rest hours (docs/peak-hours.md, 「A person's own rest hours」). */
+        OwnRestHours: {
+            /** @description The person's own windows. */
+            windows: components["schemas"]["PeakHours"][];
+            /** @description The platform's peak hours, which theirs add to. */
+            defaults: components["schemas"]["PeakHours"][];
+            /** @description The providers the person takes none of the platform's windows for. */
+            withoutDefaults: string[];
+            providers: components["schemas"]["RestProvider"][];
+        };
+        /** @description A provider a person may choose for their rest hours. */
+        RestProvider: {
+            name: string;
+            label: string;
+        };
+        /** @description The providers a person takes none of the platform's windows for, written whole. */
+        OwnRestHoursWrite: {
+            withoutDefaults: string[];
+        };
+        /** @description The platform's roles as a person reads them, their own, whether they may change any, and what an editor offers. */
+        OwnRoleList: {
+            /** Format: int64 */
+            account: number;
+            /** @description Whether they may make roles of their own and lay changes over the platform's. */
+            change: components["schemas"]["OwnPermission"];
+            roles: components["schemas"]["OwnPlatformRole"][];
+            own: components["schemas"]["OwnMadeRole"][];
+            /**
+             * Format: int64
+             * @description The most roles of their own they hold.
+             */
+            most: number;
+            /**
+             * Format: int64
+             * @description The most characters the name of a role of their own holds.
+             */
+            nameMost: number;
+            bundles: components["schemas"]["RoleBundle"][];
+            skills: string[];
+            lines: string[];
+        };
+        /**
+         * @description A role of the platform's as a person reads it: its own values, what they lay over it, whether it is off for them
+         *     and what keeps them from changing it.
+         */
+        OwnPlatformRole: {
+            name: string;
+            label: string;
+            line: string;
+            prompt: string | null;
+            description: string | null;
+            /** @description The bundles' names. */
+            bundles: string[];
+            skills: string[] | null;
+            /** @description None where they lay nothing over it. */
+            layer: components["schemas"]["OwnRoleLayer"] | null;
+            off: boolean;
+            /** @description The link that turned the role off: `platform`, `unit:<id>` or the person's own `person:<id>`. */
+            offFrom: string | null;
+            /** @description Whether their jobs run on it, so they may not switch it off. */
+            needed: boolean;
+            /** @description The link above them that locks it, so they may change nothing of it. */
+            locked: string | null;
+            /** @description The groups, `instructions` and `extensions`, a declaration standing for them holds fixed. */
+            fixed: string[];
+        };
+        /** @description What one person lays over a role of the platform's; a field none keeps the role's value. */
+        OwnRoleLayer: {
+            prompt: string | null;
+            description: string | null;
+            bundles: string[] | null;
+            skills: string[] | null;
+        };
+        /** @description A role of a person's own. */
+        OwnMadeRole: {
+            /** @description Its key: the name they gave it with their mark. */
+            name: string;
+            label: string;
+            line: string;
+            prompt: string | null;
+            description: string | null;
+            /** @description The bundles' names. */
+            bundles: string[];
+            skills: string[] | null;
+            followsAsker: boolean;
+        };
+        /** @description A role of a person's own asked for. */
+        OwnRoleAsk: {
+            /** @description kebab-case, at most the list's `nameMost` characters */
+            name: string;
+            label: string;
+            line: string;
+            bundles: string[];
+            prompt?: string | null;
+            description?: string | null;
+            skills?: string[] | null;
+            /** @description true where none is named */
+            followsAsker?: boolean | null;
+        };
+        /** @description The role a change left: one of the platform's, or one of the person's own. */
+        OwnRoleShown: components["schemas"]["OwnPlatformRole"] | components["schemas"]["OwnMadeRole"];
+        /**
+         * @description A change of a role. Of a person's own: any field but `off`. Of one of the platform's: `prompt`, `description`,
+         *     `bundles`, `skills` and `off`, a field given as null following the role again. A field left out stands.
+         */
+        OwnRoleChange: {
+            label?: string | null;
+            line?: string | null;
+            prompt?: string | null;
+            description?: string | null;
+            bundles?: string[] | null;
+            skills?: string[] | null;
+            followsAsker?: boolean | null;
+            off?: boolean | null;
         };
         /**
          * @description A person's own instructions, whether they may give any, the agents they may give one to, and the organisation's,
@@ -8627,12 +9862,21 @@ export interface components {
             answerTokens?: number | null;
             /** @description the model its program may consult, a model of the provider or a family word; null for none */
             advisor?: string | null;
+            /** @description the model its subagents run on, a model of the provider or a family word; null for its own */
+            subagentModel?: string | null;
             enabled?: boolean | null;
             keepsCache?: boolean | null;
             /** @description the queue the seat takes work of its own from; null for a seat of no place */
             place?: string | null;
             /** @description whether the seat rests: it asks for no item of its own while it does */
             rest?: boolean | null;
+            /** @description whether it rests while the provider of its road is at its peak hours */
+            peakRest?: boolean | null;
+            /**
+             * @description true works through the peak it rests for now, false rests again; 409 `not-peak-resting` where it rests for
+             *     none
+             */
+            peakWork?: boolean | null;
             /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
             projectUse?: boolean | null;
             declared?: boolean | null;
@@ -8645,6 +9889,13 @@ export interface components {
             /** Format: double */
             foldRatio?: number | null;
             prompt?: string | null;
+            /**
+             * @description by provider: a text in place of its role's provider prompt, an empty one for none, or null to give the
+             *     role's back; a provider not named stands as it is
+             */
+            providerPrompts?: {
+                [key: string]: string | null;
+            } | null;
             bundles?: string[] | null;
             skills?: string[] | null;
             /** @description the built-in extensions whose MCP tools it is held off, by name; null or empty holds none off */
@@ -8654,6 +9905,16 @@ export interface components {
              *     now; null gives its role's setting back
              */
             followsAsker?: boolean | null;
+            /**
+             * @description for a copy, the settings handed back to its source's value, by name (`label`, `homeNode`, `roads`,
+             *     `followsAsker`, `enabled`, `peakRest`, `prompt`, `providerPrompts`, `bundles`, `skills`, `mcpOff`, `keepsCache`, `sessions`, `foldRatio`)
+             */
+            follow?: string[] | null;
+            /**
+             * @description for a copy, the settings marked as the copy's own at the value they have once the request's other fields
+             *     are laid, by the same names; none is named in `follow` too
+             */
+            own?: string[] | null;
         };
         /**
          * @description RoleAgentChange: the fields a change of an agent names; a field given as null is cleared, which for an
@@ -8680,12 +9941,21 @@ export interface components {
             answerTokens?: number | null;
             /** @description the model its program may consult, a model of the provider or a family word; null for none */
             advisor?: string | null;
+            /** @description the model its subagents run on, a model of the provider or a family word; null for its own */
+            subagentModel?: string | null;
             enabled?: boolean | null;
             keepsCache?: boolean | null;
             /** @description the queue the seat takes work of its own from; null for a seat of no place */
             place?: string | null;
             /** @description whether the seat rests: it asks for no item of its own while it does */
             rest?: boolean | null;
+            /** @description whether it rests while the provider of its road is at its peak hours */
+            peakRest?: boolean | null;
+            /**
+             * @description true works through the peak it rests for now, false rests again; 409 `not-peak-resting` where it rests for
+             *     none
+             */
+            peakWork?: boolean | null;
             /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
             projectUse?: boolean | null;
             declared?: boolean | null;
@@ -8698,6 +9968,13 @@ export interface components {
             /** Format: double */
             foldRatio?: number | null;
             prompt?: string | null;
+            /**
+             * @description by provider: a text in place of its role's provider prompt, an empty one for none, or null to give the
+             *     role's back; a provider not named stands as it is
+             */
+            providerPrompts?: {
+                [key: string]: string | null;
+            } | null;
             bundles?: string[] | null;
             skills?: string[] | null;
             /** @description the built-in extensions whose MCP tools it is held off, by name; null or empty holds none off */
@@ -8707,6 +9984,16 @@ export interface components {
              *     now; null gives its role's setting back
              */
             followsAsker?: boolean | null;
+            /**
+             * @description for a copy, the settings handed back to its source's value, by name (`label`, `homeNode`, `roads`,
+             *     `followsAsker`, `enabled`, `peakRest`, `prompt`, `providerPrompts`, `bundles`, `skills`, `mcpOff`, `keepsCache`, `sessions`, `foldRatio`)
+             */
+            follow?: string[] | null;
+            /**
+             * @description for a copy, the settings marked as the copy's own at the value they have once the request's other fields
+             *     are laid, by the same names; none is named in `follow` too
+             */
+            own?: string[] | null;
         };
         /** @description DeclarationSeatAsk: the account a service's declaration is given a seat for, or null for a run of no account. */
         DeclarationSeatAsk: {
@@ -8771,12 +10058,21 @@ export interface components {
             answerTokens?: number | null;
             /** @description the model its program may consult, a model of the provider or a family word; null for none */
             advisor?: string | null;
+            /** @description the model its subagents run on, a model of the provider or a family word; null for its own */
+            subagentModel?: string | null;
             enabled?: boolean | null;
             keepsCache?: boolean | null;
             /** @description the queue the seat takes work of its own from; null for a seat of no place */
             place?: string | null;
             /** @description whether the seat rests: it asks for no item of its own while it does */
             rest?: boolean | null;
+            /** @description whether it rests while the provider of its road is at its peak hours */
+            peakRest?: boolean | null;
+            /**
+             * @description true works through the peak it rests for now, false rests again; 409 `not-peak-resting` where it rests for
+             *     none
+             */
+            peakWork?: boolean | null;
             /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
             projectUse?: boolean | null;
             declared?: boolean | null;
@@ -8789,6 +10085,13 @@ export interface components {
             /** Format: double */
             foldRatio?: number | null;
             prompt?: string | null;
+            /**
+             * @description by provider: a text in place of its role's provider prompt, an empty one for none, or null to give the
+             *     role's back; a provider not named stands as it is
+             */
+            providerPrompts?: {
+                [key: string]: string | null;
+            } | null;
             bundles?: string[] | null;
             skills?: string[] | null;
             /** @description the built-in extensions whose MCP tools it is held off, by name; null or empty holds none off */
@@ -8798,6 +10101,16 @@ export interface components {
              *     now; null gives its role's setting back
              */
             followsAsker?: boolean | null;
+            /**
+             * @description for a copy, the settings handed back to its source's value, by name (`label`, `homeNode`, `roads`,
+             *     `followsAsker`, `enabled`, `peakRest`, `prompt`, `providerPrompts`, `bundles`, `skills`, `mcpOff`, `keepsCache`, `sessions`, `foldRatio`)
+             */
+            follow?: string[] | null;
+            /**
+             * @description for a copy, the settings marked as the copy's own at the value they have once the request's other fields
+             *     are laid, by the same names; none is named in `follow` too
+             */
+            own?: string[] | null;
         };
         /** @description RoleAgentCopyAsk: the body that copies a seat into a place. */
         RoleAgentCopyAsk: {
@@ -9187,6 +10500,64 @@ export interface components {
         PersonalSkillRemoved: {
             name: string;
         };
+        /**
+         * @description PlatformItems: every app, tool and skill the platform holds, and with an account in reach that account's own
+         *     skills and MCP servers.
+         */
+        PlatformItems: {
+            items: components["schemas"]["PlatformItem"][];
+        };
+        /** @description PlatformItem: one app, tool or skill, where it comes from, and which of the holders the caller reaches use it. */
+        PlatformItem: {
+            /** @description `app`, `tool` or `skill`. */
+            kind: string;
+            /** @description An app's key, a tool's full name, `namespace/name`, or the skill's or MCP server's name. */
+            name: string;
+            title: string | null;
+            titles: {
+                [key: string]: string;
+            };
+            description: string | null;
+            descriptions: {
+                [key: string]: string;
+            };
+            /** @description The key of the app it is or belongs to, none where it belongs to none. */
+            app: string | null;
+            /** @description `tool-host`, `agency`, `extension`, or `own` and `installed` for the account's own. */
+            source: string;
+            /** @description Who made it: a service, a publisher or an account's id; none where nothing says. */
+            maker: string | null;
+            /** @description The repository a built-in app is made in. */
+            repository: string | null;
+            /** @description The marketplace's id of a built-in app. */
+            plugin: string | null;
+            /** @description The skills and MCP servers a built-in app holds. */
+            holds: components["schemas"]["PlatformPart"][];
+            /** @description Whether it is for the system alone, which no holder is shown. */
+            system: boolean;
+            users: components["schemas"]["PlatformUser"][];
+            /**
+             * @description Who of all the platform's supervisors have it, reached or not: `all` where one of anyone's has, `administrator`
+             *     where the administrator's alone have, none where no supervisor has.
+             */
+            supervisors: string | null;
+        };
+        /** @description PlatformPart: one item an app holds. */
+        PlatformPart: {
+            /** @description `skill` or `mcp`. */
+            kind: string;
+            name: string;
+        };
+        /**
+         * @description PlatformUser: a role, a supervisor or a role agent that uses an item; an agent stands only where its role
+         *     does not use it.
+         */
+        PlatformUser: {
+            /** @description `role`, `supervisor` or `agent`. */
+            kind: string;
+            name: string;
+            label: string | null;
+        };
         /** @description AttachmentList: an account's holders and what is attached to each, and the skills and MCP servers that may be. */
         AttachmentList: {
             holders: components["schemas"]["AttachmentHolder"][];
@@ -9321,7 +10692,7 @@ export interface components {
         /** @description CatalogueApp: a shared app as its reader sees it in their company's catalogue. */
         CatalogueApp: {
             id: string;
-            /** @description `app`, `skill` or `mcp`. */
+            /** @description The kind of the one item it holds, `plugin` where it holds several. */
             kind: string;
             key: string;
             name: string;
@@ -9354,6 +10725,32 @@ export interface components {
              * @default null
              */
             server: components["schemas"]["CatalogueServer"] | null;
+            /**
+             * @description The items the newest version holds.
+             * @default []
+             */
+            parts: components["schemas"]["CataloguePart"][];
+            /**
+             * @description What the newest version's bundle holds that is neither installed nor run.
+             * @default []
+             */
+            leftOut: components["schemas"]["CatalogueLeftOut"][];
+            /**
+             * @default {
+             *       "category": null,
+             *       "details": {},
+             *       "icon": null,
+             *       "links": {},
+             *       "developer": null
+             *     }
+             */
+            listing: components["schemas"]["CatalogueListing"];
+            /**
+             * Format: int64
+             * @description When it was first shared, or when a built-in was registered; 0 where that is not recorded.
+             * @default 0
+             */
+            sharedAt: number;
             /**
              * @description The newest version's extension manifest, null where it carries none.
              * @default null
@@ -9399,6 +10796,11 @@ export interface components {
              * @default null
              */
             origin: components["schemas"]["CatalogueOrigin"] | null;
+            /**
+             * @description Where the store installed the item from an outside skill registry, null for any other.
+             * @default null
+             */
+            registryOrigin: components["schemas"]["CatalogueRegistryOrigin"] | null;
             updateWaiting: boolean;
             permissionsGrown: boolean;
             may: components["schemas"]["CatalogueMay"];
@@ -9420,6 +10822,86 @@ export interface components {
             secret: string | null;
             /** @default null */
             command: string[] | null;
+        };
+        /**
+         * @description CataloguePart: one item a plugin's version holds: its kind (`app`, `skill`, `mcp`, `persona`, `system-prompt` or
+         *     `memory-pack`), its folder in the bundle (empty where it is the whole bundle), its texts by locale, what it asks
+         *     for, the tools it serves and the events a skill runs commands on.
+         */
+        CataloguePart: {
+            kind: string;
+            name: string;
+            /** @default  */
+            path: string;
+            /** @default {} */
+            titles: {
+                [key: string]: string;
+            };
+            /** @default {} */
+            descriptions: {
+                [key: string]: string;
+            };
+            permissions: components["schemas"]["PersonalAppPermissions"];
+            /** @default [] */
+            tools: components["schemas"]["CataloguePartTool"][];
+            /** @default [] */
+            hooks: string[];
+            /**
+             * @description How an MCP server is reached, told for the newest version's alone.
+             * @default null
+             */
+            server: components["schemas"]["CatalogueServer"] | null;
+        };
+        /** @description CataloguePartTool: one tool an item serves. */
+        CataloguePartTool: {
+            name: string;
+            /** @default null */
+            title: string | null;
+            /** @default  */
+            description: string;
+        };
+        /**
+         * @description CatalogueLeftOut: something a bundle holds that there is no place for, so it is neither installed nor run:
+         *     a `hook`, a `command`, an `agent`, an `mcp` or an `lsp` server declaration.
+         */
+        CatalogueLeftOut: {
+            kind: string;
+            name: string;
+            /** @default  */
+            path: string;
+        };
+        /** @description CatalogueListing: how a plugin presents itself beside its name and one-line description. */
+        CatalogueListing: {
+            /**
+             * @description What it is used for, none where its publisher names no category.
+             * @default null
+             */
+            category: string | null;
+            /**
+             * @description The long description by locale.
+             * @default {}
+             */
+            details: {
+                [key: string]: string;
+            };
+            /** @default null */
+            icon: components["schemas"]["CatalogueIcon"] | null;
+            /** @default {} */
+            links: components["schemas"]["CatalogueLinks"];
+            /** @default null */
+            developer: string | null;
+        };
+        /** @description CatalogueIcon: an SVG's text, or the name of an icon the screen draws; one of the two. */
+        CatalogueIcon: {
+            svg?: string | null;
+            name?: string | null;
+        };
+        /** @description CatalogueLinks: the `https` addresses a listing names. */
+        CatalogueLinks: {
+            documentation?: string | null;
+            support?: string | null;
+            website?: string | null;
+            privacy?: string | null;
         };
         /**
          * @description CatalogueVersion: one version of a shared app: when it was shared, its source hash, what it asks for beyond its
@@ -9487,6 +10969,16 @@ export interface components {
              */
             memories: components["schemas"]["CatalogueLesson"][];
             review: components["schemas"]["CatalogueReview"];
+            /**
+             * @description The items it holds.
+             * @default []
+             */
+            parts: components["schemas"]["CataloguePart"][];
+            /**
+             * @description What its bundle holds that is neither installed nor run.
+             * @default []
+             */
+            leftOut: components["schemas"]["CatalogueLeftOut"][];
         };
         /**
          * @description CatalogueLesson: one lesson of a version's memory pack as its maker wrote it, which stands in the brain of every
@@ -9543,6 +11035,22 @@ export interface components {
             waiting: boolean;
         };
         /**
+         * @description CatalogueRegistryOrigin: what the store installed of a company from an outside registry: the pinned version and
+         *     source hash, the verdict, and the newest version seen upstream, with whether that makes an update wait.
+         */
+        CatalogueRegistryOrigin: {
+            registry: string;
+            publisher: string;
+            slug: string;
+            version: string;
+            sourceHash: string;
+            verdict: string;
+            /** @default null */
+            upstream: string | null;
+            /** @default false */
+            waiting: boolean;
+        };
+        /**
          * @description CatalogueMay: what the reader may do with a shared app; `recall` and `turnOn` name the links they may do it at,
          *     `unit:<id>` for a unit they head and `platform` for the administrator.
          */
@@ -9555,7 +11063,7 @@ export interface components {
             approve: boolean;
             promote: boolean;
             /**
-             * @description Whether the reader sets a locale's text: the maker and the owner.
+             * @description Whether the reader sets the listing and a locale's text: its owner, by relation.
              * @default false
              */
             text: boolean;
@@ -9592,12 +11100,16 @@ export interface components {
             };
         };
         /**
-         * @description CatalogueShare: one of the reader's personal apps shared by its name, with whom: each target `{"team": true}`,
+         * @description CatalogueShare: a plugin of the reader's own items shared under its name, with whom: each target `{"team": true}`,
          *     `{"heads": true}`, `{"company": true}`, `{"person": <user>}`, `{"group": <id>}` or `{"unit": <id>}`; none shares
-         *     with the team and the heads.
+         *     with the team and the heads. Naming no `parts`, it holds the one item of that name and `kind`.
          */
         CatalogueShare: {
             name: string;
+            /** @default [] */
+            parts: components["schemas"]["CataloguePartRef"][];
+            /** @default null */
+            listing: components["schemas"]["CatalogueListingEdit"] | null;
             /** @default [] */
             targets: unknown[];
             /**
@@ -9610,6 +11122,30 @@ export interface components {
              * @default null
              */
             language: string | null;
+        };
+        /**
+         * @description CataloguePartRef: one of the reader's own items a share names, `app` and `mcp` of their PC's 'my apps' and
+         *     `skill` of their skills at home.
+         */
+        CataloguePartRef: {
+            kind: string;
+            name: string;
+        };
+        /**
+         * @description CatalogueListingEdit: what a publisher sets of a plugin's listing, texts in one language: a key left out stays as
+         *     it is, `null` takes away what may be empty, and `links` replaces the links whole. What it names is the
+         *     publisher's from then on, so only what they set or changed is sent.
+         */
+        CatalogueListingEdit: {
+            /** @description The locale the texts are written in, the record's own where left out. */
+            language?: string | null;
+            title?: string | null;
+            description?: string | null;
+            details?: string | null;
+            category?: string | null;
+            icon?: components["schemas"]["CatalogueIcon"] | null;
+            links?: components["schemas"]["CatalogueLinks"] | null;
+            developer?: string | null;
         };
         /**
          * @description CataloguePreview: what the store shows of a repository before it installs anything — the item as its own manifest
@@ -9635,6 +11171,20 @@ export interface components {
             memories: components["schemas"]["CatalogueLesson"][];
             /** @default null */
             extension: components["schemas"]["CatalogueExtension"] | null;
+            /** @default [] */
+            parts: components["schemas"]["CataloguePart"][];
+            /** @default [] */
+            leftOut: components["schemas"]["CatalogueLeftOut"][];
+            /**
+             * @default {
+             *       "category": null,
+             *       "details": {},
+             *       "icon": null,
+             *       "links": {},
+             *       "developer": null
+             *     }
+             */
+            listing: components["schemas"]["CatalogueListing"];
         };
         /**
          * @description CatalogueGithub: an item the store is asked to install from a GitHub repository: its address, with the ref to
@@ -9643,6 +11193,85 @@ export interface components {
         CatalogueGithub: {
             /** @description `https://github.com/<owner>/<name>`, its `/tree/<ref>` part, or the short `<owner>/<name>@<ref>`. */
             url: string;
+            /** @default null */
+            language: string | null;
+        };
+        /** @description CatalogueRegistries: the registries attached to the store for a reader. */
+        CatalogueRegistries: {
+            items: components["schemas"]["CatalogueRegistry"][];
+        };
+        /** @description CatalogueRegistry: an outside skill registry the store is attached to: its id, its name and its site. */
+        CatalogueRegistry: {
+            id: string;
+            title: string;
+            site: string;
+        };
+        /** @description CatalogueRegistryHits: a page of a registry's skills, with the cursor of the next where one stands. */
+        CatalogueRegistryHits: {
+            items: components["schemas"]["CatalogueRegistryHit"][];
+            /** @default null */
+            nextCursor: string | null;
+        };
+        /** @description CatalogueRegistryHit: one skill a registry lists, under its publisher, with its canonical page. */
+        CatalogueRegistryHit: {
+            publisher: string;
+            slug: string;
+            title: string;
+            summary: string;
+            /**
+             * @description The newest version, where the registry's listing says it.
+             * @default null
+             */
+            version: string | null;
+            page: string;
+        };
+        /**
+         * @description CatalogueRegistryPreview: what the store shows of a registry's skill before it installs anything: the item as
+         *     its own manifest gives it, the version and source hash it would be pinned to, and the registry's verdict.
+         */
+        CatalogueRegistryPreview: {
+            registry: string;
+            publisher: string;
+            slug: string;
+            version: string;
+            sourceHash: string;
+            page: string;
+            verdict: components["schemas"]["CatalogueRegistryVerdict"];
+            /** Format: int64 */
+            fileCount: number;
+            /** @default null */
+            readme: string | null;
+            kind: string;
+            name: string;
+            /** @description The texts as the item writes them: one string, or the text of each locale it is written in. */
+            title: unknown;
+            description: unknown;
+            language: unknown;
+            permissions: components["schemas"]["PersonalAppPermissions"];
+            memories: components["schemas"]["CatalogueLesson"][];
+            /** @default null */
+            extension: components["schemas"]["CatalogueExtension"] | null;
+        };
+        /**
+         * @description CatalogueRegistryVerdict: what the registry's own scan says of a version: `clean`, `suspicious`, `malicious`
+         *     or `unscanned`, with its words and the page they stand on.
+         */
+        CatalogueRegistryVerdict: {
+            state: string;
+            summary: string;
+            page: string;
+        };
+        /**
+         * @description CatalogueRegistryPick: a skill of a registry the store is asked to show or install. An install names the
+         *     publisher, version and source hash its reader was shown.
+         */
+        CatalogueRegistryPick: {
+            publisher: string;
+            slug: string;
+            /** @default null */
+            version: string | null;
+            /** @default null */
+            sourceHash: string | null;
             /** @default null */
             language: string | null;
         };
@@ -9884,6 +11513,11 @@ export interface components {
              * @default null
              */
             endedBy: string | null;
+            /**
+             * @description whether the work it asks for was already under way, which peak hours do not hold back
+             * @default false
+             */
+            underWay: boolean;
         };
         /** @description SlotRequestAsk: the body that asks a slot of a role. */
         SlotRequestAsk: {
@@ -9909,6 +11543,8 @@ export interface components {
             session?: string | null;
             title?: string | null;
             askedBy?: string | null;
+            /** @description the work is already under way, so the peak hours its agent rests at do not hold it back */
+            underWay?: boolean | null;
         };
         /** @description SlotJudgement: whether a slot asked so would wait at its first ask. */
         SlotJudgement: {
@@ -10030,10 +11666,16 @@ export interface components {
              */
             found?: string | null;
             /**
-             * @description The words the item was asked in. Leave it out: agency writes the messages your run answers, each with who
+             * @description The words the item was asked in. Leave it out: agency writes the messages named in `answering`, each with who
              *     said it and when, as they were said. Name it only for words standing in no message of those.
              */
             conversation?: components["schemas"]["ConversationPiece"][];
+            /**
+             * @description The numbers of the messages this item answers, as they stand at the head of each line you were given. Name
+             *     them whenever your run holds more than one message; the item's conversation is those messages and no
+             *     other. Left out where the run holds one, which is then the one.
+             */
+            answering?: number[];
             /** @description The queue it is filed in, unless the room's owning service answers a queue and scope of its own. */
             queueName: string;
             /**
@@ -10050,7 +11692,9 @@ export interface components {
             /** @description Who asked for it. */
             requesterName?: string | null;
             /**
-             * @description Labels of the filer's own, each a string.
+             * @description Labels of the filer's own, each a string. `plan-from`, the number of an item whose finished investigation
+             *     settled this work's cause, places and tests, has this item take that report as its plan and start at the
+             *     implementation; `found` then says which part of the report is this work.
              * @default {}
              */
             labels: {
@@ -10075,10 +11719,16 @@ export interface components {
             /** @description What was found of the work, rewritten as it now stands; left out, what stood stands. */
             found?: string | null;
             /**
-             * @description The words this instruction was said in. Leave it out: agency adds the messages your run answers, each with
-             *     who said it and when, as they were said.
+             * @description The words this instruction was said in. Leave it out: agency adds the messages named in `answering`, each
+             *     with who said it and when, as they were said.
              */
             conversation?: components["schemas"]["ConversationPiece"][];
+            /**
+             * @description The numbers of the messages this instruction was said in, as they stand at the head of each line you were
+             *     given. Name them whenever your run holds more than one message; only those are added to the item's
+             *     conversation. Left out where the run holds one, which is then the one.
+             */
+            answering?: number[];
         };
         /** @description StopJob: a job to stop as the supervisor asks it, everything but the agent its plugin was started for. */
         StopJob: {
@@ -10176,6 +11826,11 @@ export interface components {
             /** @default null */
             advisor: string | null;
             /**
+             * @description the model an agent's road names for its subagents, or null for the road's own; no supervisor's road names one
+             * @default null
+             */
+            subagentModel: string | null;
+            /**
              * Format: int64
              * @description where it stands, counted from 0; last where none is named
              * @default null
@@ -10201,6 +11856,7 @@ export interface components {
             /** Format: int64 */
             answerTokens?: number | null;
             advisor?: string | null;
+            subagentModel?: string | null;
         };
         /** @description One road of an agent's list removed. */
         RemoveRoad: {
@@ -10356,6 +12012,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description apps-unread */
+        AppsUnread: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description awaiting-approval */
         AwaitingApproval: {
             headers: {
@@ -10367,6 +12032,15 @@ export interface components {
         };
         /** @description awaits-owner */
         AwaitsOwner: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description bad-effort */
+        BadEffort: {
             headers: {
                 [name: string]: unknown;
             };
@@ -10428,6 +12102,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description changed-meanwhile */
+        ChangedMeanwhile: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description checkout-held */
         CheckoutHeld: {
             headers: {
@@ -10439,6 +12122,24 @@ export interface components {
         };
         /** @description checkout-not-made */
         CheckoutNotMade: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description checks-failed */
+        ChecksFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description checks-unread */
+        ChecksUnread: {
             headers: {
                 [name: string]: unknown;
             };
@@ -10743,6 +12444,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description no-lines */
+        NoLines: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description no-link */
         NoLink: {
             headers: {
@@ -10887,6 +12597,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description no-work-check */
+        NoWorkCheck: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description node-not-attached */
         NodeNotAttached: {
             headers: {
@@ -10968,6 +12687,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description not-peak-resting */
+        NotPeakResting: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description not-reviewing */
         NotReviewing: {
             headers: {
@@ -11033,6 +12761,15 @@ export interface components {
         };
         /** @description own-repository */
         OwnRepository: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description own-roles-withheld */
+        OwnRolesWithheld: {
             headers: {
                 [name: string]: unknown;
             };
@@ -11130,6 +12867,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description rate-limited */
+        RateLimited: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description removal-withheld */
         RemovalWithheld: {
             headers: {
@@ -11157,8 +12903,26 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description role-needed */
+        RoleNeeded: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description role-off */
         RoleOff: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description room-bound */
+        RoomBound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -11328,6 +13092,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description too-many-roles */
+        TooManyRoles: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description too-many-sources */
         TooManySources: {
             headers: {
@@ -11339,6 +13112,15 @@ export interface components {
         };
         /** @description tool-host-unreached */
         ToolHostUnreached: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description tool-host-unread */
+        ToolHostUnread: {
             headers: {
                 [name: string]: unknown;
             };
@@ -11492,6 +13274,15 @@ export interface components {
         };
         /** @description withdrawn */
         Withdrawn: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description work-check-exists */
+        WorkCheckExists: {
             headers: {
                 [name: string]: unknown;
             };
@@ -12157,6 +13948,32 @@ export interface operations {
             410: components["responses"]["RunEnded"];
         };
     };
+    getSessionsWords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WordsUnread"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["NoRun"];
+            410: components["responses"]["RunEnded"];
+        };
+    };
     createSessionsWords: {
         parameters: {
             query?: never;
@@ -12349,6 +14166,7 @@ export interface operations {
                 ownerAccount?: number;
                 unit?: number;
                 unitSubtree?: boolean;
+                platform?: boolean;
             };
             header?: never;
             path?: never;
@@ -12705,6 +14523,29 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    listKeptRuns: {
+        parameters: {
+            query?: {
+                run?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptRunList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
     createToolCalls: {
         parameters: {
             query?: never;
@@ -12861,6 +14702,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackgroundWorkOutput"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    readBackgroundWorkLines: {
+        parameters: {
+            query?: {
+                before?: number;
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                task: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentLogPage"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -13305,6 +15175,86 @@ export interface operations {
             409: components["responses"]["BuiltIn"];
         };
     };
+    addPeakHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeakHoursWrite"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeakHours"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    changePeakHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeakHoursWrite"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeakHours"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removePeakHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listGatewayMembers: {
         parameters: {
             query?: never;
@@ -13368,6 +15318,7 @@ export interface operations {
                 ownerAccount?: number;
                 unit?: number;
                 unitSubtree?: boolean;
+                platform?: boolean;
             };
             header?: never;
             path?: never;
@@ -13746,6 +15697,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["UnknownRepository"];
             422: components["responses"]["AgentUnnamed"];
             502: components["responses"]["UpstreamFailed"];
@@ -13775,6 +15727,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["NoItem"];
             502: components["responses"]["UpstreamFailed"];
@@ -13828,6 +15781,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NoJob"];
             409: components["responses"]["Conflict"];
         };
@@ -13964,6 +15918,307 @@ export interface operations {
             503: components["responses"]["JobPipelineUnanswered"];
         };
     };
+    readOwnedPipelinesByOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedPipelineList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    createOwnedPipelinesByOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineCreate"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRecord"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["PipelineExists"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    deleteOwnedPipelinesByOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["PipelineInUse"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    changeOwnedPipelinesByOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnedPipelineDefaultChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedPipelineList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoPipeline"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    readOwnedPipelinesByOwnerByName: {
+        parameters: {
+            query?: {
+                version?: number;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedPipelineRecord"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoPipeline"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    changeOwnedPipelinesByOwnerByName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRecord"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoPipeline"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    deleteOwnedPipelinesByOwnerByName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NoPipeline"];
+            409: components["responses"]["DefaultPipeline"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    listWorkChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkCheckList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    createWorkChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkCheckCreate"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkCheck"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["WorkCheckExists"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    changeWorkChecksByName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkCheckChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkCheck"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NoWorkCheck"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
+    deleteWorkChecksByName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NoWorkCheck"];
+            503: components["responses"]["JobPipelineUnanswered"];
+        };
+    };
     putPipelineDefault: {
         parameters: {
             query?: never;
@@ -14016,6 +16271,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NoJob"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["UnknownAgent"];
@@ -14046,6 +16302,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NoJob"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["NotReviewing"];
@@ -14443,6 +16700,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["UnknownSupply"];
+            409: components["responses"]["Conflict"];
         };
     };
     listUsageSources: {
@@ -15126,6 +17384,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["RoomBound"];
         };
     };
     getWorkersDefinition: {
@@ -15359,6 +17618,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["UnknownRepository"];
             409: components["responses"]["AgentBusy"];
             422: components["responses"]["NoHostRepository"];
@@ -15390,7 +17650,9 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NoJob"];
+            409: components["responses"]["ChecksFailed"];
             422: components["responses"]["NotThisJob"];
+            503: components["responses"]["ChecksUnread"];
         };
     };
     createBorrowings: {
@@ -15568,6 +17830,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             410: components["responses"]["Gone"];
             422: components["responses"]["AgentUnnamed"];
@@ -15936,6 +18199,7 @@ export interface operations {
         parameters: {
             query?: {
                 ownerAccount?: number;
+                bound?: string;
             };
             header?: never;
             path?: never;
@@ -16061,6 +18325,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["RoomBound"];
         };
     };
     listSupervisorRooms: {
@@ -16462,6 +18727,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["RoomBound"];
         };
     };
     removeSupervisorAccount: {
@@ -16517,6 +18783,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["RoomBound"];
         };
     };
     getSupervisorSleep: {
@@ -16572,6 +18839,62 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getSupervisorMemoryShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorMemoryShares"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setSupervisorMemoryShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupervisorMemorySharesChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorMemoryShares"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RoomBound"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
     getSupervisorTypedLine: {
         parameters: {
             query?: never;
@@ -16618,6 +18941,305 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SupervisorReset"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listOwnRoomSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRoomList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    forgetAllOwnRoomSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRoomList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getOwnRoomSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: number;
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRoomSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AppRefused"];
+        };
+    };
+    forgetOwnRoomSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: number;
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRoomList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    changeOwnRoomSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: number;
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnRoomSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRoomSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RoadNotSupplied"];
+            422: components["responses"]["BadEffort"];
+        };
+    };
+    listOwnRoomModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                roomId: number;
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRoomModels"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRoomSupervisorChoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomSupervisorChoices"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["AppRefused"];
+        };
+    };
+    createRoomSupervisor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomSupervisorCreate"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomSupervisorCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RoadNotSupplied"];
+            422: components["responses"]["BadEffort"];
+            502: components["responses"]["UpstreamFailed"];
+        };
+    };
+    getRoomSupervisor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomSupervisor"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AppRefused"];
+        };
+    };
+    changeRoomSupervisor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomSupervisorChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomSupervisor"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RoadNotSupplied"];
+            422: components["responses"]["BadEffort"];
+        };
+    };
+    restRoomSupervisor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomSupervisorRest"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomSupervisor"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -16839,6 +19461,7 @@ export interface operations {
                 ownerAccount?: number;
                 unit?: number;
                 unitSubtree?: boolean;
+                platform?: boolean;
             };
             header?: never;
             path?: never;
@@ -16881,6 +19504,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["DeclaredFixed"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["UnprocessableEntity"];
         };
@@ -17051,7 +19675,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["RoadNotSupplied"];
-            422: components["responses"]["AccessUnchecked"];
+            422: components["responses"]["UnprocessableEntity"];
         };
     };
     ownAgentBack: {
@@ -17079,6 +19703,267 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    ownRestHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRestHours"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    setOwnRestDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnRestHoursWrite"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRestHours"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    addOwnRestHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeakHoursWrite"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeakHours"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    changeOwnRestHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeakHoursWrite"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeakHours"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    dropOwnRestHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    ownRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRoleList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    createOwnRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnRoleAsk"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnMadeRole"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["TooManyRoles"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    removeOwnRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                roleName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    changeOwnRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                roleName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnRoleChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRoleShown"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RoleNeeded"];
             422: components["responses"]["AccessUnchecked"];
         };
     };
@@ -17579,6 +20464,7 @@ export interface operations {
                 ownerAccount?: number;
                 unit?: number;
                 unitSubtree?: boolean;
+                platform?: boolean;
             };
             header?: never;
             path?: never;
@@ -18224,6 +21110,33 @@ export interface operations {
             409: components["responses"]["InstalledCopy"];
         };
     };
+    listPlatformItems: {
+        parameters: {
+            query?: {
+                ownerAccount?: number;
+                unit?: number;
+                unitSubtree?: boolean;
+                platform?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformItems"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ToolHostUnread"];
+        };
+    };
     listAttachments: {
         parameters: {
             query?: never;
@@ -18420,6 +21333,133 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CatalogueGithub"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogueApp"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["NoRunner"];
+            422: components["responses"]["AppRefused"];
+            502: components["responses"]["RunnerUnreached"];
+        };
+    };
+    listCatalogueRegistries: {
+        parameters: {
+            query?: {
+                company?: string;
+            };
+            header?: never;
+            path: {
+                ownerAccount: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogueRegistries"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    searchCatalogueRegistry: {
+        parameters: {
+            query?: {
+                company?: string;
+                q?: string;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                ownerAccount: string;
+                registry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogueRegistryHits"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["RateLimited"];
+        };
+    };
+    previewCatalogueRegistry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                registry: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogueRegistryPick"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogueRegistryPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AppRefused"];
+        };
+    };
+    installCatalogueRegistry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                registry: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogueRegistryPick"];
             };
         };
         responses: {
@@ -18770,6 +21810,38 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CatalogueText"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogueApp"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AccessUnchecked"];
+        };
+    };
+    setCatalogueAppListing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogueListingEdit"];
             };
         };
         responses: {

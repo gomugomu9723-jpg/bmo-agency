@@ -1,6 +1,5 @@
-//! Agency told that documents moved (docs/sessions.md, 「Telling a session a document moved」): the agents'
-//! documents written again where a rulebook or an agent document changed, every conversational agent whose
-//! system prompt a changed document is part of marked as having its prompt moved, a worker whose prefix
+//! Agency told that documents moved (docs/sessions.md, 「Document reload」): every
+//! conversational agent whose system prompt a changed document is part of counted, a worker whose prefix
 //! moved told how to fold it, and the move told to the running server, which publishes it for the consumer
 //! holding the rooms to tell the sessions there.
 //!
@@ -15,9 +14,10 @@ use std::path::{Component, Path, PathBuf};
 
 use sea_orm::DatabaseConnection;
 use serde_json::json;
-use store::run;
 
-use super::{VerbError, tell_server};
+use super::{CONTROL_TOKEN, VerbError, control_call, control_token};
+use crate::control::Route;
+use crate::control::documents::DocumentsReload;
 use crate::lines::prefix::touches_prefix;
 
 /// What `bmo-agency reload` takes, as its refusal of a call naming no document says.
@@ -102,7 +102,7 @@ impl Places {
       return lexical(Path::new(value)).to_string_lossy().into_owned();
     }
 
-    for root in std::iter::once(&self.tree).chain(&self.checkouts) {
+    for root in [&self.tree, &self.deploy].into_iter().chain(&self.checkouts) {
       if let Ok(inside) = whole.strip_prefix(lexical(root)) {
         return inside.to_string_lossy().into_owned();
       }
@@ -150,10 +150,6 @@ fn document_parts(path: &str) -> Vec<&str> {
   if parts.first() == Some(&"prompts") { parts[1..].to_vec() } else { parts }
 }
 
-fn is_agent_document(path: &str) -> bool {
-  matches!(document_parts(path).first(), Some(&"rules" | &"platform" | &"agents"))
-}
-
 /// Whether a document is part of a chat session's own system prompt.
 pub fn is_chat_prompt_document(path: &str) -> bool {
   let joined = document_parts(path).join("/");
@@ -163,22 +159,13 @@ pub fn is_chat_prompt_document(path: &str) -> bool {
     || CHAT_DOCUMENTS.contains(&joined.as_str())
 }
 
-/// How the agents' documents are written again where a changed rulebook or agent document calls for it, so
-/// the runners' directories carry the current text before any session is told.
-pub trait Redeploy: Sync {
-  fn redeploy(&self);
-}
-
 /// A reload as `bmo-agency reload` runs it: the documents named told, and what the reload came to said.
-/// `paths` are as the call gave them; `now` is in unix seconds; `immediate` asks the consumer to tell every
-/// session at once.
+/// `paths` are as the call gave them; `immediate` asks the consumer to tell every session at once.
 pub async fn reload(
   db: &DatabaseConnection,
   places: &Places,
   given: &[String],
   immediate: bool,
-  redeploy: &dyn Redeploy,
-  now: i64,
 ) -> Result<Vec<String>, VerbError> {
   let paths: Vec<String> = given.iter().map(|value| places.named(value)).collect();
 
@@ -203,35 +190,10 @@ pub async fn reload(
 
   let mut said = vec![];
 
-  if paths.iter().any(|path| is_agent_document(path)) {
-    redeploy.redeploy();
-  }
-
   // A document that is itself part of a conversational agent's system prompt is not announced: the next
-  // launch composes the prompt from the file. The move is recorded instead, for each agent to settle when
-  // it next speaks.
-  let prompts: Vec<&String> = paths.iter().filter(|path| is_chat_prompt_document(path)).collect();
-
-  if !prompts.is_empty() {
+  // launch composes the prompt from the file.
+  if paths.iter().any(|path| is_chat_prompt_document(path)) {
     let agents = crate::conversational::agents_where(db, |_| true).await?;
-
-    for agent in &agents {
-      run(
-        db,
-        r#"UPDATE "supervisors" SET "prompt_changed_at" = $1 WHERE "name" = $2"#,
-        vec![now.into(), agent.as_str().into()],
-      )
-      .await?;
-
-      for path in &prompts {
-        run(
-          db,
-          r#"INSERT INTO "prefix_moves" ("agent", "at", "why", "detail") VALUES ($1, $2, 'reload', $3)"#,
-          vec![agent.as_str().into(), now.into(), path.as_str().into()],
-        )
-        .await?;
-      }
-    }
 
     said.push(format!(
       "reload: prompt document(s) written for {} agent(s); each reads them on its own next send",
@@ -242,12 +204,15 @@ pub async fn reload(
   // What a session reads with its sends or with a tool is told by the consumer holding its rooms.
   let spoken: Vec<&String> = paths.iter().filter(|path| !is_chat_prompt_document(path)).collect();
 
+  let mut untold = None;
+
   if !spoken.is_empty() {
-    tell_server("/documents/reload", json!({ "paths": spoken, "now": immediate })).await;
-    said.push(format!(
-      "reload: told agency {} moved",
-      spoken.iter().map(|path| path.as_str()).collect::<Vec<_>>().join(", ")
-    ));
+    let named = spoken.iter().map(|path| path.as_str()).collect::<Vec<_>>().join(", ");
+
+    match tell_moved(&spoken, immediate).await {
+      Ok(()) => said.push(format!("reload: told agency {named} moved")),
+      Err(why) => untold = Some(format!("reload: agency was not told {named} moved: {why}")),
+    }
   }
 
   // A role's session cannot be told: what moved is the prefix it was opened on, read only when a session is
@@ -261,6 +226,13 @@ pub async fn reload(
     ));
   }
 
+  if let Some(refusal) = untold {
+    return Err(VerbError::Partly {
+      lines: said,
+      refusal,
+    });
+  }
+
   if said.is_empty() {
     said.push("reload: no session holds these documents; nothing told".to_owned());
   }
@@ -268,26 +240,17 @@ pub async fn reload(
   Ok(said)
 }
 
-/// Agency's prompt-composing entry, from the code tree's root (docs/agent-documents.md).
-pub const DEPLOY_AGENTS: &str = "packages/agent/deploy-agents.ts";
+// The move told to the running server: why it was not, where the server did not take it.
+async fn tell_moved(paths: &[&String], immediate: bool) -> Result<(), String> {
+  let token = control_token().ok_or_else(|| format!("{CONTROL_TOKEN} is not set in this process"))?;
+  let body = json!({ "paths": paths, "now": immediate });
+  let (status, _) = control_call(&token, DocumentsReload::METHOD, DocumentsReload::PATH, Some(&body))
+    .await
+    .map_err(|why| why.to_string())?;
 
-/// The agents' documents written again by agency's own composition, its faults said on the error stream.
-pub struct TreeRedeploy {
-  pub bun: PathBuf,
-  pub tree: PathBuf,
-}
-
-impl Redeploy for TreeRedeploy {
-  fn redeploy(&self) {
-    let ran = std::process::Command::new(&self.bun)
-      .arg(DEPLOY_AGENTS)
-      .current_dir(&self.tree)
-      .stdin(std::process::Stdio::null())
-      .stdout(std::process::Stdio::null())
-      .status();
-
-    if let Err(why) = ran {
-      eprintln!("reload: the agents' documents could not be written again: {why}");
-    }
+  if (200..300).contains(&status) {
+    Ok(())
+  } else {
+    Err(format!("the server answered {status}"))
   }
 }

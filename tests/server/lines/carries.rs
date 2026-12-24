@@ -59,6 +59,7 @@ fn work() -> WorkParts {
       answer_tokens: None,
       thinking: None,
       thinking_budget: None,
+      subagent_model: None,
     },
     resume: Resume::Fresh,
     cwd: String::new(),
@@ -95,6 +96,21 @@ fn subagents_denied(denied: &str, carries: &Carries) {
 
     assert_eq!(named, !carries.subagents.contains(kind), "{kind}: {denied:?}");
   }
+}
+
+// A run shown the subagent tool: allowed the types its line keeps and denied every other, no fork and no
+// Workflow.
+fn delegating(args: &[String], role: &str, carries: &Carries) {
+  let allowed: Vec<&str> = after(args, "--allowedTools").unwrap().split(',').collect();
+  let denied = after(args, "--disallowedTools").unwrap();
+
+  assert_eq!(after(args, "--tools"), Some("Agent"), "{role}");
+  assert_eq!(carries.subagents, ["Explore"], "{role}");
+  assert!(allowed.contains(&"Agent(Explore)"), "{role}: {allowed:?}");
+  for kind in ["Agent(general-purpose)", "Agent(fork)", "Workflow"] {
+    assert!(denied.split(',').any(|named| named == kind), "{role}: {kind}");
+  }
+  subagents_denied(denied, carries);
 }
 
 // A runner line's run: its whole system prompt is its carries' pieces in order, its setting sources and its own
@@ -135,7 +151,21 @@ async fn runner(ground: &Ground, trees: &Trees, role: &str, line: &str, carries:
     !carries.slash_commands,
     "{role}"
   );
-  assert_eq!(after(args, "--tools"), Some(""), "{role}: no built-in tool, so no subagent type");
+  if carries.subagents.is_empty() {
+    assert_eq!(after(args, "--tools"), Some(""), "{role}: no built-in tool, so no subagent type");
+  } else {
+    delegating(args, role, carries);
+
+    let elsewhere = Apart {
+      provider: "deepseek".into(),
+      ..apart.clone()
+    };
+    let (_, command) = runner_command(ground, &elsewhere, &work(), None, "a-session").await.unwrap();
+
+    assert_eq!(after(&command.args, "--tools"), Some(""), "{role}: another road shows no tool");
+    assert_eq!(after(&command.args, "--disallowedTools"), None, "{role}");
+    assert!(!after(&command.args, "--allowedTools").unwrap().contains("Agent"), "{role}");
+  }
   assert!(carries.skills.is_empty(), "{role}");
   assert_eq!(carries.mcp, [McpSource::Line], "{role}");
   assert!(!args.iter().any(|arg| arg == "--plugin-dir" || arg == "--settings"), "{role}: {args:?}");
@@ -237,6 +267,47 @@ async fn every_seeded_role_s_launch_is_what_its_line_carries_and_its_row_gives()
       "worker" => worker(&ground, &trees, &role.name, carries).await,
       "translate" => translate(&ground, &trees, &role.name, carries).await,
       other => panic!("{}: no launch of the line {other} is checked", role.name),
+    }
+  }
+}
+
+// An agent's own provider prompt stands where its role's would, an empty one adds nothing, and an agent naming none
+// for the provider carries its role's (docs/agent-roles.md, 「A role's provider prompts」).
+#[tokio::test]
+async fn an_agent_s_provider_prompt_stands_in_place_of_its_role_s() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let machine = machine(home.path());
+
+  store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
+
+  let ground = ground(&scratch, &machine);
+  let trees = Trees::of(&ground);
+  let roles = agency_server::agent_roles::provider_prompt(&ground.db, "coder", "claude-code")
+    .await
+    .unwrap()
+    .unwrap();
+
+  for (own, carried, left_out) in [
+    (Some("This agent's own way."), "This agent's own way.", Some(roles.trim())),
+    (Some(""), "", Some(roles.trim())),
+    (None, roles.trim(), None),
+  ] {
+    let mut agent = crate::support::agents::role_agent("coder-own", "coder");
+    agent.provider_prompts = own.iter().map(|own| ("claude-code".to_owned(), (*own).to_owned())).collect();
+    agency_server::role_agents::write(&ground.db, &agent).await.unwrap();
+
+    let run = agency_server::role_agents::composed_as(
+      agent.name.clone(),
+      role_run(&ground, &trees, "coder", None, None, MODEL, "/work", "claude-code"),
+    )
+    .await
+    .unwrap();
+    let whole = std::fs::read_to_string(&run.harnessed).unwrap();
+
+    assert!(whole.contains(carried), "{own:?}");
+    if let Some(left_out) = left_out {
+      assert!(!whole.contains(left_out), "{own:?}");
     }
   }
 }

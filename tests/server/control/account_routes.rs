@@ -6,31 +6,9 @@
 
 use serde_json::{Value, json};
 
+use crate::support::requests::{get, patch};
 use crate::support::scratch::Scratch;
 use crate::support::standing;
-
-async fn get(port: u16, token: &str, path: &str) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .get(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
-async fn patch(port: u16, token: &str, path: &str, body: Value) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .patch(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .json(&body)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_server_answers_a_user_s_login_the_record_homes_and_a_job_s_usage_rest() {
@@ -151,7 +129,7 @@ async fn a_running_server_answers_a_user_s_login_the_record_homes_and_a_job_s_us
   assert_eq!(
     scratch
       .count(
-        r#"SELECT count(*) FROM "settings" WHERE "key" = 'rest_until:login-a' AND "value"::numeric = $1"#,
+        r#"SELECT count(*) FROM "settings" WHERE "key" = 'rest_until:login-a' AND split_part("value", ' ', 1)::numeric = $1"#,
         vec![until.into()],
       )
       .await,

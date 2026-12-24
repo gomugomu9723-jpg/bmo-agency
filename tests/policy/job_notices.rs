@@ -5,6 +5,7 @@ use policy::job_notices::*;
 fn the_orderer_chain_is_bounded_and_every_order_is_one_line_of_data_and_no_instruction() {
   assert!(JOB_NOTICES.orderer_depth > 0);
   assert!(!JOB_NOTICES.any_worker.is_empty());
+  assert!(JOB_NOTICES.deploy_hold_seconds > 0 && JOB_NOTICES.close_wait_seconds > 0);
   assert_eq!(JOB_NOTICES.wait_until.keys().collect::<Vec<_>>(), ["done", "live"]);
   assert_eq!(JOB_NOTICES.wait_outcome.keys().collect::<Vec<_>>(), ["met", "unreachable", "waiting"]);
 
@@ -31,6 +32,7 @@ fn the_orderer_chain_is_bounded_and_every_order_is_one_line_of_data_and_no_instr
     (&JOB_NOTICES.waiting_again_order, &["{item}", "{minutes}", "{why}"][..]),
     (&JOB_NOTICES.waiting_long_order, &["{item}", "{minutes}", "{why}"][..]),
     (&JOB_NOTICES.close_order, &["{item}", "{lease}"][..]),
+    (&JOB_NOTICES.done_merged, &["{done}", "{merged}"][..]),
     (&JOB_NOTICES.stalled_order, &["{item}", "{minutes}", "{since}", "{waiting}"][..]),
     (&JOB_NOTICES.stalled_call, &["{tool}"][..]),
     (
@@ -53,6 +55,12 @@ fn the_orderer_chain_is_bounded_and_every_order_is_one_line_of_data_and_no_instr
     assert!(!order.contains('\n'), "one line: {order}");
     assert_no_instruction(order);
   }
+}
+
+#[test]
+fn the_peak_rest_reasons_carry_what_they_fill() {
+  assert!(JOB_NOTICES.reasons.why.agents_peak_resting.contains("{agents}"));
+  assert!(JOB_NOTICES.reasons.why.peak_rest.contains("{until}"));
 }
 
 // Which kinds' tag is not their first word (docs/agent-control.md, 「Every queue notice is one line」): every kind

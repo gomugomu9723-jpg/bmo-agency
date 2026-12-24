@@ -34,10 +34,13 @@ fn agent(enabled: bool, keeps_cache: bool) -> RoleAgent {
     thinking_budget: None,
     answer_tokens: None,
     advisor: None,
+    subagent_model: None,
     enabled,
     keeps_cache,
     place: Some("todo".to_owned()),
     rest: false,
+    peak_rest: false,
+    peak_work_until: None,
     project_use: true,
     declared: false,
     editable: true,
@@ -45,6 +48,7 @@ fn agent(enabled: bool, keeps_cache: bool) -> RoleAgent {
     locked: false,
     withdrawn: false,
     mcp_off: Vec::new(),
+    provider_prompts: Default::default(),
     declared_from: None,
     declared_by: None,
     copied_from: None,
@@ -59,6 +63,9 @@ fn agent(enabled: bool, keeps_cache: bool) -> RoleAgent {
     home_node: None,
     follows_asker: None,
     fallbacks: Vec::new(),
+    road_in_use: None,
+    overrides: Vec::new(),
+    ending: false,
   }
 }
 

@@ -19,6 +19,7 @@ pub mod call_keys;
 pub mod cards;
 pub mod catalogue;
 pub mod catalogue_github;
+pub mod catalogue_registry;
 pub mod chain;
 pub mod chain_settings;
 pub mod chat_stand_in;
@@ -26,6 +27,7 @@ pub mod clock;
 pub mod command_reading;
 pub mod credentials;
 pub mod designed;
+pub mod peak_hours;
 pub mod role_agents;
 pub mod stop_guard;
 pub mod supply;
@@ -40,13 +42,13 @@ pub mod supervisor_run {
   pub mod own_rooms;
   pub mod replacement;
   pub mod reset;
+  pub mod room_settings;
   pub mod run;
   pub mod sessions;
 }
 pub mod config;
 pub mod control;
 pub mod conversational;
-pub mod data_move;
 pub mod deployed;
 pub mod door;
 pub mod drain;
@@ -97,6 +99,7 @@ pub mod peers;
 pub mod person_nodes;
 pub mod personal_apps;
 pub mod places;
+pub mod platform_items;
 pub mod platform_reads;
 pub mod program;
 pub mod prompt_layers;
@@ -147,6 +150,7 @@ pub mod watches {
   pub mod machine;
   pub mod pressure;
   pub mod pull_requests;
+  pub mod recall;
 }
 pub mod wording;
 pub mod worker_english;

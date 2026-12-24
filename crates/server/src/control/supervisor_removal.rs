@@ -1,7 +1,7 @@
 //! What a supervisor's removal takes of its own once its reset has run (docs/supervisors.md, 「Adding and
 //! removing a supervisor」): in one write its settings, its base prompt choice, its session reset asks, its
-//! gate switches, its sampling, its reset point and its row; then what stands for it and what is left under
-//! its name.
+//! gate switches, its sampling, its reset point, the pairs it shares its memories in, what is attached to it and
+//! its row; then what stands for it and what is left under its name.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,12 +18,19 @@ use crate::peers::brain::Brain;
 use crate::places::home::Home;
 
 /// The tables keyed by the agent alone whose rows a removal takes after the reset: its settings, its base
-/// prompt choice and the asks of its session resets.
-const AGENT_TABLES: [&str; 4] =
-  ["supervisor_settings", "agent_base_prompts", "session_resets", "supervisor_sleep"];
+/// prompt choice, the asks of its session resets, the sessions its rooms' own lanes keep and what rooms keep
+/// over its settings.
+const AGENT_TABLES: [&str; 6] = [
+  "supervisor_settings",
+  "agent_base_prompts",
+  "session_resets",
+  "supervisor_sleep",
+  "own_room_sessions",
+  "room_session_settings",
+];
 
-/// What the reset keeps of an agent taken out, in one write, its row last.
-pub(super) async fn remove(written: &DatabaseTransaction, agent: &str) -> Result<(), Fault> {
+/// What the reset keeps of an agent taken out, in one write, its row last; how many attachments went with it.
+pub(super) async fn remove(written: &DatabaseTransaction, agent: &str) -> Result<u64, Fault> {
   for table in AGENT_TABLES {
     run(written, &format!("DELETE FROM {table} WHERE agent = $1"), vec![agent.into()]).await?;
   }
@@ -39,9 +46,21 @@ pub(super) async fn remove(written: &DatabaseTransaction, agent: &str) -> Result
     ],
   )
   .await?;
+  run(
+    written,
+    r#"DELETE FROM "supervisor_memory_shares" WHERE "first" = $1 OR "second" = $1"#,
+    vec![agent.into()],
+  )
+  .await?;
+  let attachments = run(
+    written,
+    r#"DELETE FROM "agent_attachments" WHERE "holder_kind" = 'supervisor' AND "holder" = $1"#,
+    vec![agent.into()],
+  )
+  .await?;
   run(written, r#"DELETE FROM "supervisors" WHERE "name" = $1"#, vec![agent.into()]).await?;
 
-  Ok(())
+  Ok(attachments)
 }
 
 /// What a removal reads of the call to take down what is left of the agent, read before it is awaited.

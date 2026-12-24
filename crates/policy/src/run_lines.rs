@@ -10,9 +10,6 @@ use serde::Deserialize;
 pub struct RunLine {
   /// What its program has to offer for the line to go out on it.
   pub needs: Vec<String>,
-  /// Whether its sends follow one another in one program standing in the agent's pane; a line that stands
-  /// none runs each run apart, on the session its role's setting gives it.
-  pub keeps_session: bool,
   /// Whether a line a person types into its standing program is handed the composition a send of the
   /// deployment's would carry.
   #[serde(default)]
@@ -41,6 +38,9 @@ pub struct RunLine {
   /// The placed tool entries, by full name, its namespaces list by name for every run of it.
   #[serde(default)]
   pub shown: Vec<String>,
+  /// The entries listed by name beside `shown` for a run in a live talk's place.
+  #[serde(default)]
+  pub live_shown: Vec<String>,
   /// The deployment's variables every run of it hands its record, each where the deployment sets it.
   #[serde(default)]
   pub variables: Vec<String>,
@@ -236,6 +236,11 @@ impl RunLines {
   /// name.
   pub fn variables(&self, name: &str) -> &[String] {
     self.line(name).map_or(&[], |line| &line.variables)
+  }
+
+  /// The entries a run of the line in a live talk's place is shown by name beside [`Self::shown`]'s.
+  pub fn live_shown(&self, name: &str) -> &[String] {
+    self.line(name).map_or(&[], |line| &line.live_shown)
   }
 
   /// Whether the line's namespaces list this placed entry, by its full name, for every run of it; none

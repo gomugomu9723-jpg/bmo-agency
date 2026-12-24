@@ -2,6 +2,7 @@
 //! agents」; docs/api.md, 「role agents」): each a seat of a role with the one road its runs go out on. A field
 //! is judged before anything is written.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use axum::http::{Method, StatusCode};
@@ -12,13 +13,15 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use super::claude_accounts::Judging;
-use super::{Call, Refused, Route, answer, unprocessable, whole};
-use crate::access::Acting;
+use super::{Bearer, Call, Refused, Route, answer, unprocessable, whole};
+use crate::access::{self, Acting, Part};
 use crate::agent_roles::{self, AgentRole};
 use crate::now_ms;
 use crate::order::{self, Empty};
 use crate::order_run::dispatch;
+use crate::peak_hours::{self, Peaks};
 use crate::places::Ground;
+use crate::road::Road;
 use crate::role_agents::{self, RoleAgent};
 
 pub(super) static NAME: LazyLock<Regex> =
@@ -38,6 +41,8 @@ fn unknown(name: &str) -> Refused {
 pub struct Standing {
   carrying: Vec<String>,
   busy: Vec<String>,
+  // The agents resting for their provider's peak hours, by name, with when each is free of them.
+  peak: BTreeMap<String, i64>,
 }
 
 impl Standing {
@@ -51,6 +56,7 @@ impl Standing {
     Ok(Self {
       carrying,
       busy: crate::agent_capacity::carried(&ground.db, None).await?.full(),
+      peak: resting(ground, &role_agents::of_role(&ground.db, role).await?).await?,
     })
   }
 
@@ -63,8 +69,21 @@ impl Standing {
     Ok(Self {
       carrying,
       busy: crate::agent_capacity::carried(&ground.db, None).await?.full(),
+      peak: resting(ground, &role_agents::every(&ground.db).await?).await?,
     })
   }
+}
+
+async fn resting(ground: &Ground, agents: &[RoleAgent]) -> Result<BTreeMap<String, i64>, store::Fault> {
+  let peaks = Peaks::read(&ground.db, agents).await.map_err(|why| store::Fault::new(why.error))?;
+  let now = peak_hours::now();
+
+  Ok(
+    agents
+      .iter()
+      .filter_map(|agent| peaks.rests(agent, now).map(|until| (agent.name.clone(), until)))
+      .collect(),
+  )
 }
 
 /// An agent as the routes answer it: every field of its row, whether a run a supervisor asks of it goes out on that
@@ -73,10 +92,13 @@ impl Standing {
 pub fn view(agent: &RoleAgent, role_follows: bool, standing: &Standing) -> Value {
   let mut shown = serde_json::to_value(agent).unwrap_or(Value::Null);
 
+  shown["peakRestUntil"] = json!(standing.peak.get(&agent.name));
+  shown["peakWorkUntil"] = json!(agent.peak_work_until.filter(|until| *until > peak_hours::now()));
   shown["followsSupervisor"] = json!(agent.follows(role_follows));
   shown["carries"] = json!(standing.carrying.contains(&agent.name));
   shown["busy"] = json!(standing.busy.contains(&agent.name));
   shown["roads"] = json!(agent.roads());
+  shown["roadInUse"] = json!(agent.in_use());
   shown["fixed"] = json!(agent.fixed_groups().iter().map(|group| group.word()).collect::<Vec<_>>());
 
   if let Some(shown) = shown.as_object_mut() {
@@ -199,6 +221,109 @@ pub(crate) fn label_judged(value: &Value) -> Result<Option<String>, Refused> {
   Ok(label)
 }
 
+/// The body's settings of how an agent runs and what it lays over its role laid over it, each judged.
+pub(crate) fn settings_laid(ground: &Ground, agent: &mut RoleAgent, body: &Value) -> Result<(), Refused> {
+  if let Some(sessions) = body.get("sessions") {
+    agent.sessions = sessions
+      .as_str()
+      .and_then(policy::roles::Sessions::of)
+      .ok_or_else(|| unprocessable(CONTROL_WORDS.agent_roles.sessions.as_str()))?;
+  }
+
+  if let Some(keeps) = body.get("keepsCache") {
+    agent.keeps_cache = keeps.as_bool().ok_or_else(|| unprocessable("keepsCache: true or false."))?;
+  }
+  // Whether a run a supervisor asks of it goes out on that supervisor's road, its own road standing where none
+  // does; null gives its role's setting back (docs/role-agents.md, 「An agent that follows its asker」).
+  if let Some(follows) = body.get("followsAsker") {
+    agent.follows_asker = match follows {
+      Value::Null => None,
+      Value::Bool(on) => Some(*on),
+      _ => return Err(unprocessable("followsAsker: true or false, or null for its role's.")),
+    };
+  }
+
+  if let Some(ratio) = body.get("foldRatio") {
+    agent.fold_ratio = match ratio {
+      Value::Null => None,
+      ratio => Some(
+        ratio
+          .as_f64()
+          .filter(|ratio| *ratio > 0.0 && *ratio <= 1.0)
+          .ok_or_else(|| unprocessable("foldRatio: a share above 0 and at most 1, or null for none."))?,
+      ),
+    };
+  }
+
+  if let Some(prompt) = body.get("prompt") {
+    agent.prompt = text(prompt, "prompt")?;
+  }
+
+  // Each provider named is laid alone: a text is its own, an empty one gives its runs none, null gives the role's
+  // back, and a provider the body does not name stands as it was.
+  if let Some(named) = body.get("providerPrompts") {
+    let refused = || {
+      unprocessable(
+        "providerPrompts: an object naming providers, each with a text, an empty one for none, or null for its \
+         role's.",
+      )
+    };
+
+    for (provider, text) in named.as_object().ok_or_else(refused)? {
+      if super::harness::named(provider).is_err() {
+        return Err(unprocessable(format!("providerPrompts: {provider} is no provider of this build.")));
+      }
+
+      match text {
+        Value::Null => {
+          agent.provider_prompts.remove(provider);
+        }
+        Value::String(text) => {
+          let text = if text.trim().is_empty() { String::new() } else { text.clone() };
+
+          agent.provider_prompts.insert(provider.clone(), text);
+        }
+        _ => return Err(refused()),
+      }
+    }
+  }
+
+  if let Some(bundles) = body.get("bundles") {
+    agent.bundles = names(bundles, "bundles")?;
+
+    if let Some(unknown) = agent
+      .bundles
+      .iter()
+      .flatten()
+      .find(|named| !ROLES.bundles.iter().any(|bundle| &bundle.name == *named))
+    {
+      return Err(unprocessable(format!("bundles: {unknown} is no bundle the policy declares.")));
+    }
+  }
+
+  if let Some(skills) = body.get("skills") {
+    agent.skills = names(skills, "skills")?;
+
+    let carried = crate::lines::agent_plugin::carried(&crate::lines::Trees::of(ground));
+
+    if let Some(unknown) = agent.skills.iter().flatten().find(|named| !carried.contains(*named)) {
+      return Err(unprocessable(format!(
+        "skills: {unknown} is no skill a plugin of this release carries."
+      )));
+    }
+  }
+
+  if let Some(off) = body.get("mcpOff") {
+    let mut off = names(off, "mcpOff")?.unwrap_or_default();
+
+    off.sort();
+    off.dedup();
+    agent.mcp_off = off;
+  }
+
+  Ok(())
+}
+
 /// The body's fields laid over an agent, each judged.
 pub(crate) async fn judged(ground: &Ground, held: RoleAgent, body: &Value) -> Result<RoleAgent, Refused> {
   let held_road = (held.provider.clone(), held.model.clone());
@@ -268,6 +393,14 @@ pub(crate) async fn judged(ground: &Ground, held: RoleAgent, body: &Value) -> Re
     agent.advisor = None;
   }
 
+  // A subagent model is its provider's word, not the road's model's: only a road moved to another provider and
+  // naming none keeps none.
+  if let Some(model) = body.get("subagentModel") {
+    agent.subagent_model = text(model, "subagentModel")?;
+  } else if agent.provider != held_road.0 {
+    agent.subagent_model = None;
+  }
+
   if let Some(tokens) = body.get("answerTokens") {
     agent.answer_tokens = match tokens {
       Value::Null => None,
@@ -304,16 +437,6 @@ pub(crate) async fn judged(ground: &Ground, held: RoleAgent, body: &Value) -> Re
     agent.withdrawn = false;
   }
 
-  if let Some(sessions) = body.get("sessions") {
-    agent.sessions = sessions
-      .as_str()
-      .and_then(policy::roles::Sessions::of)
-      .ok_or_else(|| unprocessable(CONTROL_WORDS.agent_roles.sessions.as_str()))?;
-  }
-
-  if let Some(keeps) = body.get("keepsCache") {
-    agent.keeps_cache = keeps.as_bool().ok_or_else(|| unprocessable("keepsCache: true or false."))?;
-  }
   if let Some(declared) = body.get("declared") {
     agent.declared = declared.as_bool().ok_or_else(|| unprocessable("declared: true or false."))?;
   }
@@ -328,68 +451,15 @@ pub(crate) async fn judged(ground: &Ground, held: RoleAgent, body: &Value) -> Re
     agent.rest = rest.as_bool().ok_or_else(|| unprocessable("rest: true or false."))?;
   }
 
+  if let Some(peak_rest) = body.get("peakRest") {
+    agent.peak_rest = peak_rest_judged(peak_rest)?;
+  }
+
   if let Some(project_use) = body.get("projectUse") {
     agent.project_use = project_use.as_bool().ok_or_else(|| unprocessable("projectUse: true or false."))?;
   }
 
-  // Whether a run a supervisor asks of it goes out on that supervisor's road, its own road standing where none
-  // does; null gives its role's setting back (docs/role-agents.md, 「An agent that follows its asker」).
-  if let Some(follows) = body.get("followsAsker") {
-    agent.follows_asker = match follows {
-      Value::Null => None,
-      Value::Bool(on) => Some(*on),
-      _ => return Err(unprocessable("followsAsker: true or false, or null for its role's.")),
-    };
-  }
-
-  if let Some(ratio) = body.get("foldRatio") {
-    agent.fold_ratio = match ratio {
-      Value::Null => None,
-      ratio => Some(
-        ratio
-          .as_f64()
-          .filter(|ratio| *ratio > 0.0 && *ratio <= 1.0)
-          .ok_or_else(|| unprocessable("foldRatio: a share above 0 and at most 1, or null for none."))?,
-      ),
-    };
-  }
-
-  if let Some(prompt) = body.get("prompt") {
-    agent.prompt = text(prompt, "prompt")?;
-  }
-
-  if let Some(bundles) = body.get("bundles") {
-    agent.bundles = names(bundles, "bundles")?;
-
-    if let Some(unknown) = agent
-      .bundles
-      .iter()
-      .flatten()
-      .find(|named| !ROLES.bundles.iter().any(|bundle| &bundle.name == *named))
-    {
-      return Err(unprocessable(format!("bundles: {unknown} is no bundle the policy declares.")));
-    }
-  }
-
-  if let Some(skills) = body.get("skills") {
-    agent.skills = names(skills, "skills")?;
-
-    let carried = crate::lines::agent_plugin::carried(&crate::lines::Trees::of(ground));
-
-    if let Some(unknown) = agent.skills.iter().flatten().find(|named| !carried.contains(*named)) {
-      return Err(unprocessable(format!(
-        "skills: {unknown} is no skill a plugin of this release carries."
-      )));
-    }
-  }
-
-  if let Some(off) = body.get("mcpOff") {
-    let mut off = names(off, "mcpOff")?.unwrap_or_default();
-
-    off.sort();
-    off.dedup();
-    agent.mcp_off = off;
-  }
+  settings_laid(ground, &mut agent, body)?;
 
   // Its road is a provider and a model together, or neither; a road named is judged as an order's entry is.
   match (&agent.provider, &agent.model) {
@@ -404,6 +474,12 @@ pub(crate) async fn judged(ground: &Ground, held: RoleAgent, body: &Value) -> Re
           "advisor: an agent following its supervisor consults the supervisor's advisor; name a road first.",
         ));
       }
+
+      if agent.subagent_model.is_some() {
+        return Err(unprocessable(
+          "subagentModel: an agent following its supervisor names no subagent model; name a road first.",
+        ));
+      }
     }
     (Some(provider), Some(model)) => {
       let entry = json!([{
@@ -414,6 +490,7 @@ pub(crate) async fn judged(ground: &Ground, held: RoleAgent, body: &Value) -> Re
         "thinkingBudget": agent.thinking_budget,
         "answerTokens": agent.answer_tokens,
         "advisor": agent.advisor,
+        "subagentModel": agent.subagent_model,
       }]);
 
       order::judge(Judging::of(ground), &ground.machine(), &entry, Empty::Refused)
@@ -421,6 +498,8 @@ pub(crate) async fn judged(ground: &Ground, held: RoleAgent, body: &Value) -> Re
         .map_err(|refusal| {
           let error = if refusal.field == order::ADVISOR {
             format!("advisor: {}", refusal.error)
+          } else if refusal.field == order::SUBAGENT_MODEL {
+            format!("subagentModel: {}", refusal.error)
           } else if refusal.field == order::THINKING_BUDGET {
             format!("thinkingBudget: {}", refusal.error)
           } else {
@@ -442,6 +521,48 @@ pub(crate) async fn judged(ground: &Ground, held: RoleAgent, body: &Value) -> Re
   }
 
   Ok(agent)
+}
+
+pub(super) fn peak_rest_judged(value: &Value) -> Result<bool, Refused> {
+  value
+    .as_bool()
+    .ok_or_else(|| unprocessable("peakRest: true or false.").with_field("peakRest"))
+}
+
+/// `peakWork` laid on an agent whose other fields are judged (docs/peak-hours.md, 「An agent that rests at peak」):
+/// true works through the peak it rests for now, false rests again; an agent not resting at peak keeps none.
+pub(super) async fn peak_work_judged(
+  ground: &Ground,
+  agent: &mut RoleAgent,
+  body: &Value,
+) -> Result<(), Refused> {
+  if let Some(work) = body.get("peakWork") {
+    let work = work
+      .as_bool()
+      .ok_or_else(|| unprocessable("peakWork: true or false.").with_field("peakWork"))?;
+
+    agent.peak_work_until = if work {
+      let peaks = Peaks::read(&ground.db, [&*agent]).await?;
+      let now = peak_hours::now();
+
+      if peaks.rests(agent, now).is_none() {
+        return Err(
+          Refused::new(StatusCode::CONFLICT, format!("{} is not resting for peak hours.", agent.shown()))
+            .with_code("not-peak-resting"),
+        );
+      }
+
+      peaks.latest_end(agent, now)
+    } else {
+      None
+    };
+  }
+
+  if !agent.peak_rest {
+    agent.peak_work_until = None;
+  }
+
+  Ok(())
 }
 
 // The owner an agent a member adds or changes is filed under (docs/api.md, 「Who a caller acts for」): their own
@@ -648,9 +769,11 @@ pub struct RoleAgentCreate;
 impl Route for RoleAgentCreate {
   const METHOD: Method = Method::POST;
   const PATH: &'static str = "/role-agents";
+  const TAKES_RUN_TOKEN: bool = true;
 
   async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
     let body = call.body().await?;
+    let acting = Acting::of(&call).await?;
     let db = call.store();
     let role = body.get("role").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
     let Some(held) = agent_roles::named(db, &role).await? else {
@@ -672,7 +795,7 @@ impl Route for RoleAgentCreate {
 
     let name = given.clone().unwrap_or_else(|| role.clone());
 
-    let fresh = RoleAgent {
+    let mut fresh = RoleAgent {
       name,
       label: None,
       role,
@@ -684,10 +807,13 @@ impl Route for RoleAgentCreate {
       thinking_budget: None,
       answer_tokens: None,
       advisor: None,
+      subagent_model: None,
       enabled: true,
       keeps_cache: false,
       place: Some(crate::queue::GLOBAL_PLACE.to_owned()),
       rest: true,
+      peak_rest: false,
+      peak_work_until: None,
       project_use: true,
       declared: false,
       declared_by: None,
@@ -701,6 +827,7 @@ impl Route for RoleAgentCreate {
       sessions: policy::roles::Sessions::default(),
       fold_ratio: None,
       prompt: None,
+      provider_prompts: Default::default(),
       bundles: None,
       skills: None,
       added_at: now_ms(),
@@ -709,9 +836,16 @@ impl Route for RoleAgentCreate {
       home_node: None,
       follows_asker: None,
       fallbacks: Vec::new(),
+      road_in_use: None,
+      overrides: Vec::new(),
+      ending: false,
     };
+    // The road's account is judged for the owner the agent is filed under, so a person's is set before it.
+    if body.get("ownerAccount").is_none() && body.get("ownerUnit").is_none() {
+      fresh.owner_account = acting.person();
+    }
+
     let mut agent = judged(call.ground(), fresh, &body).await?;
-    let acting = Acting::of(&call).await?;
 
     // A role the person's composition turns off takes no agent of theirs (docs/role-agents.md, 「The agents an
     // account is given」).
@@ -728,6 +862,27 @@ impl Route for RoleAgentCreate {
     }
 
     filed(call.ground(), acting, &mut agent).await?;
+
+    // A person adding an agent of their own lays no setting on it they could not change on it afterwards.
+    if let Acting::Person(person) = acting
+      && agent.owner_account == Some(person)
+    {
+      let mut named = body.clone();
+
+      if let Some(fields) = named.as_object_mut() {
+        fields.retain(|_, value| !value.is_null());
+      }
+
+      let touched = crate::organisation::declared::touched(&named);
+
+      crate::organisation::declared::fixed_guard(call.ground(), &agent, &touched).await?;
+      crate::organisation::own_agents::change_allowed(call.ground(), person, &named).await?;
+    }
+
+    // A person's own role takes agents of its owner alone; to anyone else it is no role.
+    if held.owner_account.is_some() && held.owner_account != agent.owner_account {
+      return Err(unprocessable(agent_roles::unknown(&agent.role)).with_code("unknown-role"));
+    }
 
     if given.is_none() {
       agent.name = role_agents::next_name(db, &agent.role, agent.owner_account).await?;
@@ -769,6 +924,10 @@ impl Route for RoleAgentCopy {
       )));
     }
 
+    if held.copied_from.is_some() {
+      return Err(unprocessable(format!("{name} is a copy, which is never copied again.")));
+    }
+
     if !held.project_use {
       return Err(
         Refused::new(
@@ -807,13 +966,14 @@ pub struct RoleAgentChange;
 impl Route for RoleAgentChange {
   const METHOD: Method = Method::PATCH;
   const PATH: &'static str = "/role-agents/{agentName}";
+  const TAKES_RUN_TOKEN: bool = true;
 
   async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
     let body = call.body().await?;
     let name = call.param("agentName").unwrap_or_default().to_owned();
+    run_may_change(&call, &name).await?;
     let db = call.store();
     let held = role_agents::named(db, &name).await?.ok_or_else(|| unknown(&name))?;
-    let project_use_was = held.project_use;
     let role = agent_roles::named(db, &held.role)
       .await?
       .ok_or_else(|| unprocessable(agent_roles::unknown(&held.role)))?;
@@ -825,23 +985,37 @@ impl Route for RoleAgentChange {
       crate::organisation::declared::fixed_guard(call.ground(), &held, &touched).await?;
     }
 
+    if let Acting::Person(person) = acting
+      && held.owner_account == Some(person)
+    {
+      crate::organisation::own_agents::change_allowed(call.ground(), person, &body).await?;
+    }
+
+    let follow = follow_asked(&held, &body)?;
+    let own = own_asked(&held, &body, &follow)?;
+    let before = held.clone();
     let mut agent = judged(call.ground(), held, &body).await?;
 
     filed(call.ground(), acting, &mut agent).await?;
     home_judged(call.ground(), &mut agent).await?;
+    peak_work_judged(call.ground(), &mut agent, &body).await?;
+    agent.hold_changes(&before);
+    agent.overrides.retain(|held| !follow.contains(held));
+
+    for setting in own {
+      if !agent.overrides_setting(&setting) {
+        agent.overrides.push(setting);
+      }
+    }
+
     written_alone(call.ground(), &agent, false).await?;
     let agent = as_written(db, agent).await?;
-
-    if agent.project_use != project_use_was {
-      role_agents::switch_copies(db, &agent.name, agent.project_use)
-        .await
-        .map_err(Refused::failed)?;
-    }
 
     if agent.declared {
       super::declarations::laid_on_given(call.ground(), &agent).await?;
     }
 
+    role_agents::settle_copies(call.ground()).await?;
     seats_changed(db, call.events(), &agent.role).await?;
     queue_told(&call);
 
@@ -856,6 +1030,59 @@ impl Route for RoleAgentChange {
   }
 }
 
+// The names a body gives under `key`, each a name of `role_agents::FOLLOWED` of a copy.
+fn settings_asked(held: &RoleAgent, body: &Value, key: &str, what: &str) -> Result<Vec<String>, Refused> {
+  let Some(asked) = body.get(key) else {
+    return Ok(Vec::new());
+  };
+  let names = asked
+    .as_array()
+    .map(|names| names.iter().map(|name| name.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>())
+    .unwrap_or(None)
+    .ok_or_else(|| unprocessable(format!("{key}: a list of the settings {what}.")).with_field(key))?;
+
+  if held.copied_from.is_none() {
+    return Err(
+      unprocessable(format!("{key}: {} is no copy, which has no source to follow.", held.name))
+        .with_field(key),
+    );
+  }
+
+  if let Some(unknown) = names.iter().find(|name| !role_agents::FOLLOWED.contains(&name.as_str())) {
+    return Err(
+      unprocessable(format!(
+        "{key}: {unknown} is no setting a copy follows; they are {}.",
+        role_agents::FOLLOWED.join(", ")
+      ))
+      .with_field(key),
+    );
+  }
+
+  Ok(names)
+}
+
+// The settings a body's `follow` hands back to the source.
+fn follow_asked(held: &RoleAgent, body: &Value) -> Result<Vec<String>, Refused> {
+  settings_asked(held, body, "follow", "handed back to the source's value")
+}
+
+// The settings a body's `own` marks as the copy's own at the value they have once the request's other fields are
+// laid, a setting `follow` names too refused.
+fn own_asked(held: &RoleAgent, body: &Value, follow: &[String]) -> Result<Vec<String>, Refused> {
+  let names = settings_asked(held, body, "own", "marked as the copy's own")?;
+
+  if let Some(both) = names.iter().find(|name| follow.contains(name)) {
+    return Err(
+      unprocessable(format!(
+        "own: {both} is named in follow too; a setting is handed back or held, not both."
+      ))
+      .with_field("own"),
+    );
+  }
+
+  Ok(names)
+}
+
 /// The branch of a change whose running work finishes as it started, the change holding from the next run
 /// (docs/change-branches.md).
 pub const RUN_TO_END: &str = "run-to-end";
@@ -868,9 +1095,11 @@ pub struct RoleAgentDelete;
 impl Route for RoleAgentDelete {
   const METHOD: Method = Method::DELETE;
   const PATH: &'static str = "/role-agents/{agentName}";
+  const TAKES_RUN_TOKEN: bool = true;
 
   async fn answer(&self, call: Call) -> Result<Response, Refused> {
     let name = call.param("agentName").unwrap_or_default().to_owned();
+    run_may_change(&call, &name).await?;
     let db = call.store();
     let held = role_agents::named(db, &name).await?.ok_or_else(|| unknown(&name))?;
 
@@ -879,6 +1108,7 @@ impl Route for RoleAgentDelete {
     }
 
     role_agents::remove(db, &name).await?;
+    role_agents::settle_copies(call.ground()).await?;
     queue_told(&call);
 
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -886,6 +1116,20 @@ impl Route for RoleAgentDelete {
 }
 
 crate::moved!(RoleAgentDelete);
+
+// A run's change of the agent `name`, judged here since the front judges a console caller's alone.
+fn run_may_change(call: &Call, name: &str) -> impl Future<Output = Result<(), Refused>> + Send + 'static {
+  let run = matches!(call.bearer(), Bearer::Run { .. }).then(|| (Acting::of(call), call.shared_ground()));
+  let name = name.to_owned();
+
+  async move {
+    if let Some((acting, ground)) = run {
+      access::judge_as(&ground, acting.await?, Part::RoleAgents, Some(name)).await?;
+    }
+
+    Ok(())
+  }
+}
 
 /// The queue told, apart from the request, of what an agent's or a role's change leaves no launch to take, and the
 /// label values published (docs/agent-control.md, 「A label agency does not hold is refused as it is set」).
@@ -929,6 +1173,7 @@ async fn road_judged(ground: &Ground, agent: &RoleAgent, body: &Value) -> Result
     thinking_budget,
     answer_tokens,
     advisor: field("advisor")?,
+    subagent_model: field("subagentModel")?,
   };
 
   entry_judged(ground, agent, &entry).await?;
@@ -936,7 +1181,8 @@ async fn road_judged(ground: &Ground, agent: &RoleAgent, body: &Value) -> Result
   Ok(entry)
 }
 
-// One road judged as every road is: its provider and model, its advisor against its provider, and its account
+// One road judged as every road is: its provider and model, its advisor and subagent model against its provider,
+// and its account
 // registered, on a provider that holds logins, and one the agent's owner may use.
 async fn entry_judged(ground: &Ground, agent: &RoleAgent, entry: &order::Entry) -> Result<(), Refused> {
   let judged = json!([entry]);
@@ -946,6 +1192,8 @@ async fn entry_judged(ground: &Ground, agent: &RoleAgent, entry: &order::Entry) 
     .map_err(|refusal| {
       unprocessable(if refusal.field == order::ADVISOR {
         format!("advisor: {}", refusal.error)
+      } else if refusal.field == order::SUBAGENT_MODEL {
+        format!("subagentModel: {}", refusal.error)
       } else if refusal.field == order::THINKING_BUDGET {
         format!("thinkingBudget: {}", refusal.error)
       } else {
@@ -1071,6 +1319,7 @@ pub fn roads_set(agent: &mut RoleAgent, roads: Vec<order::Entry>) {
   agent.thinking_budget = first.as_ref().and_then(|road| road.thinking_budget);
   agent.answer_tokens = first.as_ref().and_then(|road| road.answer_tokens);
   agent.advisor = first.as_ref().and_then(|road| road.advisor.clone());
+  agent.subagent_model = first.as_ref().and_then(|road| road.subagent_model.clone());
   agent.fallbacks = roads.collect();
 }
 
@@ -1101,9 +1350,14 @@ async fn roads_kept(
   mut agent: RoleAgent,
   role: &AgentRole,
   roads: Vec<order::Entry>,
+  mark: Option<Road>,
 ) -> Result<Response, Refused> {
+  let before = agent.clone();
+
   roads_set(&mut agent, roads);
+  agent.road_in_use = mark;
   filed(call.ground(), acting, &mut agent).await?;
+  agent.hold_changes(&before);
 
   let written = roads_written(call.ground(), call.events(), role, &agent).await;
 
@@ -1139,9 +1393,11 @@ impl Route for RoleAgentRoadAdd {
         .ok_or_else(|| unprocessable("position: a whole number from 0 to the number of roads it holds."))?,
     };
 
+    let mark = agent.road_in_use.clone();
+
     roads.insert(at, entry);
     // The same caller who may change the agent changes its roads: its owner's own, or the unit's head.
-    roads_kept(call, acting, agent, &role, roads).await
+    roads_kept(call, acting, agent, &role, roads, mark).await
   }
 }
 
@@ -1171,8 +1427,10 @@ impl Route for RoleAgentRoadChange {
       return Err(unprocessable(format!("{} already holds the road {}.", agent.name, road_words(&entry))));
     }
 
+    let mark = if at == agent.in_use() { Some(Road::of(&entry)) } else { agent.road_in_use.clone() };
+
     roads[at] = entry;
-    roads_kept(call, acting, agent, &role, roads).await
+    roads_kept(call, acting, agent, &role, roads, mark).await
   }
 }
 
@@ -1193,8 +1451,11 @@ impl Route for RoleAgentRoadRemove {
     let mut roads = agent.roads();
 
     road_at(&agent, at, roads.len())?;
+
+    let mark = agent.road_in_use.clone().filter(|_| at != agent.in_use());
+
     roads.remove(at);
-    roads_kept(call, acting, agent, &role, roads).await
+    roads_kept(call, acting, agent, &role, roads, mark).await
   }
 }
 
@@ -1227,8 +1488,10 @@ impl Route for RoleAgentRoadMove {
       })?;
     let moved = roads.remove(at);
 
+    let mark = agent.road_in_use.clone();
+
     roads.insert(to, moved);
-    roads_kept(call, acting, agent, &role, roads).await
+    roads_kept(call, acting, agent, &role, roads, mark).await
   }
 }
 

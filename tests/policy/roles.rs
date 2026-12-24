@@ -1,4 +1,4 @@
-//! The roles policy (docs/agent-roles.md, 「The roles the policy seeds」): the ten seeded roles with their
+//! The roles policy (docs/agent-roles.md, 「The roles the policy seeds」): the nine seeded roles with their
 //! lines, caps, sessions, descriptions, provider prompts and orders, the defaults nothing names, the
 //! supervisor bundles and the shape of a role's name.
 
@@ -8,7 +8,7 @@ use policy::roles::*;
 use regex::Regex;
 
 #[test]
-fn the_policy_seeds_the_ten_roles_in_the_order_a_screen_lists_them() {
+fn the_policy_seeds_the_nine_roles_in_the_order_a_screen_lists_them() {
   let names: Vec<&str> = ROLES.roles.iter().map(|role| role.name.as_str()).collect();
 
   assert_eq!(
@@ -22,7 +22,6 @@ fn the_policy_seeds_the_ten_roles_in_the_order_a_screen_lists_them() {
       "voyager",
       "seeker",
       "translator",
-      "transliterator",
       "note-assistant"
     ]
   );
@@ -39,7 +38,6 @@ fn each_role_starts_with_the_agents_the_owner_decided() {
     ("verifier", 1),
     ("producer", 2),
     ("translator", 1),
-    ("transliterator", 1),
     ("note-assistant", 1),
   ] {
     assert!(caps.contains(&(name, cap)), "{name} starts with {cap} agents: {caps:?}");

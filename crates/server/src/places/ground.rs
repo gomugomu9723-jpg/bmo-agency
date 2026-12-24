@@ -287,6 +287,9 @@ pub struct Ground {
   /// its send's end is handed back, and its state answers by id meanwhile (docs/sessions.md, 「A restart
   /// hands the session over」).
   pub carried: Arc<Mutex<BTreeMap<SessionId, (String, Apart)>>>,
+  /// The run of each send of no job a pickup goes on waiting on, by its session: words pushed into a
+  /// supervisor's or a room's session reach it until its end is handed back.
+  pub picked_up: Arc<Mutex<BTreeMap<SessionId, String>>>,
   /// What every session's sends have written, the sends this process sent and those it picked up at its
   /// start alike, read by the output read (docs/api.md, 「sessions」).
   pub outputs: Arc<crate::session_output::Outputs>,
@@ -301,6 +304,8 @@ pub struct Ground {
   pub sessions: crate::herdr_backend::SessionsStand,
   /// How often a job waiting for a road asks again where nothing wakes it, in place of the policy's.
   road_wait: Option<std::time::Duration>,
+  /// The bound on the reading after a send, in place of the policy's.
+  status_after: Option<std::time::Duration>,
   /// The repository removals' tokens their first calls answered (docs/repositories.md, 「Removing a
   /// repository」).
   removals: Arc<crate::control::Removals>,
@@ -357,11 +362,13 @@ impl Ground {
       herdr,
       source: trees.source_root(),
       carried: Arc::default(),
+      picked_up: Arc::default(),
       outputs: Arc::default(),
       send_keys: Arc::default(),
       drain: crate::drain::Drain::default(),
       sessions: crate::herdr_backend::SessionsStand::default(),
       road_wait: None,
+      status_after: None,
       removals: Arc::default(),
       vars: machine.vars().map(|(name, value)| (name.to_owned(), value.to_owned())).collect(),
       env: machine
@@ -423,6 +430,19 @@ impl Ground {
     self
       .road_wait
       .unwrap_or_else(|| std::time::Duration::from_secs(policy::roads::ROADS.job.wait_seconds))
+  }
+
+  /// The ground with the reading after a send waited for up to `bound`, in place of the policy's.
+  pub fn with_status_after(mut self, bound: std::time::Duration) -> Self {
+    self.status_after = Some(bound);
+    self
+  }
+
+  /// How long the reading after a send is waited for.
+  pub fn status_after(&self) -> std::time::Duration {
+    self.status_after.unwrap_or_else(|| {
+      std::time::Duration::from_millis(policy::resident_run::RESIDENT_RUN.status_after_ms)
+    })
   }
 
   /// The tree the heads, the lines and the verbs run from, the first of these that holds code: the one

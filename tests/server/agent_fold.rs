@@ -4,8 +4,6 @@
 //! no send and fires no stop, the session keeps its id, and a fold that did not happen is a fault that leaves the
 //! context the session's last send left. The program is played here as Claude Code 2.1.318 was measured to write.
 
-use std::io::Write as _;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,20 +13,16 @@ use agency_server::herdr_backend::{HerdrSessions, agent_session, keep_agent_sess
 use agency_server::lines::place::Place;
 use agency_server::now_ms;
 use agency_server::places::{Ground, Places};
-use agent_host::identity::ProcessIdentity;
-use agent_session::{FaultKind, RoomBlock, Scope, Send, SendContext, SessionId, Sessions, Start};
-use harness_providers::Machine;
-use harness_providers::claude_code::ClaudeCode;
+use agent_session::{FaultKind, Scope, Send, SessionId, Sessions, Start};
 use serde_json::{Value, json};
 
-use crate::support::common;
 use crate::support::common::Scratch;
 use crate::support::common::herdr::HerdrModel;
 use crate::support::grounds::{deepseek_balance, seeded};
+use crate::support::resident::{ground_over_herdr, read_working, record_of, room_send, stood, written};
 use crate::support::rows::supervisor;
 
 const AGENT: &str = "chat-agent";
-const TOOL_TOKEN: &str = "a tool token";
 
 // What the program played here does with the fold word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,25 +31,6 @@ enum Compact {
   TooShort,
   RequestFails,
   CutShort,
-}
-
-// The record of the session the program stands on.
-fn record_of(place: &Place) -> Option<PathBuf> {
-  let program = place.program()?;
-  let session = session_named(&program.command.args)?.to_owned();
-  let home = PathBuf::from(program.command.env.get("CLAUDE_CONFIG_DIR")?);
-
-  Some(ClaudeCode::records_under(&home, &program.command.cwd, &session).swap_remove(0))
-}
-
-fn written(path: &std::path::Path, lines: &[Value]) {
-  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-
-  let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-
-  for line in lines {
-    writeln!(file, "{line}").unwrap();
-  }
 }
 
 fn user(content: &str) -> Value {
@@ -93,33 +68,8 @@ impl Played {
   }
 
   fn stood(&self) {
-    let Some(program) = self.place.program() else { return };
-    let up = self.place.program_alive().is_some_and(|running| running.identity == program.identity);
+    let Some(at) = stood(&self.place, &self.pane) else { return };
 
-    if up {
-      return;
-    }
-
-    // The stand-in outlives its test, so it holds none of the test run's streams: a reader of the run's output
-    // would otherwise wait on it long after the tests ended.
-    let mut process = std::process::Command::new("sleep")
-      .arg("600")
-      .stdin(std::process::Stdio::null())
-      .stdout(std::process::Stdio::null())
-      .stderr(std::process::Stdio::null())
-      .spawn()
-      .unwrap();
-    let identity = ProcessIdentity::of(process.id() as i32).unwrap();
-    let at = now_ms();
-
-    std::thread::spawn(move || process.wait());
-    std::fs::write(
-      self.place.path.join("running.json"),
-      json!({ "identity": program.identity, "pid": identity.pid, "birth": identity.birth, "loop": identity,
-              "starts": 1, "startedAt": at, "paneId": self.pane, "recent": [] })
-      .to_string(),
-    )
-    .unwrap();
     written(&self.place.path.join("status.jsonl"), &[json!({ "at": at, "payload": {} })]);
     self.stands.fetch_add(1, Ordering::SeqCst);
   }
@@ -132,7 +82,7 @@ impl Played {
       tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    read_working(&self.herdr).await;
 
     let session = record.file_stem().unwrap().to_string_lossy().into_owned();
 
@@ -157,10 +107,10 @@ impl Played {
   }
 
   async fn folds(&self, record: &std::path::Path) {
-    let working = |seconds: u64| async move {
+    let working = || async move {
       self.herdr.agent_status(&self.pane, "working");
       written(record, &[user("/compact")]);
-      tokio::time::sleep(Duration::from_secs(seconds)).await;
+      read_working(&self.herdr).await;
     };
     let compact = *self.compact.lock().unwrap();
 
@@ -168,7 +118,7 @@ impl Played {
 
     match compact {
       Compact::Folds => {
-        working(2).await;
+        working().await;
         written(
           record,
           &[
@@ -194,7 +144,7 @@ impl Played {
         ],
       ),
       Compact::RequestFails => {
-        working(2).await;
+        working().await;
         written(
           record,
           &[
@@ -207,7 +157,7 @@ impl Played {
         self.hooked("failure", json!({ "error": "unknown" }));
       }
       Compact::CutShort => {
-        working(2).await;
+        working().await;
         written(record, &[caveat()]);
       }
     }
@@ -238,25 +188,6 @@ impl Played {
       tokio::time::sleep(Duration::from_millis(20)).await;
     }
   }
-}
-
-// A tool host that issues a program its session token.
-fn tool_host(socket: &std::path::Path) {
-  let listener = tokio::net::UnixListener::bind(socket).unwrap();
-  let app = axum::Router::new().route(
-    "/tool-sessions",
-    axum::routing::post(|| async {
-      (
-        axum::http::StatusCode::CREATED,
-        axum::Json(json!({
-          "token": TOOL_TOKEN, "holderName": AGENT, "namespaces": [], "capabilities": [], "grants": [], "shown": [],
-          "variables": {}, "variablesFile": null, "labels": {}, "expiresAt": null, "createdAt": 1,
-        })),
-      )
-    }),
-  );
-
-  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 }
 
 struct Stand {
@@ -294,29 +225,7 @@ impl Stand {
     )
     .await;
 
-    let config = home.path().join("config");
-
-    std::fs::create_dir_all(config.join("herdr")).unwrap();
-
-    let herdr = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
-    let at = |path: &std::path::Path| path.to_string_lossy().into_owned();
-    let tools = home.path().join("tools.sock");
-
-    tool_host(&tools);
-
-    let machine = Machine::with_env(
-      [
-        ("HOME".to_owned(), at(home.path())),
-        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
-        ("XDG_CONFIG_HOME".to_owned(), at(&config)),
-        ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
-        ("BMO_MCP_HOST_SOCKET".to_owned(), at(&tools)),
-        ("BMO_MCP_HOST_ISSUER_TOKEN".to_owned(), "issuer".to_owned()),
-      ],
-      home.path().join("data"),
-    );
-    let service = common::service(&scratch, &[("AGENCY_SOURCE_DIR", at(&home.path().join("source")))]);
-    let ground = Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr.socket.clone())));
+    let (herdr, ground) = ground_over_herdr(&scratch, home.path(), AGENT, vec![]);
     let place = Place::of(&ground.roots.data, AGENT);
     let (_, pane) = herdr.workspace("played", Value::Null, None);
     let compact = Arc::new(Mutex::new(Compact::Folds));
@@ -364,18 +273,7 @@ impl Stand {
   }
 
   fn send(&self) -> Send {
-    Send {
-      session: self.session.clone(),
-      prompt: "hello".into(),
-      context: SendContext {
-        room: Some(RoomBlock {
-          chat_id: -5,
-          text: "the room's block".into(),
-          mark: "[a]".into(),
-        }),
-        ..SendContext::default()
-      },
-    }
+    room_send(&self.session)
   }
 
   async fn fold(&self) -> Result<(), agent_session::Fault> {
@@ -409,9 +307,8 @@ impl Stand {
   }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_session_across_rooms_folds_in_its_program_keeping_its_id_and_a_fold_that_did_not_happen_leaves_its_context()
- {
+// A supervisor's session with one send ended, and the context that send left.
+async fn after_a_send() -> (Stand, agent_session::Context) {
   let stand = Stand::up().await;
 
   // A send's end leaves the session with its context, on the provider's own road.
@@ -423,13 +320,14 @@ async fn a_session_across_rooms_folds_in_its_program_keeping_its_id_and_a_fold_t
   assert_eq!(ended.outcome, agent_session::Outcome::Answered, "{ended:?}");
 
   let left = stand.context().await.expect("the send's end left its context");
-  let held = stand.held().await;
-  let standing = stand.place.program().unwrap();
-  let pid = stand.place.running().unwrap().pid;
-  let stands = stand.stands.load(Ordering::SeqCst);
-  let typed = stand.herdr.typed().len();
 
-  assert_eq!(session_named(&standing.command.args), Some(held.as_str()));
+  (stand, left)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fold_refused_leaves_the_session_its_context() {
+  let (stand, left) = after_a_send().await;
+  let held = stand.held().await;
 
   // While a send goes, the fold is told so and nothing is typed.
   *stand.held_send.lock().unwrap() = true;
@@ -448,7 +346,6 @@ async fn a_session_across_rooms_folds_in_its_program_keeping_its_id_and_a_fold_t
   going.await.unwrap().unwrap();
 
   let left = stand.context().await.unwrap_or(left);
-  let typed = stand.herdr.typed().len().max(typed);
 
   // The program has too little to fold: a failed compaction, not a silent success.
   stand.compacts(Compact::TooShort);
@@ -476,6 +373,19 @@ async fn a_session_across_rooms_folds_in_its_program_keeping_its_id_and_a_fold_t
   assert_eq!(stand.fold_words(), words, "nothing is typed");
   assert_eq!(stand.context().await, Some(left));
   keep_agent_session(stand.scratch.db(), AGENT, Some((held.as_str(), -5))).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_across_rooms_folds_in_its_program_keeping_its_id() {
+  let (stand, _) = after_a_send().await;
+  let held = stand.held().await;
+  let standing = stand.place.program().unwrap();
+  let pid = stand.place.running().unwrap().pid;
+  let stands = stand.stands.load(Ordering::SeqCst);
+  let typed = stand.herdr.typed().len();
+  let words = stand.fold_words();
+
+  assert_eq!(session_named(&standing.command.args), Some(held.as_str()));
 
   // The fold word goes in: bare, into the program standing, whose send ends on its record.
   let mut folded = stand.ground.events.subscribe::<agency_server::worker_session::told::SessionFolded>();
@@ -503,12 +413,27 @@ async fn a_session_across_rooms_folds_in_its_program_keeping_its_id_and_a_fold_t
       .env
       .get(agency_server::lines::token::TOKEN_VARIABLE)
       .map(String::as_str),
-    Some(TOOL_TOKEN),
+    Some("a tool token"),
     "the program keeps the token its place handed it"
   );
   assert_eq!(stand.stands.load(Ordering::SeqCst), stands);
   assert_eq!(stand.context().await, None, "what its last send left is no longer what it carries");
   assert_eq!(folded.ready().map(|told| told.session), Some(held.clone()));
+
+  let next = tokio::time::timeout(Duration::from_secs(60), stand.sessions.send(stand.send()))
+    .await
+    .expect("the send after a fold ends")
+    .unwrap();
+
+  assert_eq!(next.outcome, agent_session::Outcome::Answered, "{next:?}");
+  assert!(stand.context().await.is_some(), "the send after a fold fills its context again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fold_cut_short_stands_the_program_again_on_the_same_session() {
+  let (stand, _) = after_a_send().await;
+  let held = stand.held().await;
+  let stands = stand.stands.load(Ordering::SeqCst);
 
   // Cut short the word stands back in the box, so the program is stood again on the same session and the next
   // send finds it empty.
@@ -524,7 +449,6 @@ async fn a_session_across_rooms_folds_in_its_program_keeping_its_id_and_a_fold_t
   assert_eq!(again.outcome, agent_session::Outcome::Answered, "{again:?}");
   assert!(stand.stands.load(Ordering::SeqCst) > stands, "the program stood again");
   assert_eq!(stand.held().await, held, "on the same session");
-  assert!(stand.context().await.is_some(), "the send after a fold fills its context again");
 }
 
 #[test]

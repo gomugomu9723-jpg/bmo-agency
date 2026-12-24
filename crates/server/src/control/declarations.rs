@@ -190,7 +190,7 @@ pub async fn laid_on_given(ground: &Ground, declaration: &RoleAgent) -> Result<V
 }
 
 // An agent's fields of `groups` laid from its declaration's.
-fn lay(agent: &mut RoleAgent, declaration: &RoleAgent, groups: &[Group]) {
+pub(crate) fn lay(agent: &mut RoleAgent, declaration: &RoleAgent, groups: &[Group]) {
   for group in groups {
     match group {
       Group::Roads => {
@@ -202,6 +202,7 @@ fn lay(agent: &mut RoleAgent, declaration: &RoleAgent, groups: &[Group]) {
         agent.thinking_budget = declaration.thinking_budget;
         agent.answer_tokens = declaration.answer_tokens;
         agent.advisor = declaration.advisor.clone();
+        agent.subagent_model = declaration.subagent_model.clone();
         agent.fallbacks = declaration.fallbacks.clone();
         agent.follows_asker = declaration.follows_asker;
       }
@@ -209,7 +210,10 @@ fn lay(agent: &mut RoleAgent, declaration: &RoleAgent, groups: &[Group]) {
         agent.enabled = declaration.enabled;
         agent.project_use = declaration.project_use;
       }
-      Group::Instructions => agent.prompt = declaration.prompt.clone(),
+      Group::Instructions => {
+        agent.prompt = declaration.prompt.clone();
+        agent.provider_prompts = declaration.provider_prompts.clone();
+      }
       Group::Extensions => {
         agent.bundles = declaration.bundles.clone();
         agent.skills = declaration.skills.clone();
@@ -273,7 +277,7 @@ pub async fn reach(ground: &Ground) -> Result<Vec<String>, Refused> {
         _ => {}
       }
 
-      match crate::organisation::own_agents::seat_of(ground, seat, person, seat.road.as_ref()).await {
+      match crate::organisation::own_agents::seat_of(ground, seat, person).await {
         Ok(mut made) => {
           if let Some(agent) = held {
             made.place = agent.place.clone();
@@ -349,7 +353,10 @@ pub async fn declare_service(
 
   let role = body.get("role").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
 
-  if agent_roles::named(&ground.db, &role).await?.is_none() {
+  if agent_roles::named(&ground.db, &role)
+    .await?
+    .is_none_or(|role| role.owner_account.is_some())
+  {
     return Err(
       Refused::new(StatusCode::UNPROCESSABLE_ENTITY, agent_roles::unknown(&role)).with_code("unknown-role"),
     );
@@ -538,7 +545,10 @@ impl Route for DeclarationCreate {
 
     let role = body.get("role").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
 
-    if agent_roles::named(&ground.db, &role).await?.is_none() {
+    if agent_roles::named(&ground.db, &role)
+      .await?
+      .is_none_or(|role| role.owner_account.is_some())
+    {
       return Err(
         Refused::new(StatusCode::UNPROCESSABLE_ENTITY, agent_roles::unknown(&role))
           .with_code("unknown-role"),

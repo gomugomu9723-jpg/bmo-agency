@@ -215,6 +215,14 @@ pub struct ListSessionsQuery {
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ListKeptRunsQuery {
+  /// The run's name whose kept shells are read, every run's without it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub run: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListRunsQuery {
   /// true the runs still open, false the closed ones
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -305,6 +313,17 @@ pub struct ReadBackgroundWorkOutputQuery {
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReadBackgroundWorkLinesQuery {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub before: Option<i64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub after: Option<i64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListReservationsQuery {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub owner: Option<String>,
@@ -367,6 +386,14 @@ pub struct ReadItemStatesQuery {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadPipelinesByNameQuery {
+  /// the version to read; the latest where none is given
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub version: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadOwnedPipelinesByOwnerByNameQuery {
   /// the version to read; the latest where none is given
   #[serde(skip_serializing_if = "Option::is_none")]
   pub version: Option<i64>,
@@ -594,6 +621,11 @@ impl AgencyClient {
       .await
   }
 
+  /// `GET /sessions/{sessionId}/words`: The pushed words the run's program has not read.
+  pub async fn get_sessions_words(&self, session_id: &str) -> Answer<WordsUnread> {
+    self.answered(self.request(Method::GET, &["sessions", session_id, "words"])).await
+  }
+
   /// `POST /sessions/{sessionId}/answers`: Answer a question a run asked.
   pub async fn create_sessions_answers(
     &self,
@@ -694,6 +726,11 @@ impl AgencyClient {
     self.answered(self.request(Method::GET, &["run-waits"])).await
   }
 
+  /// `GET /kept-runs`: The shells jobs left running past their ends.
+  pub async fn list_kept_runs(&self, query: &ListKeptRunsQuery) -> Answer<KeptRunList> {
+    self.answered(self.request(Method::GET, &["kept-runs"]).query(query)).await
+  }
+
   /// `POST /asides`: Offer words to a run's working send.
   pub async fn create_asides(&self, body: &AsideAsk) -> Answer<AsideTaken> {
     self.answered(self.request(Method::POST, &["asides"]).json(body)).await
@@ -735,6 +772,17 @@ impl AgencyClient {
   ) -> Answer<BackgroundWorkOutput> {
     self
       .answered(self.request(Method::GET, &["background-work", task, "output"]).query(query))
+      .await
+  }
+
+  /// `GET /background-work/{task}/lines`: A background subagent's record as log lines.
+  pub async fn read_background_work_lines(
+    &self,
+    task: &str,
+    query: &ReadBackgroundWorkLinesQuery,
+  ) -> Answer<AgentLogPage> {
+    self
+      .answered(self.request(Method::GET, &["background-work", task, "lines"]).query(query))
       .await
   }
 
@@ -824,6 +872,25 @@ impl AgencyClient {
     self
       .answered(self.request(Method::PATCH, &["providers", provider_name]).json(body))
       .await
+  }
+
+  /// `POST /peak-hours`: Add a window of peak hours; a platform administrator's alone.
+  pub async fn add_peak_hours(&self, body: &PeakHoursWrite) -> Answer<PeakHours> {
+    self.answered(self.request(Method::POST, &["peak-hours"]).json(body)).await
+  }
+
+  /// `PUT /peak-hours/{id}`: Write a window anew; a platform administrator's alone.
+  pub async fn change_peak_hours(&self, id: i64, body: &PeakHoursWrite) -> Answer<PeakHours> {
+    let id = id.to_string();
+
+    self.answered(self.request(Method::PUT, &["peak-hours", &id]).json(body)).await
+  }
+
+  /// `DELETE /peak-hours/{id}`: Remove a window; a platform administrator's alone.
+  pub async fn remove_peak_hours(&self, id: i64) -> Answer<()> {
+    let id = id.to_string();
+
+    self.nothing(self.request(Method::DELETE, &["peak-hours", &id])).await
   }
 
   /// `GET /gateway-members`: The gateway's members, each with its road, label and owner.
@@ -963,6 +1030,83 @@ impl AgencyClient {
   /// `DELETE /pipelines/{name}`: Remove a pipeline, keeping its versions.
   pub async fn delete_pipelines_by_name(&self, name: &str) -> Answer<()> {
     self.nothing(self.request(Method::DELETE, &["pipelines", name])).await
+  }
+
+  /// `GET /owned-pipelines/{owner}`: The pipelines an owner's jobs can run, and the owner's default.
+  pub async fn read_owned_pipelines_by_owner(&self, owner: &str) -> Answer<OwnedPipelineList> {
+    self.answered(self.request(Method::GET, &["owned-pipelines", owner])).await
+  }
+
+  /// `PATCH /owned-pipelines/{owner}`: Name or take back the owner's default pipeline.
+  pub async fn change_owned_pipelines_by_owner(
+    &self,
+    owner: &str,
+    body: &OwnedPipelineDefaultChange,
+  ) -> Answer<OwnedPipelineList> {
+    self.answered(self.request(Method::PATCH, &["owned-pipelines", owner]).json(body)).await
+  }
+
+  /// `POST /owned-pipelines/{owner}`: Define a pipeline of the owner's own.
+  pub async fn create_owned_pipelines_by_owner(
+    &self,
+    owner: &str,
+    body: &PipelineCreate,
+  ) -> Answer<PipelineRecord> {
+    self.answered(self.request(Method::POST, &["owned-pipelines", owner]).json(body)).await
+  }
+
+  /// `DELETE /owned-pipelines/{owner}`: Remove every pipeline of the owner's and the owner's default.
+  pub async fn delete_owned_pipelines_by_owner(&self, owner: &str) -> Answer<()> {
+    self.nothing(self.request(Method::DELETE, &["owned-pipelines", owner])).await
+  }
+
+  /// `GET /owned-pipelines/{owner}/{name}`: The owner's pipeline of a name, else the shared one.
+  pub async fn read_owned_pipelines_by_owner_by_name(
+    &self,
+    owner: &str,
+    name: &str,
+    query: &ReadOwnedPipelinesByOwnerByNameQuery,
+  ) -> Answer<OwnedPipelineRecord> {
+    self
+      .answered(self.request(Method::GET, &["owned-pipelines", owner, name]).query(query))
+      .await
+  }
+
+  /// `PUT /owned-pipelines/{owner}/{name}`: Write the next version of a pipeline of the owner's own.
+  pub async fn change_owned_pipelines_by_owner_by_name(
+    &self,
+    owner: &str,
+    name: &str,
+    body: &PipelineChange,
+  ) -> Answer<PipelineRecord> {
+    self
+      .answered(self.request(Method::PUT, &["owned-pipelines", owner, name]).json(body))
+      .await
+  }
+
+  /// `DELETE /owned-pipelines/{owner}/{name}`: Remove a pipeline of the owner's own.
+  pub async fn delete_owned_pipelines_by_owner_by_name(&self, owner: &str, name: &str) -> Answer<()> {
+    self.nothing(self.request(Method::DELETE, &["owned-pipelines", owner, name])).await
+  }
+
+  /// `GET /work-checks`: The checks run when a coder says the work is done.
+  pub async fn list_work_checks(&self) -> Answer<WorkCheckList> {
+    self.answered(self.request(Method::GET, &["work-checks"])).await
+  }
+
+  /// `POST /work-checks`: Add a check; a platform administrator's alone.
+  pub async fn create_work_checks(&self, body: &WorkCheckCreate) -> Answer<WorkCheck> {
+    self.answered(self.request(Method::POST, &["work-checks"]).json(body)).await
+  }
+
+  /// `PUT /work-checks/{name}`: Write a check's content over; a platform administrator's alone.
+  pub async fn change_work_checks_by_name(&self, name: &str, body: &WorkCheckChange) -> Answer<WorkCheck> {
+    self.answered(self.request(Method::PUT, &["work-checks", name]).json(body)).await
+  }
+
+  /// `DELETE /work-checks/{name}`: Remove a check, a seeded one included; a platform administrator's alone.
+  pub async fn delete_work_checks_by_name(&self, name: &str) -> Answer<()> {
+    self.nothing(self.request(Method::DELETE, &["work-checks", name])).await
   }
 
   /// `PUT /pipeline-default`: Name the pipeline a job runs where its item names none.
@@ -1441,6 +1585,11 @@ impl AgencyClient {
     self.nothing(self.request(Method::DELETE, &["session-loads", session_id])).await
   }
 
+  /// `GET /platform-items`: Every tool and skill, with which holders use each.
+  pub async fn list_platform_items(&self) -> Answer<PlatformItems> {
+    self.answered(self.request(Method::GET, &["platform-items"])).await
+  }
+
   /// `GET /supervisors`: Every supervisor, each with the login account that owns it.
   pub async fn list_supervisors(&self) -> Answer<SupervisorList> {
     self.answered(self.request(Method::GET, &["supervisors"])).await
@@ -1756,6 +1905,27 @@ impl AgencyClient {
   pub async fn get_supervisor_sleep(&self, supervisor_name: &str) -> Answer<SupervisorSleep> {
     self
       .answered(self.request(Method::GET, &["supervisors", supervisor_name, "sleep"]))
+      .await
+  }
+
+  /// `GET /supervisors/{supervisorName}/memory-shares`: The supervisors a supervisor shares its memories with.
+  pub async fn get_supervisor_memory_shares(
+    &self,
+    supervisor_name: &str,
+  ) -> Answer<SupervisorMemoryShares> {
+    self
+      .answered(self.request(Method::GET, &["supervisors", supervisor_name, "memory-shares"]))
+      .await
+  }
+
+  /// `PUT /supervisors/{supervisorName}/memory-shares`: Set whom a supervisor shares its memories with.
+  pub async fn set_supervisor_memory_shares(
+    &self,
+    supervisor_name: &str,
+    body: &SupervisorMemorySharesChange,
+  ) -> Answer<SupervisorMemoryShares> {
+    self
+      .answered(self.request(Method::PUT, &["supervisors", supervisor_name, "memory-shares"]).json(body))
       .await
   }
 

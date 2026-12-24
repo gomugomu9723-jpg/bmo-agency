@@ -31,6 +31,7 @@ use crate::lines::place::{Holds, Place, read_settings, write_place_settings};
 use crate::lines::standing::{status_root, worker_prefix_digest};
 use crate::lines::worker::{LINE, WorkerRun, configured_pinned, worker_run};
 use crate::lines::{Trees, fault};
+use crate::notice_settings;
 use crate::places::{AgentRow, Ground};
 use crate::{Refusal, now_ms};
 
@@ -214,7 +215,10 @@ pub async fn compose_at(
     &place.path,
     read_settings(&line.settings),
     &status_root(ground),
-    Holds::of_line(LINE),
+    Holds {
+      max_subagents: notice_settings::max_subagents(&ground.db).await,
+      ..Holds::of_line(LINE)
+    },
   )?;
   let session = match resume {
     Some(id) => Session::Resume(id.to_owned()),
@@ -241,10 +245,12 @@ fn send_on(
     }
     Seat::Own(..) => claude::Runs::here(ground),
   };
+  let mut env = claude::command_env(ground.env(), account, &runs, line.thinking, line.thinking_budget)?;
+  claude::name_subagent_model(&mut env, line.subagent_model.as_deref());
   let command = Command {
     args: claude::worker_args(line, settings, Some(session))?,
     cwd: line.cwd.clone(),
-    env: claude::command_env(ground.env(), account, &runs, line.thinking, line.thinking_budget)?,
+    env,
   };
   let env: BTreeMap<String, String> = claude::line_environment(&command, &composed.name, account);
   let resident = harness_providers::provider(PROVIDER)

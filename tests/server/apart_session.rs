@@ -273,6 +273,7 @@ fn work(variables: &[(&str, &str)]) -> WorkParts {
       answer_tokens: None,
       thinking: None,
       thinking_budget: None,
+      subagent_model: None,
     },
     resume: Resume::Fresh,
     cwd: String::new(),
@@ -553,7 +554,8 @@ fn a_role_start_names_a_fresh_session_the_key_its_continued_one_went_out_under_a
   let read = scope_asked(&json!({
     "agentName": "worker-1", "scope": "role", "role": "coder", "slot": "t-1", "cwd": "/checkouts/a",
     "continues": "s-1", "continuesElse": "the whole words", "continuesPrefix": "key-1", "fresh": false,
-    "road": { "answerTokens": 64000, "thinking": true, "thinkingBudget": 8000, "accounts": ["login-2"] },
+    "road": { "answerTokens": 64000, "thinking": true, "thinkingBudget": 8000,
+      "subagentModel": "haiku", "accounts": ["login-2"] },
   }))
   .unwrap();
   let Scope::Apart(apart) = read else { panic!("a role's session") };
@@ -566,6 +568,7 @@ fn a_role_start_names_a_fresh_session_the_key_its_continued_one_went_out_under_a
       answer_tokens: Some(64_000),
       thinking: Some(true),
       thinking_budget: Some(8_000),
+      subagent_model: Some("haiku".into()),
       accounts: vec!["login-2".into()],
     })
   );
@@ -941,6 +944,37 @@ async fn a_supervisor_s_record_reads_the_media_of_its_own_road() {
   );
 }
 
+#[tokio::test]
+async fn a_live_talk_s_program_alone_is_listed_speak_by_name() {
+  use crate::support::rows::supervisor;
+  use std::path::Path;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let socket = home.path().join("mcp-host.sock");
+  let issued = issuing_host(&socket);
+  let machine = hosted(home.path(), &socket);
+
+  store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
+  supervisor(scratch.db(), "bmo", &[]).await;
+
+  let ground = ground(&scratch, &machine, None);
+
+  for (place, listed) in [("/tmp/bmo", false), ("/tmp/live--5_bmo", true)] {
+    agency_server::lines::token::issue(&ground, "chat", "bmo", Path::new(place), Path::new("/tmp"), None)
+      .await
+      .unwrap()
+      .expect("a token");
+
+    let record = issued.lock().unwrap().pop().expect("a record was issued");
+    let shown = record["shown"].as_array().unwrap();
+
+    for entry in ["bmo/speak", "bmo/talk_report"] {
+      assert_eq!(shown.contains(&json!(entry)), listed, "{entry} in {place}: {record}");
+    }
+  }
+}
+
 // The registered road judges a registration by the engine its row names, so every alias of one engine reads
 // the same media, and a model no rule reaches leaves the label off.
 #[tokio::test]
@@ -1228,6 +1262,7 @@ async fn stood_on(
     answer_tokens: None,
     thinking: None,
     thinking_budget: None,
+    subagent_model: None,
   };
   let role = apart.role.clone().unwrap();
   let composed = agency_server::lines::role::compose(ground, &trees, apart, &role, &mapping)
@@ -1334,7 +1369,7 @@ async fn a_role_s_run_placed_for_an_account_reads_that_account_s_call_key() {
     provider: "deepseek".into(),
     model: "deepseek-flash".into(),
     cwd: work.to_string_lossy().into_owned(),
-    role: Some("transliterator".into()),
+    role: Some("reader".into()),
     line: Some("search".into()),
     ..Apart::default()
   };
@@ -1350,13 +1385,8 @@ async fn a_role_s_run_placed_for_an_account_reads_that_account_s_call_key() {
 
   assert_eq!(helper(&unplaced), format!("cat '{}'", gateway_key.display()), "a run of no account");
 
-  agency_server::apart_places::mark(
-    &ground,
-    "apart-run-1",
-    &SessionId("transliterator@run:1".into()),
-    Some("7"),
-  )
-  .unwrap();
+  agency_server::apart_places::mark(&ground, "apart-run-1", &SessionId("reader@run:1".into()), Some("7"))
+    .unwrap();
 
   let (placed, _) = stood_on_deepseek(&ground, &reader).await;
   let call_key = agency_server::call_keys::path(&ground.roots.data, 7);
@@ -1528,11 +1558,13 @@ async fn stop_hook_answers(settings: &str, answer: &str) -> Vec<String> {
     hold_text_tool_call: flag("--hold-text-tool-call"),
     hold_wording: flag("--hold-wording"),
     compose_typed: flag("--compose-typed"),
+    chat_line: flag("--chat-line"),
     carry_background: flag("--carry-background"),
     refuses: Refuses {
       claude: flag("--refuse-claude"),
       job: flag("--guard-job"),
     },
+    behind: None,
   };
   let hook_ground = HookGround {
     env: &BTreeMap::new(),
@@ -1652,7 +1684,7 @@ async fn a_job_in_a_pane_of_its_own_is_given_a_place_whose_stop_hook_holds_a_too
     fresh: false,
     asked: Resume::Auto,
   };
-  let (place, args) = hooks_place(&ground, &run("worker")).unwrap().expect("a place for the hooks");
+  let (place, args) = hooks_place(&ground, &run("worker"), 2).unwrap().expect("a place for the hooks");
   let settings = after(&args, "--settings").unwrap();
 
   assert!(agency_server::apart_places::is_apart_place(&ground.roots.data, &place), "{place}");
@@ -1661,11 +1693,15 @@ async fn a_job_in_a_pane_of_its_own_is_given_a_place_whose_stop_hook_holds_a_too
     "1",
     "the line's own settings stand under the hooks"
   );
+  assert_eq!(
+    serde_json::from_str::<Value>(&std::fs::read_to_string(settings).unwrap()).unwrap()["env"]["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"],
+    "2"
+  );
 
   let held = block_of(&stop_hook_answers(settings, CALL_AS_TEXT).await);
 
   assert_eq!(held["decision"], "block", "{held}");
-  assert!(hooks_place(&ground, &run("search")).unwrap().is_none());
+  assert!(hooks_place(&ground, &run("search"), 2).unwrap().is_none());
 }
 
 // A send of the same session ending as a run comes up may take the run's place down, its settings with it, as the
@@ -1690,8 +1726,9 @@ async fn a_run_s_place_taken_down_under_it_is_made_ready_again_where_its_command
     env: BTreeMap::new(),
   };
   let session = "a9ec75eb-373b-40b5-950a-ba958258d3aa";
-  let (place, args) =
-    place_ready(&ground, "worker", "worker", session, &command).unwrap().expect("a place");
+  let (place, args) = place_ready(&ground, "worker", "worker", session, &command, 3)
+    .unwrap()
+    .expect("a place");
   let settings = after(&args, "--settings").unwrap().to_owned();
 
   assert!(std::path::Path::new(&settings).exists());
@@ -1701,8 +1738,9 @@ async fn a_run_s_place_taken_down_under_it_is_made_ready_again_where_its_command
 
   assert!(!std::path::Path::new(&settings).exists(), "the place went with its settings");
 
-  let (again, again_args) =
-    place_ready(&ground, "worker", "worker", session, &command).unwrap().expect("a place");
+  let (again, again_args) = place_ready(&ground, "worker", "worker", session, &command, 3)
+    .unwrap()
+    .expect("a place");
 
   assert_eq!(again, place, "the run's place is the same");
   assert_eq!(

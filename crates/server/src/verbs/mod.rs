@@ -6,6 +6,7 @@
 
 pub mod agent_status;
 pub mod agents;
+pub mod behind;
 pub mod borrow;
 pub mod claude_batch;
 pub mod claude_token;
@@ -25,10 +26,11 @@ pub mod redact_records;
 pub mod reload;
 pub mod repair_record_digests;
 pub mod repository;
-pub mod resident_run;
 pub mod run_list;
 pub mod run_say;
+pub mod run_slept;
 pub mod run_stop;
+pub mod session_key;
 pub mod step_recall;
 pub mod supervisor_reset;
 pub mod tool_brief;
@@ -476,24 +478,6 @@ pub async fn control_call(
   let status = answer.status().as_u16();
 
   Ok((status, answer.json().await.ok()))
-}
-
-/// One word to the running server, as a verb outside it tells it what it changed: a POST of `body` to
-/// `path`. The caller is never failed by it: what it wrote stands whether the server hears or not, but a
-/// word that did not land says so once on the error stream.
-pub async fn tell_server(path: &str, body: serde_json::Value) {
-  let missed = match control_token() {
-    None => Some(format!("{CONTROL_TOKEN} is not set in this process")),
-    Some(token) => match control_call(&token, reqwest::Method::POST, path, Some(&body)).await {
-      Ok((status, _)) if (200..300).contains(&status) => None,
-      Ok((status, _)) => Some(format!("the server answered {status}")),
-      Err(why) => Some(why.to_string()),
-    },
-  };
-
-  if let Some(missed) = missed {
-    eprintln!("agency was not told of {path} — {missed}; it catches up on its next pass");
-  }
 }
 
 /// The two ways a run is ended from outside, heard while it works.

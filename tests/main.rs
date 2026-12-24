@@ -25,7 +25,6 @@ mod policy;
 mod server;
 mod store;
 mod tools;
-mod typescript_binaries;
 
 /// The repository's root, where the programs a test stands find the prompts and the documents.
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
@@ -38,5 +37,4 @@ const BINARIES: &[(&str, &str)] = &[
   ("pane-head", env!("CARGO_BIN_EXE_test-pane-head")),
   ("node-link", env!("CARGO_BIN_EXE_test-node-link")),
   ("llm-gateway", env!("CARGO_BIN_EXE_test-llm-gateway")),
-  ("harness-providers", env!("CARGO_BIN_EXE_test-harness-providers")),
 ];

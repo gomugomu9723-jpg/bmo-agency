@@ -1,15 +1,13 @@
 use policy::run_lines::*;
 
 #[test]
-fn the_worker_line_keeps_its_session_and_leaves_its_tools_but_the_code_review_to_its_agents_role() {
-  let worker = RUN_LINES.line("worker").expect("the worker line is declared");
-
-  assert!(worker.keeps_session);
+fn the_worker_line_leaves_its_tools_but_its_own_capabilities_to_its_agents_role() {
   assert!(!RUN_LINES.composes_typed_lines("worker"));
   assert!(RUN_LINES.composes_typed_lines("chat"));
   assert!(RUN_LINES.background_apart("chat") && !RUN_LINES.background_apart("worker"));
-  // A pull request's review job reaches bmo-review whatever its role (docs/pull-request-reviews.md, 「Its reach」).
-  assert_eq!(RUN_LINES.capabilities("worker"), ["review.code"]);
+  // A pull request's review job reaches bmo-review whatever its role (docs/pull-request-reviews.md, 「Its reach」),
+  // and every job reaches bmo/node_exec, which its change rules send node commands through.
+  assert_eq!(RUN_LINES.capabilities("worker"), ["review.code", "node.exec"]);
   assert_eq!(RUN_LINES.namespaces("worker"), ["web", "worker", "bmo", "review"]);
   assert_eq!(
     RUN_LINES.capabilities("chat"),
@@ -98,6 +96,17 @@ fn only_the_worker_runner_and_chat_lines_show_their_most_called_entries_by_name(
 }
 
 #[test]
+fn a_live_talk_s_place_alone_lists_speak_and_talk_report_by_name() {
+  assert_eq!(RUN_LINES.live_shown("chat"), ["bmo/speak", "bmo/talk_report"]);
+  assert!(!RUN_LINES.shows("chat", "bmo/speak"));
+  assert!(!RUN_LINES.shows("chat", "bmo/talk_report"));
+
+  for line in RUN_LINES.names() {
+    assert!(line == "chat" || RUN_LINES.live_shown(line).is_empty(), "{line}");
+  }
+}
+
+#[test]
 fn a_runner_line_writes_the_deployment_agent_s_brain_and_shows_the_tools_for_it() {
   for line in ["search", "browse"] {
     assert!(RUN_LINES.capabilities(line).iter().any(|one| one == "room.chat"), "{line}");
@@ -167,7 +176,6 @@ fn each_hosted_capability_stands_in_on_a_node_and_web_pages_alone_stands_at_home
 fn the_plain_line_reaches_nothing_of_the_tool_host() {
   let plain = RUN_LINES.line("plain").expect("the plain line is declared");
 
-  assert!(!plain.keeps_session);
   assert!(plain.needs.is_empty());
   assert!(RUN_LINES.capabilities("plain").is_empty());
   assert!(RUN_LINES.namespaces("plain").is_empty());

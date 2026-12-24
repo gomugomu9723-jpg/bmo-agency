@@ -88,8 +88,8 @@ Each repository holds three things beside the work of its jobs:
   4. the handoff the last session on the item left, where one did (`docs/sessions.md`, 「The handoff a
      job's session leaves」)
   5. the job's text: its instruction and its item's goal
-  6. what the gate's reading attaches for the job's holder — its sheets and the rows the deployment's
-     services left in that brain — where any entries came (`docs/api.md`, 「assignments and jobs」)
+  6. what the gate's reading attaches from the brain of the supervisor the job works for, but never the sheet of
+     the rows the deployment's services left there, where any entries came (`docs/api.md`, 「assignments and jobs」)
   7. the opening of the job's review (`docs/job-review.md`)
 
   The report trailer is no part of it: it stands in the run's prefix, after its rules
@@ -203,7 +203,8 @@ Each repository holds three things beside the work of its jobs:
   off its own item.
 - **A large change is handed to a job's verification there:** `items/<item number>/change/<repository>.diff`,
   each repository's whole diff, emptied and written anew whenever the verification's instruction is made
-  (`docs/job-review.md`, 「The sends the review asks for」).
+  (`docs/job-review.md`, 「The sends the review asks for」). A re-verification's change since the last verdict
+  is `change/since/<repository>.diff` where it is large.
 - **It is one of the job's own places,** so a confirmation on a command that stays inside it is
   answered by the job's runner, never put to the owner (`docs/agent-control.md`, 「A command the runner allows
   itself」).

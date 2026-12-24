@@ -13,6 +13,7 @@ use axum::response::Response;
 use policy::organisation::ORGANISATION;
 use serde_json::{Value, json};
 
+use super::supervisor_routes::refuse_bound;
 use super::{Call, Refused, Route, answer};
 use crate::chain_settings::{self, Standing};
 use crate::lines::token::research_supervisor;
@@ -107,17 +108,23 @@ async fn change_research_supervisor(ground: &Ground, asked: &Value) -> Result<()
 
   match asked {
     Value::Null => write(ground, &standing, Value::Null, "researchSupervisor").await,
-    Value::String(name) if crate::supervisors::named(&ground.db, name).await?.is_some() => {
+    Value::String(name) => {
+      let supervisor =
+        crate::supervisors::named(&ground.db, name).await?.ok_or_else(no_research_supervisor)?;
+
+      refuse_bound(&supervisor)?;
       write(ground, &standing, Value::String(name.clone()), "researchSupervisor").await
     }
-    _ => Err(
-      Refused::new(
-        StatusCode::BAD_REQUEST,
-        "The research supervisor is a supervisor the store holds, or null.",
-      )
-      .with_field("researchSupervisor"),
-    ),
+    _ => Err(no_research_supervisor()),
   }
+}
+
+fn no_research_supervisor() -> Refused {
+  Refused::new(
+    StatusCode::BAD_REQUEST,
+    "The research supervisor is a supervisor the store holds, or null.",
+  )
+  .with_field("researchSupervisor")
 }
 
 async fn change_secret_name(
@@ -185,8 +192,8 @@ async fn change_notice_setting(
 /// Agency's own switches changed as the body names them: the research supervisor, a supervisor the store
 /// holds, or null for none; the DeepSeek top-up's card and login secrets, each a console secret's name, or null
 /// for none; the minutes between two flushes of the deploy queue, a positive whole number, or null for the
-/// policy's; and each of the queue notices' spans and sizes, a whole number no smaller than its least, or null for its
-/// default. Each of the first four is written on the chain's platform link in the administrator's name, or into the
+/// policy's; and the subagent cap and each of the queue notices' spans and sizes, a whole number no smaller than its least,
+/// or null for its default. Each of the first four is written on the chain's platform link in the administrator's name, or into the
 /// settings row where no account service is named; each of the rest into its own settings row, the queue's standing
 /// then cut by them from the next notice. A switch the body leaves out stands as it is.
 pub struct SettingsWrite;

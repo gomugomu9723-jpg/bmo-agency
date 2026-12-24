@@ -61,6 +61,7 @@ bmo-node-client = { path = "../node/crates/client" }
 bmo-pocket-client = { path = "../pocket/client" }
 brush-parser = "0.4.0"
 chrono = { version = "0.4.41", default-features = false, features = ["std"] }
+chrono-tz = "0.10.4"
 clap = { version = "4.5.40", features = ["derive", "env", "string"] }
 dotenvy = "0.15.7"
 futures-util = "0.3.34"
@@ -93,6 +94,7 @@ serde_json = { version = "1.0.138", features = ["preserve_order"] }
 serde_norway = "0.9.42"
 shlex = "2.0.1"
 sha2 = "0.10.9"
+jsonschema = { version = "0.58.6", default-features = false }
 sqlx = { version = "0.8.6", default-features = false, features = ["any", "postgres", "runtime-tokio"] }
 sse-stream = "0.2.6"
 strip-ansi-escapes = "0.2.1"
@@ -220,13 +222,6 @@ required-features = ["test-binaries"]
 test = false
 doc = false
 
-[[bin]]
-name = "test-harness-providers"
-path = "crates/harness-providers/src/main.rs"
-required-features = ["test-binaries"]
-test = false
-doc = false
-
 # What the test binaries are compiled against, present only where `test-binaries` is on.
 [dependencies]
 agency-server = { path = "crates/server", optional = true }
@@ -256,6 +251,7 @@ bmo-app-transport = { workspace = true, features = ["serve"] }
 agency-checks = { path = ".", features = ["test-binaries"] }
 agency-server = { path = "crates/server" }
 bmo-agency-client = { path = "crates/client" }
+bmo-brain-client.workspace = true
 credential.workspace = true
 bmo-gate-client.workspace = true
 agent-host = { path = "crates/agent-host" }
@@ -295,6 +291,7 @@ schemars.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde.workspace = true
+jsonschema.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 rust-ini.workspace = true
@@ -304,6 +301,7 @@ sse-stream.workspace = true
 store = { path = "crates/store" }
 tempfile.workspace = true
 tokio.workspace = true
+tokio-tungstenite.workspace = true
 tool-call = { path = "crates/tool-call" }
 toml.workspace = true
 

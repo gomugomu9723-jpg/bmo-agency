@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use tokio::time::{Instant, timeout_at};
 
 use agent_host::place::ResidentCommand;
-use cache_siren::codex::windows_of_rollout;
+use cache_siren::codex::{newest_first, windows_of_rollout};
 use policy::providers::Resident;
 use policy::resident_run::RESIDENT_RUN;
 use serde_json::{Value, json};
@@ -144,21 +144,6 @@ pub fn rollout_of(root: &Path, thread: &str) -> Option<PathBuf> {
     [one] => Some(one.clone()),
     _ => None,
   }
-}
-
-fn newest_first(path: &Path) -> Vec<String> {
-  let mut names: Vec<String> = std::fs::read_dir(path)
-    .map(|entries| {
-      entries
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect()
-    })
-    .unwrap_or_default();
-
-  names.sort();
-  names.reverse();
-  names
 }
 
 /// Every rollout written in the newest few days, which is where the rollout of a thread opened now is.

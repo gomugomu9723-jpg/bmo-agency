@@ -97,9 +97,6 @@ impl Machine {
   }
 }
 
-/// A catalogue being read.
-pub type Reading<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
-
 /// One model as a tier mapping may name it: the efforts a mapping of it may hold, none among them
 /// where it may name none, and what only some providers' catalogues tell.
 #[derive(Clone, Debug, PartialEq)]
@@ -198,20 +195,6 @@ pub struct RecordDigest {
   pub mistaken: Option<String>,
 }
 
-/// What a login's own file states, as its provider reads the shape its program writes: the moments alone,
-/// never anything of the credential itself (docs/cache-fallback.md, 「Only moments are read, never the
-/// credential」).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct LoginMoments {
-  /// When the login stops being taken, in epoch milliseconds; none where the file states none this side reads.
-  pub expires_at: Option<f64>,
-  /// When what renews the login stops being taken, in epoch milliseconds: the login's own end, where the file
-  /// states one; none where it states none.
-  pub renewal_ends_at: Option<f64>,
-  /// Whether the file holds something the program renews the login with for itself.
-  pub renews: bool,
-}
-
 /// One provider as the machine's questions are put to it.
 pub trait Provider: Sync {
   /// The name the owner chooses it by, as the archive stores it.
@@ -220,28 +203,8 @@ pub trait Provider: Sync {
   /// What its policy file declares.
   fn declared(&self) -> &'static Declared;
 
-  /// Why this machine cannot use it whatever login a run names, or nothing where it can: what a run of it
-  /// stands on here, never the login one goes out on.
+  /// Why this machine cannot use it, or nothing where it can.
   fn missing(&self, machine: &Machine) -> Option<Reason>;
-
-  /// Why the login the machine itself holds cannot carry a run, or nothing where it can; none for a provider
-  /// whose runs never go out on it. It is asked only while no account of the provider is registered, since
-  /// once one is, a run goes out on an account and the account judgement says whether one is open
-  /// (docs/cache-fallback.md, 「A provider that holds logins」).
-  fn machine_login_missing(&self, machine: &Machine) -> Option<Reason> {
-    let _ = machine;
-
-    None
-  }
-
-  /// Its catalogue as this machine holds it, read afresh. A login's configuration directory is named
-  /// where the provider's catalogue is kept under one.
-  fn catalogue<'a>(&'a self, machine: &'a Machine, config_dir: Option<&'a Path>) -> Reading<'a> {
-    let _ = (machine, config_dir);
-    let name = self.name();
-
-    Box::pin(async move { Err(format!("{name} keeps no catalogue on this machine")) })
-  }
 
   /// Whether its catalogue is kept under a login's configuration directory, which the caller then
   /// names.
@@ -330,6 +293,32 @@ pub trait Provider: Sync {
     Box::pin(async move { Some(format!("{name} takes no advisor.")) })
   }
 
+  /// Whether a road of it may name the model its subagents run on (docs/provider-order.md, 「The subagent
+  /// model」): none takes one but a provider whose program reads it.
+  fn takes_subagent_model(&self) -> bool {
+    false
+  }
+
+  /// The family words a road of it may name its subagents' model by beside a model of its own; none where it
+  /// takes no subagent model.
+  fn subagent_model_words(&self) -> &'static [String] {
+    &[]
+  }
+
+  /// Why a road of it may not name `model` for its subagents, or nothing where it may; a provider whose program
+  /// reads none refuses every one.
+  fn subagent_model_refusal<'a>(
+    &'a self,
+    machine: &'a Machine,
+    config_dir: Option<&'a Path>,
+    model: &'a str,
+  ) -> Judged<'a> {
+    let _ = (machine, config_dir, model);
+    let name = self.name();
+
+    Box::pin(async move { Some(format!("{name} takes no subagent model.")) })
+  }
+
   /// What it offers a tier mapping, read afresh at the moment given in epoch milliseconds.
   fn offered<'a>(
     &'a self,
@@ -369,69 +358,6 @@ pub trait Provider: Sync {
     None
   }
 
-  /// Whether a run of it goes out on the login the machine itself holds where no account of it is
-  /// registered, as every run of it did before agency held accounts for it. A provider whose every run must
-  /// name a login of agency's answers false, and a road of it carries no run until one is registered
-  /// (docs/cache-fallback.md, 「A provider that holds logins」).
-  fn runs_on_machine_login(&self) -> bool {
-    false
-  }
-
-  /// Whether one run of it walks its own accounts inside a turn, resting each as it passes it over, so a turn
-  /// that meets a limit goes out again on the next account without the run ending. A provider that answers
-  /// false carries one turn on one account: the account is rested as the road is left, and the next road of
-  /// the row's list takes the work on (docs/cache-fallback.md, 「A provider that holds logins」).
-  fn walks_accounts_in_turn(&self) -> bool {
-    false
-  }
-
-  /// How long a login of it rests once a run came back with its own refusal, or met a limit whose reset
-  /// nothing states, in minutes; none where it holds no logins. It is the span that keeps a spent or refused
-  /// login out of the walk until a person can have signed in again, since such a login's own credential
-  /// states a moment ahead at almost any time and would let it straight back in
-  /// (docs/cache-fallback.md, 「A provider that holds logins」).
-  fn login_rest_minutes(&self) -> Option<i64> {
-    None
-  }
-
-  /// The variable a run on one of its logins is handed that login's home in; none for a provider that holds
-  /// no logins under a home of their own (docs/cache-fallback.md, 「A provider that holds logins」).
-  fn login_home_var(&self) -> Option<&'static str> {
-    None
-  }
-
-  /// The file under a login home its program keeps the login itself in; none for a provider that holds no
-  /// logins. A directory account's login is read for its moments at this path and nowhere else.
-  fn login_credential_file(&self) -> Option<&'static str> {
-    None
-  }
-
-  /// The kinds of credential a login of it may be reached by, by the word each is stored under; none where it
-  /// holds no logins. A provider answers the kinds its own program takes, so no account is written in a shape
-  /// its provider cannot be handed (docs/cache-fallback.md, 「A provider that holds logins」).
-  fn credential_kinds(&self) -> &'static [&'static str] {
-    &[]
-  }
-
-  /// The one command a person runs to sign a login of it in again, with the login's own home or file standing
-  /// in the line; none where a person cannot open it by hand. It is handed over verbatim rather than
-  /// reworded, because a command reworded is a command that does not run.
-  fn sign_in_command(&self, kind: &str, path: &str) -> Option<String> {
-    let _ = (kind, path);
-
-    None
-  }
-
-  /// What a login's own file states, read out of the shape its program writes it in: when the login stops
-  /// being taken, when what renews it stops, and whether it holds anything to renew itself with. The file's
-  /// body goes no further than this call — only moments are ever kept (docs/cache-fallback.md, 「Only moments
-  /// are read, never the credential」).
-  fn login_moments(&self, held: &serde_json::Value) -> LoginMoments {
-    let _ = held;
-
-    LoginMoments::default()
-  }
-
   /// Where under a login home its program keeps each session's own record, the digest a line of one names
   /// itself by and the strings of a line a secret may stand in; none for a provider whose program keeps none.
   fn session_record_form(&self) -> Option<SessionRecordForm> {
@@ -446,25 +372,10 @@ pub trait Provider: Sync {
     None
   }
 
-  /// The session one event its program prints in a run of its own names, where it names one.
-  fn session_of_event(&self, event: &serde_json::Value) -> Option<String> {
-    let _ = event;
-
-    None
-  }
-
   /// The tools of its program whose calls wait long, which a run on the gateway names in every request;
   /// none for a program that names none (docs/agent-control.md, 「What an agent provider is made of」).
   fn long_tools(&self) -> &'static [String] {
     &[]
-  }
-
-  /// What a person watching the agent's view is shown of one line its program prints in a run of its
-  /// own, where the line says anything to one.
-  fn progress_of(&self, line: &str) -> Option<String> {
-    let _ = line;
-
-    None
   }
 
   /// Whether what one send of it spent is its last request alone, the program counting its requests one
@@ -609,16 +520,6 @@ pub fn providers() -> [&'static dyn Provider; 6] {
 /// The provider of a name, where this build carries one.
 pub fn provider(name: &str) -> Option<&'static dyn Provider> {
   providers().into_iter().find(|one| one.name() == name)
-}
-
-/// Every provider with what it says about this machine, in the providers' order: what a run of it stands on
-/// here, and then the login the machine itself holds, which carries a run only while no account is
-/// registered and is no part of a road's judgement once one is.
-pub fn presence(machine: &Machine) -> Vec<(&'static str, Option<Reason>)> {
-  providers()
-    .into_iter()
-    .map(|one| (one.name(), one.missing(machine).or_else(|| one.machine_login_missing(machine))))
-    .collect()
 }
 
 /// A number of a catalogue as JSON carries it: whole where it is whole.

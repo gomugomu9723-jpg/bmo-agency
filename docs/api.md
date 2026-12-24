@@ -51,18 +51,18 @@ a field's exact shape matters, the OpenAPI document is the one to read.
   holds. These routes take it:
   - `POST /borrowings` and `POST /work-done`, a job's own calls;
   - `GET` and `POST /repositories`, and `GET`, `PATCH` and `DELETE /repositories/{repositoryName}`;
-  - `GET /roles`, `GET /roles/{roleName}`, `GET /role-agents`, `GET /role-agents/{agentName}`,
-    `GET /supervisors` and `GET /supervisors/{supervisorName}`.
+  - `GET /roles`, `GET /roles/{roleName}`, `GET /supervisors` and `GET /supervisors/{supervisorName}`;
+  - `GET` and `POST /role-agents`, and `GET`, `PATCH` and `DELETE /role-agents/{agentName}`.
 
   A session token on any other route is judged as a unit's key, which it is none of, and refused 401 or 403, as
   is one the host does not know or cannot be asked about. On each of these routes the run's own tuple judges the
   call as well (`docs/account-isolation.md`, 「Relations」): the run must be open and act for an owner who holds
   what the route needs, else 403 `run-ended` or `run-not-acting`.
-- **On the repository, role, role agent and supervisor routes, a removal aside, a session token acts as its
-  supervisor's account,** whatever `Owner-Key` or `Owner-Role` it carries, and reaches what that account reaches
+- **On the repository, role, role agent and supervisor routes, a repository's removal aside, a session token acts
+  as its supervisor's account,** whatever `Owner-Key` or `Owner-Role` it carries, and reaches what that account reaches
   (「Who a caller acts for」). A holder that is no supervisor of an account, a job's or a seat's token among them,
-  is refused 403 `run-withheld` on a read and `addition-withheld` on a repository's add or change. A read of a
-  role keeps the agents that account reaches alone.
+  is refused 403 `run-withheld` on a read and on a role agent's add, change or removal, and `addition-withheld`
+  on a repository's add or change. A read of a role keeps the agents that account reaches alone.
 - **A unit also calls under its key,** `Authorization: Bearer <key>`: the account service answers which unit the key
   belongs to and whether it holds `viewer` (a GET) or `editor` (any other method) on `agency/route:<first path
   segment>`, and, where the call names a person with `Owner-Key`, `act_for` on that person's `agency/user:<id>`.
@@ -200,8 +200,8 @@ a field's exact shape matters, the OpenAPI document is the one to read.
   a role agent excepted, which a unit never holds (「role agents」); a body naming another account as
   `ownerAccount` is refused 403 `forbidden`; a member's change of a role agent keeps its filing the same way. A change naming `ownerAccount` or `ownerUnit` files a repository anew, as an add
   would file it: under an account the caller reaches, under a unit they head, or under the platform where
-  `ownerAccount` is null, the platform's and the administrator's call alone; naming both is refused 400. A role is no account's: the roles are the platform's presets, and a
-  member's `POST`, `PATCH` or `DELETE` under `/roles` is refused 403 `forbidden` whatever the section grants. A
+  `ownerAccount` is null, the platform's and the administrator's call alone; naming both is refused 400. The roles under `/roles` are the platform's presets, and a
+  member's `POST`, `PATCH` or `DELETE` under `/roles` is refused 403 `forbidden` whatever the section grants; a person's own roles and their changes over the platform's stand under 「own-roles」. A
   path naming a row the store does not hold goes on to its route, which answers it as it does. The caller
   carrying no key changes every row and files it where the body says. The administrator's call changes the rows
   of its own account and the platform's, and those of the units it heads; a row it adds is filed under the
@@ -215,8 +215,11 @@ a field's exact shape matters, the OpenAPI document is the one to read.
   it, the units below read off the account service — and answers only the rows both named and reached; a
   member may name their own account and a unit they head alone, refused 403 `forbidden` otherwise, and values
   that are not ids or name both axes at once are refused 400. The deployment's own call names any owner
-  and reaches every row. The administrator's call names owners as a member does, and a list it narrows by no
-  owner holds the platform's rows beside the rows it reaches as a person.
+  and reaches every row. `platform=true` answers the platform's own rows alone, those filed under no account and no
+  unit, to the deployment's call and the administrator's; anyone else is refused 403 `forbidden`, and naming
+  `ownerAccount` or `unit` beside it, or any other value, is refused 400. The administrator's call names owners as
+  a member does, and a list it narrows by no owner holds the platform's rows beside the rows it reaches as a
+  person.
 - **The run log and the usage answer the same reach.** A member's read of the log of a run, an agent or a job
   meets the lines written under the agents they reach alone, and a note they write goes into such a log only,
   refused 403 `forbidden` elsewhere; a member's usage figures stand over the work they reach (「log-lines」,
@@ -320,7 +323,7 @@ performs.
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/supervisors` | Every supervisor the caller reaches, each with the account that owns it. |
+| GET | `/supervisors` | Every supervisor the caller reaches, each with the account that owns it; a supervisor of one room only with `bound=all`. |
 | POST | `/supervisors` | Register a supervisor; it is given its brain. |
 | GET | `/supervisors/{supervisorName}` | One supervisor the caller reaches: its row, order, warming, threshold, gates, sampling, voice, and what it stands on now. |
 | GET | `/supervisors/{supervisorName}/rooms` | The rooms a supervisor's sends went into, each with its last run there. |
@@ -333,6 +336,8 @@ performs.
 | POST | `/supervisors/{supervisorName}/roads/{position}/use` | Run a supervisor on one road of its list now, the list's order unchanged. |
 | GET | `/supervisors/{supervisorName}/settings` | A supervisor's settings, its system prompt and its room sessions. |
 | PATCH | `/supervisors/{supervisorName}/settings` | Change a supervisor's reference switch, persona, generation settings, registration or thinking. |
+| GET | `/supervisors/{supervisorName}/memory-shares` | The supervisors a supervisor shares its memories with. |
+| PUT | `/supervisors/{supervisorName}/memory-shares` | Set whom a supervisor shares its memories with. |
 | GET | `/supervisors/{supervisorName}/sleep` | Whether a supervisor sleeps, at what hour, and its record. |
 | PUT | `/supervisors/{supervisorName}/sleep` | Set whether a supervisor sleeps and its own hour. |
 | GET | `/supervisors/{supervisorName}/typed-line` | The line a person typed into a supervisor's program that it is on now. |
@@ -367,6 +372,10 @@ performs.
   its last reset cut its sends off at (`docs/supervisors.md`, 「What the reset cuts off」), or null where it
   was never reset. The reset also publishes each move of the point as it makes it (「Events」), so a consumer
   that missed one reads the point again here or at `GET /supervisors/{supervisorName}/reset-point`.
+- **A supervisor of one room** answers `boundRoom`, the room's number, null for any other
+  (`docs/supervisors.md`, 「A supervisor of one room」). The list leaves it out unless the query names `bound=all`.
+  Its accounts on chat services, a relay or chat from or to it, a memory share with it, naming it the research
+  supervisor and marking it as serving the platform are each refused 409 `room-bound`.
 - **`GET /supervisors/{supervisorName}/road`** answers whether the supervisor's road can take a send now, judged
   as a send's start judges it (`docs/provider-order.md`, 「Whether a road can answer」): `supervisor`, its
   road's `provider`, `model`, `effort` and `thinking`, `answers`, true where a send would go out on it now,
@@ -394,7 +403,9 @@ performs.
   「Effort and thinking」), `advisor` (a model of the provider's catalogue
   or a family word its program takes, on a provider whose `takesAdvisor` is true, or null for none) and, on the
   registry's provider, `answerTokens` or null (`docs/provider-order.md`, 「What a road is」, 「The advisor」). The
-  same shape is an agent's.
+  same shape is an agent's, which may also name `subagentModel` (a model of the provider's catalogue or a family
+  word its program takes, on a provider whose `takesSubagentModel` is true, or null for none;
+  `docs/provider-order.md`, 「The subagent model」).
 - **`POST /supervisors` takes the registration,** each field judged in this order and nothing written until
   all have passed (`docs/supervisors.md`, 「Adding and removing a supervisor」): `name`, a lowercase letter,
   then lowercase letters, digits and hyphens, forty characters at most, held by no supervisor yet, 409
@@ -472,7 +483,8 @@ performs.
   where it stands on the registry's provider, or null, and `registrations`, every offered registration, each
   `name` and `label`; `entries`, the model files behind that registration, `serving`, the one its engine
   serves now, and `modelUse`, the engine's latest use; `settings` — `referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed` (a
-  list of capabilities, or null for everything), `persona`, `generation`, `updatedAt` and `updatedBy`; `generationSettings`, every generation setting with its bounds, as a
+  list of capabilities, or null for everything), `persona`, `liveOn`, `liveHearing`, `liveVoice`, `liveSilenceMs`, `livePatienceMs`, `messageLanguage`, `voiceLanguage`, `briefingLanguage` (each as stored, null for the default), `generation`, `updatedAt` and `updatedBy`; `liveWaits`, the `min`, `max` and `default` of `liveSilenceMs` and `livePatienceMs`; `outputLanguages`, the
+  languages each output language setting may be set to, by its name; `generationSettings`, every generation setting with its bounds, as a
   repository's `samplingSettings` are answered (「repositories」), `max_tokens` held under the registration's
   window where it holds one of its own; `thinking`, on, off or null for the provider's own; `personaFile`, the persona its prompt folder's
   file holds; `basePrompt` and `basePrompts`; `system`, the system prompt its next send carries —
@@ -481,7 +493,11 @@ performs.
   `resetWaiting` and `lastResetAt`. 404 `not-found` for no supervisor of the name.
 - **`PATCH /supervisors/{supervisorName}/settings`** takes `referenceOn`, `brainOn`, `loopRecallOn`, switches, `toolsAllowed`,
   a list of capabilities the supervisor could hold or null for everything (`docs/supervisors.md`, 「Its
-  settings」), `persona`, `generation`, an object
+  settings」), `persona`, `liveOn`, a switch, `liveHearing` and `liveVoice`, each a speech-service registration's number or null,
+  `liveSilenceMs` and `livePatienceMs`, each whole milliseconds within `liveWaits` or null, the second never
+  shorter than the first, `messageLanguage`, `voiceLanguage` and `briefingLanguage`, each a language of
+  `outputLanguages` or null,
+  `generation`, an object
   of settings by name, a null letting one go back to the engine's default, `registration`, an offered
   registration its road is moved to on the registry's provider, or null, which leaves the road as it stands,
   since a supervisor always names a road,
@@ -497,6 +513,12 @@ performs.
   tried, or null); a supervisor whose setting was never written answers `on` true and `hour` null. The setting
   takes `on`, required, and `hour`, a whole hour from 0 to 23 or null, each refused 400 otherwise, and answers the
   reading as it then stands. A supervisor the store does not hold is answered 404.
+- **`GET` and `PUT /supervisors/{supervisorName}/memory-shares`** read and set whom the supervisor shares its
+  memories with (`docs/supervisors.md`, 「Sharing memories」). Both answer `with`, the partners chosen, and `reads`,
+  each partner it can read now as `name`, `label` and `ownerAccount`. `PUT` takes `with`, the whole list of
+  partners, and `by`, who saves; a name that is the supervisor's own or of none held, and a pair with a supervisor
+  no account owns, are refused 400, a pair the caller or the owners may not make 403, and a check the account
+  service did not answer 503, with nothing written. A supervisor the store does not hold is answered 404.
 - **`GET /supervisors/{supervisorName}/typed-line`** answers `line`: the line a person typed into the
   supervisor's program while the program is still on it (`docs/agent-control.md`, 「A person's typed send, read」),
   or null. A line is `startedAt` and `typedBy`, the account that alone reaches the pane: the account the
@@ -565,6 +587,11 @@ performs.
 - **The agents an account is given** are `docs/role-agents.md`, 「The agents an account is given」: the agents
   made by the deployment's own call alone, and a role off for a member refused their `POST /role-agents` with 403
   `role-off`.
+- **A person's own role stands apart from these routes** (`docs/agent-roles.md`, 「A person's own roles」): `GET
+  /roles` leaves it out; `GET /roles/{roleName}` and its sessions answer it to its owner and to the call naming
+  nobody, and 404 to anyone else; `PATCH`, `DELETE` and `move` answer it 404; `POST /roles` refuses a name ending
+  in `-u` and digits, 422; `POST /role-agents` under another owner and `POST /declarations` refuse it 422
+  `unknown-role`.
 
 ### declarations
 
@@ -664,32 +691,38 @@ performs.
   role the store does not hold. A change reaches the role's next run; a run already let in finishes under the
   row it began under.
 - **Role agents.** `GET /role-agents` answers `items`, every agent the caller reaches by role and by name,
-  narrowed to one role's by `role` and to one owner's by `ownerAccount`, `unit` and `unitSubtree` (「Who a
-  caller acts for」); each is its row (`docs/role-agents.md`, 「What an agent row holds」):
-  `name`, `role`, `ownerAccount`, `ownerUnit`, `homeNode`, `provider`, `account`, `model`, `effort`, `thinking`, `thinkingBudget`, `answerTokens`, `advisor` — its first road's, null where it holds none —, `enabled`,
+  narrowed to one role's by `role` and to one owner's by `ownerAccount`, `unit` and `unitSubtree`, or to the
+  platform's own by `platform=true` (「Who a caller acts for」); each is its row (`docs/role-agents.md`, 「What an agent row holds」):
+  `name`, `role`, `ownerAccount`, `ownerUnit`, `homeNode`, `provider`, `account`, `model`, `effort`, `thinking`, `thinkingBudget`, `answerTokens`, `advisor`, `subagentModel` — its first road's, null where it holds none —, `enabled`,
   `keepsCache`, `place` (the one queue the seat takes work of its own from, or null for a seat of no place, which
   takes only the runs that name it, `docs/role-agents.md`, 「The place a seat belongs to」), `rest` (whether it rests,
   asking for nothing of its own while a named run still goes out on it, `docs/role-agents.md`, 「A seat at rest」),
+  `peakRest`, `peakWorkUntil` and `peakRestUntil` (its resting at its provider's peak hours, times in epoch seconds,
+  `docs/peak-hours.md`, 「An agent that rests at peak」),
   `projectUse` (whether it is used in projects, on by default: off, it is copied into no project and its copies take
-  no work, `docs/role-agents.md`, 「A seat copied into a place」), `declared` (a declaration the agents people are given are made from, which takes no run, `docs/role-agents.md`, 「What an agent is」), `copiedFrom` (the seat it was copied of, or null, `docs/role-agents.md`, 「A seat copied into a place」), `sessions`, `foldRatio`, `prompt`, `bundles`, `skills`, `mcpOff` (the built-in extensions whose MCP tools it is held off, `docs/person-nodes.md`, 「Built-in skills and MCP tools」), `addedAt`, `followsAsker`, true or false
+  no work, `docs/role-agents.md`, 「A seat copied into a place」), `declared` (a declaration the agents people are given are made from, which takes no run, `docs/role-agents.md`, 「What an agent is」), `copiedFrom` (the seat it was copied of, or null, `docs/role-agents.md`, 「A seat copied into a place」), `overrides` (for a copy, the names of the settings its project set for itself, which its source's changes do not reach) and `ending` (for a copy, whether its source is gone so it is kept off until its work ends and then removed), `sessions`, `foldRatio`, `prompt`, `providerPrompts` (by provider, the text in place of its role's provider prompt, an empty one giving none; a provider not named follows the role), `bundles`, `skills`, `mcpOff` (the built-in extensions whose MCP tools it is held off, `docs/person-nodes.md`, 「Built-in skills and MCP tools」), `addedAt`, `followsAsker`, true or false
   where it sets whether it follows its asker and null where its role's setting stands (`docs/role-agents.md`, 「An
   agent that follows its asker」), with `followsSupervisor`, true where it names no road or follows its asker by its
   own setting or its role's, `carries`, whether a run stands let in on it now or a seated run stands on it (`docs/role-agents.md`, 「When an agent is busy」), `busy`, whether it takes no other run now as a launch reads it, a
   job of it marked resting leaving it free (`docs/role-agents.md`, 「When an agent is busy」), and `roads`, its roads in order, each `provider`, `account`
-  (the account's id on a provider that holds logins, a gateway road's `key:<row>`, or null), `model`, `effort`, `thinking`, `thinkingBudget`, `answerTokens` and `advisor`, an empty
-  list where it holds none (`docs/role-agents.md`, 「An agent's roads」). A role's `agents` are answered
+  (the account's id on a provider that holds logins, a gateway road's `key:<row>`, or null), `model`, `effort`, `thinking`, `thinkingBudget`, `answerTokens`, `advisor` and `subagentModel`, an empty
+  list where it holds none, and `roadInUse`, the position in them of the road its runs try first (`docs/role-agents.md`, 「An agent's roads」). A role's `agents` are answered
   the same way. `POST /role-agents` takes `role` and
   may add any other field, `name` being the role and a number where none is named, and answers 201 with the
   agent; `PATCH /role-agents/{agentName}` changes the fields the body names, a field given as null cleared, a road field
   changing the first road and adding it where the list is empty,
-  and answers 200, with `runningWork` `run-to-end` where the agent carries a run: the run finishes as it was
+  and answers 200; `providerPrompts` changes the providers it names alone, a text set, an empty one giving that provider's runs none and null giving the role's back, and one that is no object of providers of this build each with a text or null is refused 422; `peakWork` true works through the peak it rests for, refused 409 `not-peak-resting` where it
+  rests for none, and false rests again; a person's change of their own agent, and their add of one, is refused 403
+  `declared-fixed`, `road-choice-withheld`, `own-roles-withheld` or `agent-extensions-withheld` as
+  `docs/role-agents.md`, 「A person's own agents」, says; `follow`, a list of setting names, hands those settings of a copy back to its source's value (422 for a name that is none of the fourteen a copy follows or for an agent that is no copy), `own`, a list of the same names, marks each as the copy's own at the value it has after the request's other fields are laid (422 as `follow` is, and for a name in both lists; `enabled` off is marked whatever the source's project use says or whether it is gone), and a change that makes a copy's setting differ from what it held lists the setting in `overrides`; the answer carries `runningWork` `run-to-end` where the agent carries a run: the run finishes as it was
   admitted and the change holds from the next admission (`docs/change-branches.md`). Both refuse 422 a role the store does not hold (`unknown-role`), a name out of the
   pattern, a provider without a model or a model without a provider, a provider that holds logins without an
   account, an account on the registry's provider, a key on Claude Code, a key of another road or none held, a credential the agent's owner may not use, a road judged as a supervisor's road is
   against the role's line, a bundle the policy does not declare, and a `followsAsker` that is not true, false or
   null; `POST` refuses 409 a name
   already taken. `DELETE /role-agents/{agentName}` answers 204, 404 for an agent the store does not hold and
-  409 while it carries a run. An agent added, switched or removed holds from the next admission, and one
+  409 while it carries a run; the copies of the agent go with it at once, or once the work they carry ends
+  (`docs/role-agents.md`, 「A seat copied into a place」). An agent added, switched or removed holds from the next admission, and one
   more seat lets in at once the reserved slots it frees. A member named on the call adds agents under their
   own account and changes and removes those alone; a body naming both owners is refused 422 (「Who a caller acts
   for」). A unit holds no seat: an agent naming `ownerUnit` is refused 422 `unit-holds-no-seat`, a unit's agents
@@ -705,12 +738,12 @@ performs.
 - **An agent's roads are changed one at a time** (`docs/role-agents.md`, 「An agent's roads」), never written whole
   by `PATCH /role-agents/{agentName}`, which refuses `roads` 422. `POST /role-agents/{agentName}/roads` takes a
   road — `provider`, `account` where the provider holds logins and `model`, and `effort`, `thinking`,
-  `thinkingBudget`, `answerTokens` and `advisor` where given — and `position`, counted from 0, the end where none is named; `PATCH
+  `thinkingBudget`, `answerTokens`, `advisor` and `subagentModel` where given — and `position`, counted from 0, the end where none is named; `PATCH
   /role-agents/{agentName}/roads/{position}` takes the fields it changes; `DELETE
   /role-agents/{agentName}/roads/{position}` takes none; `POST .../roads/{position}/move` takes `to`, the position
   it moves to. Each answers 200 with the agent, `runningWork` `run-to-end` where it carries a run, and refuses 404
   an agent the store does not hold or a position it holds no road at; 422 a road judged as a road is and refused
-  the same way, a road the agent already holds, and a position past the list's end. The same caller who may change
+  the same way, a `subagentModel` its provider refuses (the sentence starting `subagentModel: `), a road the agent already holds, and a position past the list's end. The same caller who may change
   the agent may change its roads; a member's change is refused 403 `declared-fixed` on an agent given of a fixed
   declaration, and a person's change of their own agent's 403 `road-choice-withheld` where their chain withholds
   `agency.road-choice`. A supervisor's roads are changed the same way through
@@ -725,6 +758,28 @@ performs.
   window they filled, and `valid`, whether the next run of that key would resume it (`docs/sessions.md`,
   「The session history of a role」).
 
+### own-roles
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/own-roles/{ownerAccount}` | The platform's roles as a person reads them, their own roles, and what they may change. |
+| POST | `/own-roles/{ownerAccount}` | Add a role of the person's own, with one agent of it. |
+| PATCH | `/own-roles/{ownerAccount}/{roleName}` | Change a role of the person's own, or what they lay over one of the platform's. |
+| DELETE | `/own-roles/{ownerAccount}/{roleName}` | Remove a role of the person's own, or put a role of the platform's back as it stands there. |
+
+- **What they do is `docs/agent-roles.md`, 「A person's own roles」.** Who acts on which account is as under
+  「own-agents」. `docs/openapi.json` states the bodies and answers.
+- **`POST`** takes `name`, `label`, `line` and `bundles`, and optionally `prompt`, `description`, `skills` and
+  `followsAsker`; it answers 201. Refusals: 403 `own-roles-withheld`, 409 `too-many-roles`, 409
+  `agent-added-meanwhile`, and 422 for a field out of shape, a name of theirs taken, or `providerPrompts`,
+  `providerPromptsFollowRelease`, `declaredBy` or `promptFollowsRelease`.
+- **`PATCH`** of a role of their own takes the same fields but `name`; of one of the platform's, `prompt`,
+  `description`, `bundles`, `skills` and `off`, a field given as null following the role again, any other field
+  refused 422. Refusals: 404 `not-found`, 403 `own-roles-withheld`, 403 `declaration-locked`, 403
+  `declared-fixed`, 409 `role-needed`.
+- **`DELETE`** answers 204, open whatever the chain withholds. A role of their own is refused 409 `conflict` while
+  a run of it goes or waits.
+
 ### own-agents
 
 | Method | Path | Does |
@@ -732,9 +787,14 @@ performs.
 | GET | `/own-agents/{ownerAccount}` | The agents supplied to a person, their own changes over them, and what they may change. |
 | GET | `/own-agents/{ownerAccount}/models/{providerName}` | The models of a provider a person may stand an agent on, each with whether their supply carries it now. |
 | POST | `/own-agents/{ownerAccount}` | Add an agent of the person's own to a role their organisation leaves on. |
-| PATCH | `/own-agents/{ownerAccount}/{agentName}` | Lay a person's agent on another road, or switch it on or off. |
+| PATCH | `/own-agents/{ownerAccount}/{agentName}` | Lay a person's agent on another road, switch it on or off, or give it settings of its own. |
 | POST | `/own-agents/{ownerAccount}/{agentName}/back` | Stand a seat supplied to the person again as supplied, made where it no longer stands. |
 | DELETE | `/own-agents/{ownerAccount}/{agentName}` | Remove an agent of the person's own; a supplied one is switched off instead. |
+| GET | `/own-agents/{ownerAccount}/rest-hours` | A person's rest hours (`docs/peak-hours.md`, 「A person's own rest hours」). |
+| POST | `/own-agents/{ownerAccount}/rest-hours` | Add a rest window of the person's own. |
+| PUT | `/own-agents/{ownerAccount}/rest-hours` | Write the providers the person takes none of the platform's windows for. |
+| PUT | `/own-agents/{ownerAccount}/rest-hours/{id}` | Write a window of the person's own anew. |
+| DELETE | `/own-agents/{ownerAccount}/rest-hours/{id}` | Remove a window of the person's own. |
 | GET | `/own-instructions/{ownerAccount}` | A person's own instructions, whether they may give any, and the organisation's, which stand before them. |
 | POST | `/own-instructions/{ownerAccount}/judge` | Judge a person's own instructions, which the console then writes on their own link of its chain. |
 
@@ -746,12 +806,18 @@ performs.
   section.
 - **`GET /own-agents/{ownerAccount}`** answers `account`; `add` and `road`, each `allowed` and `from`, the link that
   said it where one did; `roles`, every role the store holds, each with `role`, `label`, `description`, `line`,
-  `off` and `offFrom`, `most`, the most agents of one role a person holds, and `agents`, the agents the person holds
+  `off` and `offFrom`, `most`, the most agents of one role a person holds, `preset`, what an agent of the role follows
+  where it lays nothing of its own (`prompt`, `providerPrompts`, `bundles`, `skills` and `followsAsker`, the
+  person's own layer over the role in them), and `agents`, the agents the person holds
   — the seats supplied of them, of the locked declarations standing for the person and only where the person holds
   an agent of the seat, in their order, and then the person's own — each `name`, `agent` (the row as `GET /role-agents`
   answers it), `supplied` (`road`, its `provider`, `model` and `effort` or null to follow the
   asker, `from`, the link that declared it, `declaration`, its name, and `editable`, whether the person may change
-  it; null for an agent no locked declaration supplies) and `changed`; and `providers`, every provider the build carries with its `name`, `label`
+  it; null for an agent no locked declaration supplies), `fixed`, the groups held fixed on it, `origins`, where each
+  setting comes from (`prompt`, `bundles`, `skills`, `followsAsker`, `mcpOff`, `sessions`, `keepsCache` and
+  `foldRatio`, each `role`, `default`, `supplied` or `own`, and `providerPrompts`, the same by provider for those
+  the agent names) and `changed`, whether a supplied agent differs from its declaration in any group; `ownRoles` and
+  `extensions`, each `allowed` and `from`; `bundles` and `skills`, what an agent may be given; and `providers`, every provider the build carries with its `name`, `label`
   and `lines`, every line agency runs and the same on each, each with `off` — `owner` where the owner's switch stands it off, `chain` where the person's chain
   closes it, `from` naming the link that said so, and null where its sources stand open for the person
   (`docs/supply.md`, 「A closed provider is read as closed, not as absent」).
@@ -765,13 +831,27 @@ performs.
   first (`docs/role-agents.md`), for a label 422 `bad-label` and 409 `label-taken` where another of the person's
   agents is shown by it, and for a road named 403 `road-choice-withheld` and 409 `road-not-supplied`.
 - **`PATCH /own-agents/{ownerAccount}/{agentName}`** takes a road — `provider` with `model` and `effort`, or both
-  null to follow the asker —, `enabled`, and `projectUse`; 404 `not-found` for no agent of the person's, 403
+  null to follow the asker —, `enabled`, `projectUse`, `peakRest`, `peakWork` (409 `not-peak-resting` where the
+  agent rests for no peak), and the settings `followsAsker`, `sessions`, `keepsCache`, `foldRatio`, `prompt`,
+  `providerPrompts`, `bundles`, `skills` and `mcpOff`, each judged as `PATCH /role-agents/{agentName}` judges it
+  (422): null has `prompt`, `bundles`, `skills` and `followsAsker` follow the role again and `foldRatio` and `mcpOff`
+  take their default, `providerPrompts` takes null by provider only, and `sessions` and `keepsCache` take none; 403
+  `own-roles-withheld` and `agent-extensions-withheld` for a setting the person's chain withholds
+  (`docs/role-agents.md`, 「A person's own agents」), 404 `not-found` for no agent of the person's, 403
   `road-choice-withheld` and 409 `road-not-supplied` for a road, 403 `own-agents-withheld` for a supplied agent
-  switched off, 403 `declared-fixed` for an agent given of a fixed declaration, and 409 `project-use-off` for a
-  copy switched on while its source's project use is off (`docs/role-agents.md`, 「A seat copied into a place」).
+  switched off, 403 `declared-fixed` for a group held fixed on it, 409 `project-use-off` for a copy switched on
+  while its source's project use is off, and 409 `source-removed` for a copy whose source is gone
+  (`docs/role-agents.md`, 「A seat copied into a place」).
 - **`POST /own-agents/{ownerAccount}/{agentName}/back`** answers the agent standing as supplied; 404 `not-supplied`
   for a name no seat supplied to the person holds. **`DELETE`** answers 204; 409 `supplied-agent` for a seat
   supplied and 409 `agent-busy` while it carries a run.
+- **`GET /own-agents/{ownerAccount}/rest-hours`** answers `windows`, the person's own, `defaults`, the platform's,
+  naming only providers the person may choose, `withoutDefaults`, the providers they take none of the platform's for,
+  and `providers`, those they may choose, each `name` and `label`. **`POST`** adds a window, 201 with it; **`PUT`**
+  takes `withoutDefaults` and answers as `GET` does; **`PUT /{id}`** takes a window's whole form and answers it, and
+  **`DELETE /{id}`** answers 204. A window's form and a window answered are those of `/peak-hours`
+  (「providers, models and model files」). 400 with `field` for a body that does not read, 404 for no window of the
+  person's.
 - **`GET /own-instructions/{ownerAccount}`** answers `allowed` (`allowed`, `from`), `all`, `agents` (a text by an
   agent's name, the names of agents the person no longer holds left out), `named` (the person's supervisors and role
   agents, each `name`, `label`, `kind` and `role`), `organisation` (every link's text of the organisation's
@@ -780,6 +860,67 @@ performs.
   writes on the person's link, null for none; 403 `instructions-withheld`, 422 `bad-instructions` for a text out of
   shape and 422 `unknown-agent` for a name that is no agent of the person's. Agency writes nothing on the chain.
 - Every route answers 503 `access-unchecked` where the account service does not answer.
+
+### room-supervisors
+
+A supervisor of one room (`docs/supervisors.md`, 「A supervisor of one room」), chosen for, made, read, changed and
+rested. Whether a person manages the room is its owner's to judge before it calls; what is judged here is what that
+person and the supervisor's owner may use. A run's session token takes none of these, and each answers 404 for a
+supervisor that is of no one room.
+
+| method | route | use |
+| --- | --- | --- |
+| GET | `/room-supervisors/choices` | The models, skills, MCP servers and capabilities the caller may choose. |
+| POST | `/room-supervisors` | Make one, its maker its owner. |
+| GET | `/room-supervisors/{supervisorName}` | One as it stands. |
+| PATCH | `/room-supervisors/{supervisorName}` | Set fields of one. |
+| PUT | `/room-supervisors/{supervisorName}/rest` | `{ resting }`: its nightly sleep off while it rests. |
+
+- **The choices** take a person's `Owner-Key`: the models that person may use and is supplied, of the providers whose
+  sends can be held to a tool limit; the built-in skills and MCP tool sets and, where their organisation lets them
+  change extensions, what their account holds; the capabilities a tool limit of theirs may name; and `unlimited`,
+  those of them one with no tool limit holds.
+- **The making** takes a person's `Owner-Key` and `room`, `label`, `icon`, `persona`, `provider`, `model`, `effort`,
+  `toolsAllowed`, `skills` and `mcp` (each the whole list of `{ name, builtIn }`); the name is agency's own. It
+  answers 201 with `supervisor` and `brain`, whole or not at all: where its brain is not made, 502
+  `upstream-failed` and no row.
+- **The read** answers those fields with `boundRoom`, `liveOn`, `resting` and `mayAdd`, whether the caller is its
+  owner.
+- **A change** takes a person's `Owner-Key` and any of the making's fields but `room`, and `liveOn`; a field left out
+  stands. `provider` and `model` are named together, and a null `toolsAllowed` is everything it may hold. Adding to
+  what it is handed, a capability, a skill or an MCP server, takes its owner (403 `forbidden`); taking away and
+  every other field take the call alone. A model must be one both the caller and the owner may use (409
+  `road-not-supplied`).
+
+### own-room-settings
+
+What a room keeps over one supervisor's settings for the sessions that answer in it (`docs/supervisors.md`, 「A
+room's own settings」). Whether a person manages the room is its owner's to judge before it calls; what is judged here
+is what that person and the supervisor's owner may use. A run's session token takes none of these.
+
+| method | route | use |
+| --- | --- | --- |
+| GET | `/own-room-settings/{roomId}` | The supervisors the room keeps settings of, and the names of what each sets. |
+| GET | `/own-room-settings/{roomId}/{supervisorName}` | Each setting beside the supervisor's. |
+| GET | `/own-room-settings/{roomId}/{supervisorName}/models` | The models the room may be given. |
+| PATCH | `/own-room-settings/{roomId}/{supervisorName}` | Set fields for the room. |
+| DELETE | `/own-room-settings/{roomId}/{supervisorName}` | Follow that supervisor in everything again. |
+| DELETE | `/own-room-settings/{roomId}` | Follow every supervisor again. |
+
+- **The read** answers `origins` (`supervisor` or `own`, per setting), the room's `instructions`, `model` and
+  `effort` each as the supervisor's and the one in use, and `skills` and `mcp`: each item with whether the supervisor
+  is handed it and whether the room adds or removes it. `mayAdd` says whether the caller may change the supervisor;
+  what the owner's account holds and the supervisor is not handed is listed only then. The supervisor's own
+  instructions are never answered.
+- **The models** answer each provider with `models`, or with `unread` `catalogue-unread` where its catalogue was not read.
+- **A change** takes `instructions`, `provider` with `model`, `effort`, `skills` and `mcp` (each `{ added, removed }`
+  of `{ name, builtIn }`, the whole of it); a field left out stands, and null gives it back to the supervisor. It
+  takes a person's `Owner-Key`. Adding to what the supervisor is handed takes a person who may change it and whose
+  organisation lets them change extensions (403 `forbidden`, `agent-extensions-withheld`); taking away and giving
+  back take the call alone. A model must be one both the caller and the supervisor's owner may use and are supplied
+  (409 `road-not-supplied`), an effort one that model takes (422 `bad-effort`), instructions within the
+  organisation's limit and withheld from neither (403 `instructions-withheld`). A row changed while the change was
+  judged is refused 409 `changed-meanwhile`.
 
 ### prompt-documents
 
@@ -835,6 +976,7 @@ performs.
 | GET | `/sessions/{sessionId}/output` | What the session's current or last run has written so far. |
 | POST | `/sessions/{sessionId}/interrupt` | Interrupt the run a session is carrying. |
 | POST | `/sessions/{sessionId}/words` | Push words into the session's working run. |
+| GET | `/sessions/{sessionId}/words` | Which of the pushed words the run's program has not read. |
 | POST | `/sessions/{sessionId}/answers` | Answer a question a send asked. |
 | POST | `/sessions/{sessionId}/folds` | Fold a session, compacting its context. |
 | POST | `/session-reset` | Ask to clear one agent's session in a room — `agent`, `chatId?`, `by?`, `clean?` (`docs/session-resets.md`) — answered with the session as it stands after; the next round opens a new one. |
@@ -855,12 +997,16 @@ a choice among options, which that shape cannot answer; no run on the worker lin
 job asks its supervisor through the job service's question, which the supervisor settles or puts to the owner
 (`docs/launch-lines.md`, 「Worker line」).
 
-A job's run is a role's run at its checkout. A session is started at one scope — `agent`, `room` or `own-room`
-for a supervisor, `role` for a role's run, or `conversation` — and the scope says what is kept. `own-room` names
+A job's run is a role's run at its checkout. A session is started at one scope — `agent`, `room`, `own-room` or
+`live-talk` for a supervisor, `role` for a role's run, or `conversation` — and the scope says what is kept. `own-room` names
 a room, `roomId`, whose sends stand on a program of their own beside the supervisor's other rooms, in the shape
-of the supervisor's own scope (`docs/supervisors.md`, 「A room with a program of its own」). Its id names its
+of the supervisor's own scope (`docs/supervisors.md`, 「A room with a program of its own」). `live-talk` names
+the session that answers a room's live talk apart from the supervisor's own, which is not folded; its start
+answers `resumed`, whether it goes on in the session kept, and its sends follow that start
+(`docs/supervisors.md`, 「The live talk's own session」). Its id names its
 owner and the scope: the supervisor's name alone for its session, `<supervisor>@<room>` for a room's,
-`<supervisor>@own-<room>` for a room with a program of its own, and a
+`<supervisor>@own-<room>` for a room with a program of its own,
+`<supervisor>@live-<room>` for a live talk's, and a
 number the service gives it for a role's run (`<role>@run:<n>`) and a conversation
 (`<supervisor>@conversation:<n>`), so every start of one of those is a session of its own; a number whose
 role's session's place the process before left standing for a send picked up across a restart is passed over.
@@ -899,11 +1045,12 @@ in on, on the role's line. A start naming no `slot` goes out on a seat of the ro
 **A start naming no `slot` goes out on a seat of its role.** Only its `role` is required, and a start naming
 none is refused 400. The run goes out as one of that role's agents, its seat, on that seat's road, effort and
 home node, read from the role's own configuration (`docs/role-agents.md`, 「Which agent a run takes」). The seat
-is the agent the start names as `agent` (`agentName`), by its key, and that agent's own road is then walked
-alone and never left for another; where the start names no agent, the role's own order is walked, the roads of
-its agents carrying no run first, and the seat is the agent the road the run goes out on was taken from, of the
-place the start is for — a start is no item's launch, so the global place — and never a seat of another place,
-or of none, which take only the runs that name them. Such a run asks no place in the role's line and binds no
+is the agent the start names as `agent` (`agentName`), by its key, and that agent's list of roads is then walked
+in its order (`docs/role-agents.md`, 「An agent's roads」), from the road the start names where it names one; where
+the start names no agent, the role's own order is walked, the roads of its agents carrying no run first, and the
+seat is the agent the road the run goes out on was taken from, of the place the start is for — a start is no
+item's launch, so the global place — and never a seat of another place, or of none, which take only the runs that
+name them. Such a run asks no place in the role's line and binds no
 lease: it is counted against no cap and makes no agent busy, and what bounds it is its road and the cards the
 arbiter grants where the engine watch stands one (`docs/role-slots.md`, 「The cap」; `docs/role-agents.md`,
 「When an agent is busy」; `docs/own-llm.md`, 「An engine the arbiter stands」).
@@ -918,16 +1065,18 @@ arbiter grants where the engine watch stands one (`docs/role-slots.md`, 「The c
   what a model wrote. The run is then that supervisor's ask as a slot's run is (「A run a supervisor asks」 below).
   A supervisor the store does not hold is refused 422 `unknown-supervisor`, and a value that is not a text that
   is not empty 400.
-- **`provider` and `model`**, where a start naming an `agent` names them with it, are that seat's own, or, on a
-  start naming `askedBy` whose seat follows its asker, one of that supervisor's roads; anything else is refused
-  422 `contradicts-seat`, so such a start never moves a run off the roads its seat stands on. A start naming no
+- **`provider` and `model`**, where a start naming an `agent` names them with it, are those of one of that seat's
+  roads, or, on a start naming `askedBy` whose seat follows its asker, of one of that supervisor's roads; anything
+  else is refused 422 `contradicts-seat`, so such a start never moves a run off the roads its seat holds. A start
+  naming no
   `agent` may name a road of its own, `provider` and `model` together, and goes out on exactly that, as the
   research setting of the supervisor its `askedBy` names holds it where it names that road.
 - **A run the role seats no agent on** — its road one none of the role's agents stands on, or one only an agent
   held for the runs that name it stands on — goes out all the same, composed as its role's preset alone and
   keeping no session (`docs/role-agents.md`, 「What a run reads off its agent」; `docs/agent-roles.md`,
-  「A role's sessions」).
-- **A start whose road cannot be answered now** — its seat's own, the one it names, or its role's order walked —
+  「A role's sessions」). On Claude Code's own road such a run a supervisor asks, no job's, is that supervisor's
+  account's: it stands on that account's node and goes out on a login of it.
+- **A start whose road cannot be answered now** — its seat's roads, the one it names, or its role's order walked —
   is refused 409 `road-closed`, the sentence naming each road and why it cannot (`docs/provider-order.md`,
   「Whether a road can answer」). The start is answered at once: a run that holds no slot stands in no line, so
   nothing waits there for a road to reopen.
@@ -938,7 +1087,7 @@ arbiter grants where the engine watch stands one (`docs/role-slots.md`, 「The c
 - **A run a supervisor asks** (`askedBy`) is let in only on a seat that supervisor's account may take, a seat
   of another account refused 422 `other-account`, and where the start names no agent its role's order is walked
   among those seats alone. A seat that follows its asker and is named with no road goes out on the supervisor's
-  roads first, in their order, and on its own road after them; one naming no road goes out on the supervisor's
+  roads first, in their order, and on its own roads after them; one naming no road goes out on the supervisor's
   roads alone, refused 422 with why where the supervisor names none. A run on one of the supervisor's roads takes
   that road's effort; its sends take the supervisor's entry on that provider and the seat's own on any other; and
   its demand's rank, named by neither `cardRank` nor `cardPool`, is that supervisor's
@@ -946,7 +1095,8 @@ arbiter grants where the engine watch stands one (`docs/role-slots.md`, 「The c
 
 A role's session's first prompt carries no reference the gate reads: the gate reads a brain only for the
 supervisor a call names, and a role's session names none. A job's first prompt carries the reading's
-entries (「assignments and jobs」), and a co-work branch's prompt is composed by its parent.
+entries but the services' sheet (「assignments and jobs」), and a co-work branch's prompt is composed by its
+parent.
 
 A role's session may be handed its instructions whole, for a consumer that composes its own — the research unit,
 which asks for the sessions its searches, browses, rounds and branches go out in, is one: the
@@ -994,7 +1144,7 @@ prompt. Beside them its road is checked, and the start may name the rest below:
 - **`fresh`:** true where a start naming no session opens a new one rather than the one its agent kept, as a job's
   first send does; false where it names none, and refused 400 where it is no boolean.
 - **`road`:** the parts of its road the caller resolved for the session's sends — `answerTokens`, `thinking`,
-  `thinkingBudget` and `accounts`, each optional within and nothing else — which each send then goes out on in
+  `thinkingBudget`, `subagentModel` and `accounts`, each optional within and nothing else — which each send then goes out on in
   place of what the role's order holds for the session's provider and model; refused 400 otherwise.
 - **`bindSlot`:** false where the slot the start names stays unbound, so its lease outlives the session, as a job's
   does across its sends; a start naming none binds it.
@@ -1011,15 +1161,20 @@ that does not answer is refused 503 `job-pipeline-unanswered`. Agency asks it at
 it carries a send of an ended job before closing that job's open run as cut, reading the job as carried where no
 answer comes. With the variable unset or empty, or holding any other value, which the server's log names, no job
 route is answered. The routes that define the pipelines a job runs, `/pipelines`, `/pipelines/{name}` and
-`/pipeline-default`, are among them: their graph format, checks and codes are bmo-pipeline's `docs/api.md`,
-「Pipelines」, and agency's OpenAPI document (`docs/openapi.json`) describes their shapes.
+`/pipeline-default`, and those of the pipelines an owner holds, `/owned-pipelines/{owner}` and
+`/owned-pipelines/{owner}/{name}`, are among them: their graph format, checks and codes are bmo-pipeline's `docs/api.md`,
+「Pipelines」, and agency's OpenAPI document (`docs/openapi.json`) describes their shapes. So are the routes of the
+checks run when a coder says the work is done, `GET` and `POST /work-checks` and `PUT` and `DELETE`
+`/work-checks/{name}`, whose rows agency's store keeps (`docs/store.md`, 「Its tables」) and whose codes are
+bmo-pipeline's `docs/api.md`, 「Work checks」.
 
 **Keeping the pipeline in step.** bmo-pipeline is built from this repository's crates and reads the store they
 migrate. Every migration, the jobs' tables' among them, runs in agency's server as it starts and in no other
 process, so a change of a schema is deployed to agency before the pipeline. The pipeline's testbed declaration names
 agency upstream, which runs its suite only as agency's version major moves (bmo-testbed's `docs/suite.md`, 「The
 dependents of a major change」), and the nightly round runs it once a day. A change of `crates/store`,
-`crates/client`, or the hook points and routes the pipeline reaches (`job_listener`, `job_facts`) therefore borrows
+`crates/client`, or the hook points and routes the pipeline reaches (`job_listener`, `job_facts`, `/kept-runs`,
+which the handoff of a job's kept shells is read from) therefore borrows
 bmo-pipeline in the same job, whose checkout then builds against the job's agency tree (`docs/worker-slots.md`,
 「The job's checkouts reach one another」), and runs its tests there:
 `bmo-testbed cargo test -p bmo-pipeline --test main`.
@@ -1092,9 +1247,15 @@ it is listed or read.
 
 A supervisor's and a room's session carry `handoffLost`, true from the moment agency opened the session or its
 generation in place of one whose handoff was not had — the receiver's ask failed, or a room's handoff send
-failed or wrote no note — until a send of that session begun after it has answered, false otherwise. The receiver opens
+failed or wrote no note — until a send of that session begun after it has answered, false otherwise. `handoffSkipped`
+is true beside it where the handoff was skipped on purpose, the session's cache having cooled, and both are true
+ahead of a send that will skip it. The receiver opens
 that first send on what it keeps of the session's answers (`docs/sessions.md`, 「A restart hands the session
 over」).
+
+A supervisor's session carries `replacementOwed`, the reason agency owes a replacement of it and makes it itself, or
+null where it owes none; the debt stands until the replacement is made (`docs/sessions.md`, 「Session
+replacement」).
 
 A session's state carries `foldRatio`: the share of its model's window its context may fill before the
 session is folded once the send that crossed it is over, the compaction threshold of its supervisor or its
@@ -1115,7 +1276,9 @@ would have, its run closed and its end published as `session.changed`. Agency's 
 next, and its end is published as `session.changed` under the same `run`, a job's send ending its job; a send no record names ends failed (`docs/sessions.md`, 「A restart hands the session over」). The output
 read answers a send picked up after a restart under its `run` as it answered it before.
 
-**A send's body is `SendAsk`.** `POST /sessions/{sessionId}/messages` takes `prompt`, required, and every other part optional: `key`, the caller's key for a re-attachment below; its context parts — `room`, the room it answers (`chatId`, with `text` and `mark` where it carries them); `round`, the receiver's name for the round of the room the send belongs to; `via`, the road it answers on where it is not the room's own; `basePersona`; `answers`, the messages it answers; `began`, the moment it took its words; `files`, the paths of the room's files the prompt names; `job` and `item`, the job and item a worker's send is of; and, for a role's session's send, the parts it names of its own: `name`, `title`, `chat`, `unit`, `user`, `resume`, `hearsWords`, `variables` and `orderer`. It answers 201 with the send's `SendEnd`, and is refused 400 `bad-request` where the prompt is not text or a part does not read, 404 `unknown-session` where the id names no session, 409 `session-busy` where the session is in a run and takes no other send until it ends, and 503 `stopping` with `key` and `Retry-After` where the server drains. A repeat of a keyed send is answered `201` with its kept end as below.
+**A send's body is `SendAsk`.** `POST /sessions/{sessionId}/messages` takes `prompt`, required, and every other part optional: `key`, the caller's key for a re-attachment below; `endsSession`, below; its context parts — `room`, the room it answers (`chatId`, with `text` and `mark` where it carries them); `round`, the receiver's name for the round of the room the send belongs to; `via`, the road it answers on where it is not the room's own; `basePersona`; `answers`, the messages it answers; `began`, the moment it took its words; `files`, the paths of the room's files the prompt names; `handoff`, true on each send of a handoff agency asked for, which alone goes into the session lent to it (`docs/sessions.md`, 「A restart hands the session over」); `job` and `item`, the job and item a worker's send is of; and, for a role's session's send, the parts it names of its own: `name`, `title`, `chat`, `unit`, `user`, `resume`, `hearsWords`, `variables` and `orderer`. It answers 201 with the send's `SendEnd`, and is refused 400 `bad-request` where the prompt is not text or a part does not read, 404 `unknown-session` where the id names no session, 409 `session-busy` where the session is in a run and takes no other send until it ends, and 503 `stopping` with `key` and `Retry-After` where the server drains. A repeat of a keyed send is answered `201` with its kept end as below.
+
+**A send may end its session.** With `endsSession` true, agency ends the session, as `DELETE /sessions/{sessionId}` does, once the send has ended, however it ended and whether or not its sender still waits, so a role slot bound to the session is given back. A send refused `session-busy`, or refused for what its body asks before it is handed to the session, ends nothing. The session's id is unknown from then on; a repeat of a keyed send is still answered with its kept end.
 
 **A send is re-attached to by its caller's key.** A send may name `key`, a text that is not empty and that
 its caller does not give to another send of the session; anything else is refused 400. The key is kept with
@@ -1143,7 +1306,7 @@ run once the send ends. The send's answer is a `SendEnd`, as `session.changed` c
 refused after it began is answered with its failed end, and `refused` names the fault's code.
 
 The output read, `GET /sessions/{sessionId}/output`, answers `RunOutput`: `run`, the run the session carries now
-or carried last; `running`, true while it goes; `text`, every text block it has written so far; and `waiting`,
+or carried last; `running`, true until the run's end is published as `session.changed`; `text`, every text block it has written so far; and `waiting`,
 what it waits for while nothing holds it back but that wait, or null. The interrupt and the words pushed into a
 send act on the run going now; each answers `unknown-session` where the id names no session or no run it carries,
 `no-run` where no run goes in the session and `run-ended` where the run the session carried has ended.
@@ -1168,16 +1331,20 @@ what it wrote until the session's next send begins.
 
 **Words pushed into a working run.** `POST /sessions/{sessionId}/words` offers words, and any files with
 them, to the send the session is working now (`docs/agent-control.md`, 「Words that arrive while a send is
-working」). Its body is `SendWords`: `words` and `files`, each a path on this machine its words name, laid on
-the node the session's program stands on as a send's files are. The answer is `WordsTaken`: `words` and `said` —
+working」). Its body is `SendWords`: `words`; `files`, each a path on this machine its words name, laid on
+the node the session's program stands on as a send's files are; and `answers`, the numbers of the room messages
+the words carry, none where it names none; and `now`, true where the working program is to read them at once
+rather than at its next step (`docs/agent-control.md`, 「Words that arrive while a send is working」). The door notes the numbers in the place before it types the words in,
+under the name of the run they go into, for the items that run files to answer (`pushed.json`, beside the run's
+`handed` and `pushing` marks). The answer is `WordsTaken`: `words` and `said` —
 `delivered`, where the working send took them; `waiting`, where its program stands on a person's answer; or
 `refused`, where it takes no words mid-send. It is refused 404 `unknown-session` where the id names no
 session, 409 `no-run` where no run goes in the session, and 410 `run-ended` where the run the session
 carried has ended.
 
 - **The words are offered to the run the session carries now,** and taken only where its provider declares it
-  takes words mid-send (`docs/agent-control.md`, 「Words that arrive while a send is working」). A job's run
-  takes them while it works and while it rests on background work of its own round that still goes. A provider
+  takes words mid-send (`docs/agent-control.md`, 「Words that arrive while a send is working」). A run takes
+  them while it works and while it rests. A provider
   that takes no words mid-send, or a program that holds its pane on a person, answers them `refused` or
   `waiting`; agency keeps nothing, and they belong to whoever said them.
 - **The run's record says what was sent and what became of it:** a `prompt` line named `word` under the
@@ -1187,6 +1354,12 @@ carried has ended.
 - **Words said to a job or a repository's worker** go by their own roads, `POST /jobs/{jobId}/words` and
   `POST /repositories/{repositoryName}/words` (「assignments and jobs」, 「repositories, prefix-checks and
   room-holdings」), which take `WordsAsk` and answer `WordsSent` with who may say checked.
+
+**Words the program has not read.** `GET /sessions/{sessionId}/words` answers `WordsUnread`: `run`, the run the
+session is working now, and `unread`, the numbers of the room messages carried by words pushed into it that still
+stand in its program's queue (`docs/agent-control.md`, 「Words that arrive while a send is working」). Words that
+went straight in as a prompt, or that the program has taken off its queue, are not among them. It refuses as the
+push does: 404 `unknown-session`, 409 `no-run`, 410 `run-ended`.
 
 **A running send says what it waits for.** `waiting` is null while nothing holds the send back, and while
 the run waits before its program is put to work it names the wait, typed: `for`, what it waits for —
@@ -1228,7 +1401,8 @@ with the reason `released`.
 A send's end carries `answers` beside `answer`: the answer of each send of its program the round spanned, in
 order, each `text`, that send's last response, and `opened`, what opened that send — `handed` for words handed
 over, the round's own prompt or words pushed into it, and `program` for a send the program opened on its own, a
-background task's notice. `answer` is the round's answer built from them (`docs/agent-control.md`, 「The round's
+background task's notice. Each carries `endedAt`, when that send ended in epoch milliseconds, where its record
+stamps it; the answer a notice of agency's own drew stands in the entry before it, under its own end. `answer` is the round's answer built from them (`docs/agent-control.md`, 「The round's
 answer」); agency judges none of them, and a consumer that weighs what a later send answered against an earlier
 one reads them here. A send whose road reads no such sends carries `answers` empty, and `answer` alone stands. A send on a line that carries its background apart, the chat line, spans no send the program opened on its own, so
 its `answers` hold no `program` entry (`docs/agent-control.md`, 「Background work on a line that carries it
@@ -1278,7 +1452,8 @@ older ones, or with `after` newer ones. It narrows by `live` — `true` the runs
 closed ones —, by `agentName`, by `roomId`, by `round`, and by `names`, a comma-separated list each
 matched against a run's work unit and its round, every filter named holding at once; `search` answers instead
 every run that carried that search, newest first. By `ownerAccount`, `unit` and `unitSubtree=true` it narrows
-to one owner's runs — a unit and, with the subtree, every unit under it (「Who a caller acts for」) — and a
+to one owner's runs — a unit and, with the subtree, every unit under it — and by `platform=true` to the platform's
+own (「Who a caller acts for」); a
 member sees only the runs standing under the accounts and units they reach. A query naming anything else, or a
 value that does not read as its filter's kind, is refused 400. Each run answers `ownerAccount` and `ownerUnit`,
 the owners its agent was seated on when it opened, and `unitName`, the name its log lines are written under —
@@ -1293,6 +1468,7 @@ lines held within its span as it closed; an open run's `counts` is empty.
 | GET | `/background-work` | The background work every supervisor's program still runs after the send that launched it, oldest first; by room. |
 | POST | `/background-work/{task}/stop` | Stop one task still running, and with it whatever its stop cannot leave running. |
 | GET | `/background-work/{task}/output` | What one task has written: its last lines, or the whole of it within a bound. |
+| GET | `/background-work/{task}/lines` | A subagent's record as log lines: the newest page, or a page before or after an id. |
 
 A supervisor's background work is a shell command or a subagent its program put in its own background and that
 outlived the send that launched it (`docs/agent-control.md`, 「Background work on a line that carries it apart」).
@@ -1340,6 +1516,15 @@ numbers are `output_lines`, `output_most_lines`, `output_all_lines` and `output_
 is `task`; `kind`; `lines`, oldest first; `more`, whether earlier lines were left out; and `running`, whether the
 list still answers the task. Output that cannot be reached — a task on a place standing on a node, or a file no
 longer there — is 404 `no-output`.
+
+`GET /background-work/{task}/lines` reads a subagent's own record as log lines, in the shape and page of one
+agent's log (「log-lines」), no further back than the record's last `lines_bytes` (`policy/background-work.toml`),
+with credentials masked as the log masks them. A line's `id` is this route's own, not one of `agent_log`'s, and
+stays as the record grows; `jobId`, `stage` and `fields.detail` are null, and `runId` is 0 where the ledger holds
+no run of the launch. `before`, `after` and `limit` page as the agent log's do, so a reader follows the task by
+`after` its last id; `before` and `after` together, or a value that is no whole number, are 400 `bad-request`.
+A member reads it only of an agent they reach, and any other task is 404 `not-found` to them, as is an id no
+record launched. Lines that cannot be reached are 404 `no-output`, and a task that is no subagent 404 `no-lines`.
 
 ### log-lines
 
@@ -1437,10 +1622,11 @@ It reads what only agency's server process holds, for a caller outside it.
 |---|---|---|
 | PUT | `/supply-choices/{agentName}` | Keep the supply a run was chosen. |
 
-A run's launch reads the source its send was chosen from this server's memory. A job pipeline in a process of its
-own tells each choice here before the send goes out, under the job's checkout and under `job:<id>`: the body is
-the choice whole, `source.kind` being `deployment`, `personal`, `owned` or `organisation` with its `unit` and
-`reservation`. It is answered 204.
+A run's launch reads the source its send was chosen from this server's memory, which a restart of this server
+takes with it. A job pipeline in a process of its own tells each choice here once the job's seat is given and
+before the send goes out, under the job's checkout and under `job:<id>`, so the choice stands here whenever a
+launch reads it: the body is the choice whole, `source.kind` being `deployment`, `personal`, `owned` or
+`organisation` with its `unit` and `reservation`. It is answered 204.
 
 ### run waits
 
@@ -1453,8 +1639,24 @@ here, every run something waits for in one answer. An item of `items` names its 
 its program rests on its own background work, `command` where its run waits on shell commands alone, else null,
 beside `parked` and `inCommand` for each of the two; `restingSince`, when the present rest began; `answer`, the
 question of its own the send was last seen waiting on and from when; `rests`, the shell commands it rests on;
-`logs`, what was last read of each of those commands' logs, by task; and `commandRun`, the shell commands its
-send stands in, `since` when the oldest of them was made and `commands`, each `command`, `description` and `at`.
+`logs`, what was last read of each of those commands' logs, by task; `commandRun`, the shell commands its send
+stands in, `since` when the oldest of them was made and `commands`, each `command`, `description` and `at`; and
+`background`, every shell the send has left running in the background, at rest or at work, shaped as `rests` and
+kept until the shell's end notice or the send's end. A run with only `background` is listed, its `holding` null.
+
+### kept runs
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/kept-runs` | The shells jobs left running past their ends. |
+
+A job's send that ends with shells still running keeps them (`docs/run-groups.md`, 「A job's background work
+kept past its end」), and whoever hands the job's work on reads them here, `run` naming one run's alone. An item of
+`items` names its `run`, `job` and `task`; the `command` and its `description`; `backgroundedAt` and `keptAt`;
+`pid`, the first of its recorded processes; `running`, whether any of them still runs; `output`, the file the
+task's output goes to; and `log`, the command's log where one was found. The longest kept stands first. An item
+is gone once the sweep has found none of its processes running. The words a handoff tells a kept shell with are
+`policy/job-handoff.toml`'s `kept`, `kept_run` and `kept_log`.
 
 ### tool calls
 
@@ -1528,7 +1730,8 @@ agent it is let in on, null until it is.
 An ask may name `agent`, the one agent of the role it is to be let in on, refused 422 where the role holds no
 such agent switched on; `account`, the account it belongs to in place of its supervisor's, named by the control
 token's holder alone and refused 403 otherwise; and `effort`, the effort of the road it fixes in place of the
-role order's, an empty text for none, refused 400 where the ask fixes no road.
+role order's, an empty text for none, refused 400 where the ask fixes no road. `underWay` true says the work is
+already under way, so no agent's peak hours hold it back (`docs/peak-hours.md`, 「An agent that rests at peak」).
 
 `POST /slot-judgements` takes the body of an ask and answers `{ "waits": <bool> }`, whether a request asked so
 would wait at its first ask, behind every request in the line, as the line judges it now. It writes nothing.
@@ -1617,6 +1820,9 @@ node's link keeps of that checkout instead.
 | GET | `/providers/{providerName}` | One provider. |
 | PATCH | `/providers/{providerName}` | Throw the owner's switch on a provider, or set the workspace its requests are spent in where it takes one (`docs/provider-presence.md`, 「A provider's workspace」); change the fields of a custom provider's form the body names; thrown off while a run goes out on it, the answer names `runningWork` `run-to-end` (`docs/change-branches.md`). |
 | DELETE | `/providers/{providerName}` | Remove a custom provider; a built-in one is refused. |
+| POST | `/peak-hours` | Add a window of the platform's peak hours (`docs/peak-hours.md`). |
+| PUT | `/peak-hours/{id}` | Write a window anew. |
+| DELETE | `/peak-hours/{id}` | Remove a window. |
 | GET | `/models` | The registered models the caller reaches. |
 | POST | `/models` | Register a model. |
 | GET | `/models/{modelKey}` | One registered model the caller reaches, and its health. |
@@ -1654,9 +1860,10 @@ false for every road that hands what it reads to an outside service (`docs/super
 session allowed files」). A consumer judging where a session's reading goes reads it, never `registered` or
 `gateway` in its place, since a provider may be neither and still not the owner's own.
 `takesAdvisor` says a road of it may name an advisor, the provider's own answer (`docs/provider-order.md`, 「The
-advisor」): true for Claude Code on its own logins, false for every provider carried through the gateway; and
-`advisorWords` the family words such a road may name its advisor by beside a model of the provider's own, empty
-where it takes none. A provider that cannot answer now says why twice over (`docs/provider-presence.md`): `reason`, the English sentence, and
+advisor」): true for Claude Code on its own logins and for the Anthropic API, false for every other provider
+carried through the gateway; and `advisorWords` the family words such a road may name its advisor by beside a
+model of the provider's own, empty where it takes none. `takesSubagentModel` and `subagentModelWords` answer the same for an agent's road's subagent
+model (`docs/provider-order.md`, 「The subagent model」). A provider that cannot answer now says why twice over (`docs/provider-presence.md`): `reason`, the English sentence, and
 `reasonCode`, its kebab-case code, both null on a provider that can answer. Each provider answers
 `foldRatioDefault` as well: the compaction threshold a supervisor or an agent whose road is on it is given
 where its add names none — the provider's own declaration, the general share `policy/resident-run.toml` names (`fold_ratio`) where it declares none (`docs/supervisors.md`,
@@ -1722,6 +1929,14 @@ model the provider lists again, as a change of a model does, and a custom provid
 out on a model it lists answers `runningWork` `run-to-end`.
 `DELETE /providers/{providerName}` answers 204 for a custom provider, refused 400 likewise, 409 `built-in` for a built-in
 provider and 404 for a name no provider holds.
+
+Every provider answers `peakHours`, the platform's windows of peak hours that are for it (`docs/peak-hours.md`), each
+`id`, `providers` (the names it is for, or null for every provider), `days`, `starts`, `ends`, `timezone`, and
+`startsAt` and `endsAt`, the occurrence running or to come in epoch seconds. `POST /peak-hours` takes `providers`,
+`days`, `starts`, `ends` and `timezone` and answers 201 with the window, `PUT` takes the same whole and answers 200
+with it, and `DELETE` answers 204. A field that does not read is 400 with its `field`, `providers` among them where it
+is missing, empty or names no provider; a window that is not the platform's is 404; and the three are the
+administrator's and the deployment's own: a member's call is refused 403 `forbidden`.
 
 `GET /provider-models/{providerName}` answers `provider`, `models` and `staleReadAt`, the moment of a stale
 read in epoch seconds or null, with the models an order's entry may name on that provider
@@ -1802,10 +2017,13 @@ the command that makes that token, null for an account that has none, `nodeToken
 for the work nodes ends in epoch seconds, null where none is held, its rest and its own `session`,
 `week` and `balance`, the same the accounts list answers (「accounts, rest and usage」), and `roads`, how many roads
 of supervisors and agents name it. Its change takes the account actions `add-account`, `update-account`,
-`remove-account` and `set-account-enabled` (`docs/cache-fallback.md`, 「A provider that holds logins」), an
+`remove-account` and `set-account-enabled` (`docs/cache-fallback.md`, 「A provider that holds logins」), a
+unit's account among them for the administrator and the deployment's own call alone, an
 `api-key` account's `workspace` among the fields the first two take; `add-account` takes `provider`, the
 provider whose logins the account is one of, Claude Code's where it names none, and is refused where that
 provider holds no logins or does not take the credential's kind; `add-account` adds a person's account to them,
+a person's `api-key` account naming neither `name` nor `path` taking its secret's name, from `-2` on where one of
+theirs holds it, and a configuration home of its own under the data root,
 the deployment's own hand naming its owner with `owner`, a person's id, or `unit`, and is refused 422 `owner-needed`
 where it names neither (`docs/supply.md`, 「Who owns a login」); `remove-account` is refused 409 `account-in-use`
 while a road names the account, naming the rows. No order of accounts and no choice of one is any part of it.
@@ -1878,7 +2096,7 @@ notice that holds nothing is withdrawn.
   `agency/route:github`; else 403 `forbidden`, and 503 `access-unchecked` where the account service does not answer.
 - **What it does after:** an open pull request on a repository agency holds is filed once as a review item in the job service,
   in the unattended lane only where its author is the repository's `OWNER` or a `MEMBER` and its head stands in
-  the same repository, and otherwise as a draft that waits for the owner's approval and is never merged by the
+  the same repository, and otherwise as a draft that waits for approval and is never merged by the
   review; a push is told on that item; a merge opens the held items labelled with the same pull request, and a close is
   told on them.
 
@@ -1921,7 +2139,7 @@ notice that holds nothing is withdrawn.
 | GET | `/usage` | Usage by model, checkout, repository, holder, room, round, account or supply source over a span, with session contexts. |
 | GET | `/personal-supply` | A person's own gateway keys, or each person's roads for the administrator. |
 | POST | `/personal-supply` | Add a key of the signed-in person's for a gateway road. |
-| PATCH | `/personal-supply/{supplyId}` | Change one of the person's keys: its place or its switch. |
+| PATCH | `/personal-supply/{supplyId}` | Change one of the person's keys: its place, its secret or its switch. |
 | DELETE | `/personal-supply/{supplyId}` | Remove one of the person's keys. |
 | GET | `/usage-sources` | The signed-in person's own usage sources with their last readings. |
 | POST | `/usage-sources` | Add a usage source of the signed-in person's. |
@@ -1933,7 +2151,7 @@ notice that holds nothing is withdrawn.
 | DELETE | `/personal-models/{name}` | Remove one of the person's local AIs. |
 | GET | `/organisation-supply/{unit}` | An organisation unit's own keys and Claude accounts, and whether its supply stands open. |
 | POST | `/organisation-supply/{unit}` | Add a key of the unit's for a gateway road, or an Anthropic API key. |
-| PATCH | `/organisation-supply/{unit}/{supplyId}` | Turn one of the unit's keys or accounts on or off. |
+| PATCH | `/organisation-supply/{unit}/{supplyId}` | Turn one of the unit's keys or accounts on or off, or rename an account. |
 | DELETE | `/organisation-supply/{unit}/{supplyId}` | Remove one of the unit's keys or accounts. |
 | GET | `/credentials` | Every account and gateway key the caller's rows, or a unit's declarations, may name on a road. |
 | GET | `/supply-sources` | The supply sources the order the signed-in person's runs walk holds. |
@@ -2051,7 +2269,8 @@ takes `road` and `secret`, one plain file name in the person's secret space (`do
 the key, last of that person's keys of the road; a key the person already holds for the road is refused 409
 `conflict`, a road no gateway member serves 422 `unknown-road`,
 a secret that is not one plain name 400 with `field`, and a call naming no person 403 `forbidden`. `PATCH`
-takes `place` or `enabled`; turning a refused key on clears `refusedAt`. `DELETE` answers 204. A key of another
+takes any of `place`, `secret` and `enabled`; a `secret` is held to `POST`'s name rule and duplicate refusal, and
+turning a refused key on or giving it another secret clears `refusedAt`. `DELETE` answers 204. A key of another
 person is 404 `unknown-supply`.
 
 **Usage sources** (`docs/usage-sources.md`) are a person's own addresses answering usage figures, the
@@ -2074,8 +2293,8 @@ takes `road` and `secret`, one plain file name in the unit's `units/<unit>/` spa
 last of the unit's keys of that road, `claude-code` an `api-key` Claude account of the unit's with a
 configuration home of its own under the data root; it answers 201 with the item, and is refused 409
 `organisation-supply-closed` while the unit's supply stands closed, 409 `conflict` for a secret the unit holds
-already as a key of the road, and 422 `unknown-road` as a person's is. `PATCH` takes `enabled` and answers the
-page; turning a refused key on clears `refusedAt`. `DELETE` answers 204. An item of no such unit's is 404
+already as a key of the road, and 422 `unknown-road` as a person's is. `PATCH` takes `enabled`, an account's
+`name`, or both, and answers the page, refused 400 with `field` `name` for a name given to a gateway key; turning a refused key on clears `refusedAt`. `DELETE` answers 204. An item of no such unit's is 404
 `unknown-supply`. `GET /supply-sources` answers a person's call `personal`, `organisation`,
 `organisationSupply`, `personalOnly`, `ownSupply`, `localAi` (`docs/supply.md`, 「The sources a run walks」) and
 `providers`, every provider the build carries as the person's chain and the owner's switch leave it — each
@@ -2189,6 +2408,7 @@ new login the same way where it names neither, a name another account here holds
   and calls these routes in its cascade. Agency removes what is keyed to the number it is handed.
 - **A count changes nothing** and answers `{"counts": {<kind>: <n>}}`, exactly what the removal would take now; the
   removal answers `{"removed": {<kind>: <n>}}`. Every kind is present in both, 0 where there is none.
+- **An account's own rest hours** (`docs/peak-hours.md`) go with its removal under no kind.
 - **An account's kinds:**
   - `supervisors`: the supervisors filed under the account, each removed as `DELETE /supervisors/{supervisorName}`
     removes one with every room read as shared and its brain kept, since the brain's own removal takes it: its
@@ -2242,7 +2462,7 @@ new login the same way where it names neither, a name another account here holds
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/settings` | Agency's own switches: the research supervisor, the downgrade return, the DeepSeek top-up's card and login, the deploy queue's flush minutes, and the queue notices' spans and sizes. |
+| GET | `/settings` | Agency's own switches: the research supervisor, the downgrade return, the DeepSeek top-up's card and login, the deploy queue's flush minutes, the queue notices' spans and sizes, and the subagent cap. |
 | PATCH | `/settings` | Change agency's switches. |
 
 - **These switches are agency's own settings rows**, read and written here; the read and the write ask
@@ -2274,6 +2494,10 @@ new login the same way where it names neither, a name another account here holds
   stands at the platform alone. It is the owner's to change at any time, with no code change and no
   deployment, and the next read of the flush's clock takes it. `PATCH /settings` takes a positive whole
   number, or null to return to the policy's; anything else is refused 400 with `field`.
+- **`maxSubagents`** is how many subagents a session may run at once, the settings row `max_subagents`, the
+  policy's three where no row says one. It is the owner's to change at any time with no deployment; a job's
+  program takes it from the next send whose place is written (`docs/launch-lines.md`). `PATCH /settings` takes a
+  positive whole number, or null to return to the policy's; anything else is refused 400 with `field`.
 - **The queue notices' spans and sizes** (`docs/agent-control.md`, 「An item's change is told to its orderer」)
   stand at the platform alone, each a settings row of its own name in snake case, read from the store at each use,
   so a change holds from the next notice with no restart and no deployment. The read answers each as it is in
@@ -2285,8 +2509,9 @@ new login the same way where it names neither, a name another account here holds
   - `noticeOweGraceSeconds`: how long after a job's end, a check of its review coming due or its wait beginning the
     sender waits before it owes a notice not owed yet, two minutes by default; its least is one second past the
     receiver's answer wait.
-  - `waitRetellSeconds` and `waitRaiseSeconds`: how long a waiting job waits before it is told again, fifteen
-    minutes by default, and before the owner is told as well, an hour by default.
+  - `waitRetellSeconds` and `waitRaiseSeconds`: how long a waiting job waits before it is first told, fifteen
+    minutes by default (it is told again at twice, four times and eight times that, then every two hours), and
+    before the owner is told as well, an hour by default.
   - `reviewRetellSeconds`, `reviewRaiseSeconds` and `reviewParkSeconds`: how long a job stands under review with
     no send running before its orderer is told again, ten minutes by default; before the owner's room is told as
     well, thirty minutes by default; and before it gives its checkout and its agent's seat up, an hour by
@@ -2684,7 +2909,7 @@ where the shell stands in an agent's program, else the owner.
 |---|---|---|
 | GET | `/catalogue/{ownerAccount}` | The apps of the account's company's catalogue the account sees, what each lets it do, its notices and its share ceiling; `company` names the company for the administrator. |
 | GET | `/catalogue/{ownerAccount}/apps/{appId}/source` | The newest version's source, checked against its hash, for a reader who sees the app; `version` names another. |
-| POST | `/catalogue/{ownerAccount}/apps` | Share one of the account's items: `name`, `targets`, `kind` and `language`. |
+| POST | `/catalogue/{ownerAccount}/apps` | Share a plugin of the account's items: `name`, `parts` (each `kind` and `name`), `targets`, `language` and `listing`; with no `parts`, the one item of `name` and `kind`. |
 | POST | `/catalogue/{ownerAccount}/apps/{appId}/install` | Install the app's newest version for the account. |
 | POST | `/catalogue/{ownerAccount}/apps/{appId}/update` | Move the account's copy onto the newest version, confirming what it asks for. |
 | DELETE | `/catalogue/{ownerAccount}/apps/{appId}/install` | Drop the account's copy. |
@@ -2694,10 +2919,15 @@ where the shell stands in an agent's program, else the owner.
 | POST | `/catalogue/{ownerAccount}/apps/{appId}/withdraw` | Withdraw the app, for its owner or maker. |
 | POST | `/catalogue/{ownerAccount}/apps/{appId}/approve` | Approve a version, `version`, for a head of the maker's home unit. |
 | POST | `/catalogue/{ownerAccount}/apps/{appId}/promote` | Ask for the app to be made a platform app, with a `note`. |
-| POST | `/catalogue/{ownerAccount}/apps/{appId}/text` | Set one locale's text, `locale`, `title` and `description`, or clear it with both null, for the maker or the owner. |
+| POST | `/catalogue/{ownerAccount}/apps/{appId}/listing` | Set the plugin's listing, with no new version, for its owner: `language`, `title`, `description`, `details`, `category`, `icon`, `links` and `developer`; a key left out stays, `null` takes away. |
+| POST | `/catalogue/{ownerAccount}/apps/{appId}/text` | Set one locale's text, `locale`, `title` and `description`, or clear it with both null, for the owner. |
 | POST | `/catalogue/{ownerAccount}/apps/{appId}/translate` | Fill each locale holding no text by the translator role, for the maker, the owner or a head of the maker's home unit. |
 | POST | `/catalogue/{ownerAccount}/github/preview` | Read an item of a GitHub repository and show it, keeping nothing: its kind, name, texts, publisher, icon, categories, what it contributes and asks for, the commit it would pin to, its README. |
 | POST | `/catalogue/{ownerAccount}/github/install` | Install an item of a GitHub repository: shared into the company's catalogue aimed at the account alone, offered at its home unit, installed, pinned to its commit and reviewed. |
+| GET | `/catalogue/{ownerAccount}/registries` | The outside skill registries attached for the account: `items`, each `id`, `title` and `site`. |
+| GET | `/catalogue/{ownerAccount}/registries/{registry}/search` | A registry's skills for `q`, or its most downloaded ones for none, a page at a time by `cursor`. |
+| POST | `/catalogue/{ownerAccount}/registries/{registry}/preview` | Read a registry's skill, `publisher`, `slug` and optionally `version`, and show it with the source hash and the registry's verdict, keeping nothing. |
+| POST | `/catalogue/{ownerAccount}/registries/{registry}/install` | Install a registry's skill at the `publisher`, `version` and `sourceHash` shown, once it passes the gates; the answer waits out the review. |
 | POST | `/catalogue/{ownerAccount}/builtins/{name}` | Switch a built-in extension off or on: for the account itself, or for a unit it heads with `unit`. |
 | POST | `/catalogue/{ownerAccount}/seen` | Keep that the account has looked at what was shared with it. |
 | GET | `/catalogue-promotions` | Every company's requests to make an app a platform app, for the administrator. |
@@ -2732,13 +2962,18 @@ where the shell stands in an agent's program, else the owner.
   (`required`, `approved`), `installs` (how many), `withdrawn`, `promotion`, `installed` (the account's copy,
   `version` and `how`, or null), `origin` (where the store installed the entry from a GitHub repository: `repository`,
   `gitRef`, the `commit` it is pinned to, the `upstream` commit the store last saw, and whether that makes an update
-  `waiting`; null for an item a person shared), `updateWaiting` (a newer version stands), `permissionsGrown` (it asks
+  `waiting`; null for an item a person shared), `registryOrigin` (where the store installed the entry from an outside registry: `registry`, `publisher`, `slug`, the `version` and `sourceHash` it is pinned to, the registry's `verdict`, the `upstream` version the store last saw, and whether that makes an update `waiting`; null otherwise), `updateWaiting` (a newer version stands), `permissionsGrown` (it asks
   for more than the copy's), and `may`, what the account may do with it — `install`, `update`, `uninstall`, `clone`, `withdraw`,
   `approve`, `promote`, `text` (set a locale's text), `translate` (fill the other languages), `recall` and `turnOn`, the last two the units it heads on the account's path, or `platform`
   for the administrator, and `turnOnOwn` (whether the account switches it off and on for itself, which a built-in
   answers true and a shared item false); `notices`, each `kind` (`shared`, `update` or `approval`), `app` and `at`, an
   update told both for a shared version whose asks grew and for an installed repository the store has seen move past
   its pinned commit; and `seenAt`.
+- **A registry** is read and installed as `docs/person-nodes.md`, 「Installing from a registry」 tells; one that is
+  not attached for the account is 403 `forbidden`, one the build carries no adapter for 404 `not-found`, and a
+  registry refusing more calls 429 `rate-limited`. A `malicious` verdict or a review that refuses is 403
+  `forbidden`; a file off its hash, past the bounds or not text, a source hash that differs from the one shown,
+  and a review that does not come back are 400.
 - **A GitHub install** names the `url` and, where the item gives none, the `language` its plain text is written in.
   The preview answers `repository`, `gitRef`, `commit`, `fileCount`, `readme`, `kind`, `name`, `title`, `description`,
   `language`, `permissions`, `memories` and `extension`, the texts standing as the item writes them — one string, or
@@ -2790,6 +3025,26 @@ where the shell stands in an agent's program, else the owner.
   size are 400; saving over an installed copy is 409 `name-taken`, and removing one is 409 `installed-copy`, since a
   copy is dropped through the catalogue; a person whose chain does not let them make personal apps is 403
   `personal-apps-withheld`; a skill the account holds none of is 404 `not-found`.
+
+### platform items
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/platform-items` | Every app, tool and skill the platform holds, each with `kind`, `name`, its texts, `app`, `source`, `maker`, `repository`, `plugin`, `holds`, `system`, `users`, the roles, supervisors and agents the caller reaches that use it, and `supervisors`; narrowed as the other lists are by `ownerAccount`, `unit`, `unitSubtree` and `platform`; 503 `tool-host-unread` where the tool host or a record of it does not read, and `apps-unread` where the apps off for a holder's account could not be asked. |
+
+- **The items are the same however the call is narrowed;** the narrowing picks the users. The skills and MCP
+  servers of one account's own stand beside them where `ownerAccount` names it, or else for the signed-in person
+  on a call narrowed to no unit and not to the platform.
+- **An app** is a built-in extension: `plugin` is its marketplace id and `holds` the skills and MCP servers it
+  names. **A skill** stands once however many places carry it.
+- **A holder uses a tool** where its record would be shown it: the line's namespaces, its capabilities or one of
+  the entry's bundle forms, and the app neither held off nor off for its account. An agent stands as a user only
+  where its role does not. A role an account owns is no user.
+- **`supervisors`** is judged over every supervisor, by capabilities alone: `all` where one of anyone's has the
+  item, `administrator` where the administrator's alone have it, null where none has.
+- **A list narrowed to `unit`** tells the agents filed under the unit; a supervisor and an account's own agent are
+  filed under no unit. `platform=true` tells the holders filed under no account and no unit.
+- **A built-in extension's skill has no users of its own:** agency hands it to no holder.
 
 ### attachments
 
@@ -2852,6 +3107,7 @@ naming anything else, or a value that does not read as its filter's kind, is ref
   `loop` for a job stopped for making the same call again and again (`docs/agent-control.md`, 「A call made again
   and again is told in the send」); none where its sends ended as they should. The job's end tells it to the
   orderer in a line of its own.
+- **A job names the supervisor that ordered it** as `orderedBy`; none where none did.
 - **A job names the job it took up again** as `resumedFrom`, the id of the job a launch with `resume` went on
   from (「A supervisor resumes a stopped job」 below); none for a job launched from its first
   stage.
@@ -2959,20 +3215,25 @@ naming anything else, or a value that does not read as its filter's kind, is ref
   run it works in, `liveChecks`, the checks owed once the change is live, each a sentence, at most
   `live_checks_most` of at most `live_check_chars` characters (`policy/job-review.toml`), and `parts`, the parts
   the investigation divides the work into, each a sentence, at most `parts_most` of at most `part_chars`
-  characters, and `blocked`, a verification's word that no change to the code makes the work pass, naming what
-  stands in its way, given with no check and no part and never empty, else 400 `bad-request`.
+  characters, `partRepositories`, the repository each part is meant for in the order of `parts`, empty or as many as
+  `parts` and each one a repository agency knows, else 400 `bad-request`, and `blocked`, the word that work is left which only the supervisor can unblock, naming what blocks
+  it and the answer needed, given with no check and no part and never empty, else 400 `bad-request`, and `didPart`, the number counted from 1 of the part the send carried out, which a send handed one part of several must name, else 409 `not-this-part`, and a send handed none must not, else 409 `no-part` (`docs/job-review.md`, 「Parts」).
   - **Who may say it:** the control token's holder or a unit's key the door takes, for any running job, or the job's own program by its session
     token: a record whose holder is not the checkout the job runs in is refused 403 `not-this-job`, and a run no
-    starting or running job works in 404 `no-job`.
+    starting or running job works in 404 `no-job`. The run's owner must edit the job's holder, or the agent its
+    send works on where the holder is no longer registered (`docs/account-isolation.md`, 「Relations」).
   - **What it keeps:** where each checkout the job holds stands, beside the checks, for the send's end to take; a
-    checkout holding files no commit took refuses it 409 `uncommitted`, naming them, and a check named in the
+    checkout holding files no commit took refuses it 409 `uncommitted`, naming them, a work check that fails
+    refuses it 409 `checks-failed` with the words of each failed check and one whose main or record cannot be read
+    503 `checks-unread` (`docs/job-review.md`, 「The worker's word that the work is done」), and a check named in the
     close's send 422 `close-names-no-check`. The checks go under the words wherever they are told to the orderer;
-    where the stage ran on unexamined, they are kept on the job, each stage's latest whole word standing, and
-    ride its final report (`docs/job-review.md`, 「A stage that is not examined runs on」). The parts are the
+    where the stage ran on unexamined or agency's own review passed the words, they are kept on the job, each
+    stage's latest whole word standing, ride its final report and are named on its end's order
+    (`docs/job-review.md`, 「A stage that is not examined runs on」). The parts are the
     investigation's alone: a word naming them at any other stage is refused 409 `not-investigation`, and an
-    empty part or a part named twice 400 `bad-request`. `blocked` is the verification's alone, refused at any
-    other stage 409 `not-verification`; the send's end then hands the work to the orderer at once instead of back
-    to its implementation (`docs/job-review.md`, 「Stages」).
+    empty part or a part named twice 400 `bad-request`. `blocked` is taken at every stage, a part's with
+    no `didPart`; the send's end then puts a question to the supervisor, and the job waits for the answer
+    (`docs/job-review.md`, 「Stages」 and 「The owner's word」).
     It answers 201 with `jobId`, `heads`, each checkout's repository and commit, `liveChecks` and `parts`. On the
     verification stage the word is the verifier's ruling that the result passes; leaving it unsaid fails the stage
     and hands the implementation of that part the work again (`docs/job-review.md`, 「Stages」 and 「Parts」).
@@ -3019,7 +3280,8 @@ service.
 - **The room and the messages a filing or a rewrite speaks of are read off the calling program's own run record.**
   `POST /item-filings` and `POST /item-rewrites` each take, beside the `agentName`, a `room` and `messages`: the room
   whose words asked for the item and the numbers of the messages it answers, which the calling tool reads off the
-  run standing in the place its program stands in. A room's own program and the supervisor's main program each
+  run standing in the place its program stands in, from the messages the run holds, those it started on and those
+  pushed into it since, and of those only the ones the model names in `answering`. A room's own program and the supervisor's main program each
   stand in a place of their own (`docs/supervisors.md`, 「A room with a program of its own」), so what one files
   speaks of its own room, and a run that answers no room carries neither. The stops, moves and reviews and a
   `POST /jobs` with `resume` ask nothing of what the program is handling now.
@@ -3129,8 +3391,9 @@ service.
   `agentName` its harness plugin was started for; exactly one of `jobId` and `itemId`, the item whose `starting`,
   `running` or `reviewing` job it moves; `stage`, a key of the job's plan (`investigation`, `implementation` or
   `verification`), the stage under way where left out; and exactly one of `agent`, a key or label of an agent, and
-  `model`. Nothing happens by itself: no failure of a seat, wait
-  or road moves a stage.
+  `model`. No failure of a seat, wait
+  or road moves a stage; a seat that is gone, an agent deleted or switched off, does (`docs/job-review.md`,
+  「A stage moved to another seat」).
   - an item with no live job is 404 `no-job`, a job already ended 409, and a job that kept no stage seats from its
     launch, or whose kept seats cannot be read, 409 `no-seats`;
   - a job whose branches are running (`docs/job-review.md`, 「Stages」) is 409 `branches-under-way` until they join;
@@ -3165,16 +3428,20 @@ service.
   - the launch is the same as any other, but its seat is the one the item's labels name now for the stage the
     job taken up stood at (the verification for one past it), so changing `agent-<stage>` or `model-<stage>` before the call moves the stage to
     another seat; the job's `resumedFrom` is that job's id and its review opens at that stage with the plan,
-    the parts, the finding and the live checks that job kept (`docs/job-review.md`, 「A stopped job resumed」).
+    the parts, the finding and the live checks that job kept; the stage's first send is given, under the words
+    that it goes on, the sendings back the jobs it is resumed from left unmended — none to the stage the
+    verifier rules on (`docs/job-review.md`, 「A stopped job resumed」).
   The answer is the new job's, 201.
 
 - **A supervisor examines a job's report,** `POST /job-reviews` (`docs/job-review.md`). A job's send that
   ends answered does not end the job: its report is written onto the item's review in the job service, and where
   its stage is examined by the orderer the job stands `reviewing` and its orderer is told the check due now
-  (`job-review`). Where the stage's step is not examined, its send ended with the mark that stage is asked for,
+  (`job-review`); with `ordererExamines` off agency examines the report itself (`docs/job-review.md`,
+  「The checks」). Where the stage's step is not examined, its send ended with the mark that stage is asked for,
   and what its checkouts hold is that step's own committed work, no check comes due: the report stands on the
   record with no verdict beside it, the stage's task is `done`, and the next stage's send goes out in a new session
-  of its own, with nothing told to the orderer (`docs/job-review.md`, 「A stage that is not examined runs on」). The
+  of its own, or in the session of the part before it for a part directly after another, with nothing told to the
+  orderer (`docs/job-review.md`, 「A stage that is not examined runs on」). The
   investigation and the implementation name no examiner, so a coder's report runs on to the verification with its
   own words and the change's diff beside it, and the orderer reads no report of the work's stages. The
   verification stage is ruled on by the verifier itself: a pass hands the close over, and a fail sends the
@@ -3235,14 +3502,20 @@ service.
   writes the final report and moves the item to `done`, which ends the lease (the job service's 「States and
   moves」), or, where the item is not to close, gives that lease back itself, and the next renewal finds it
   gone and stops. A lease the job service no longer holds is not taken again for an ended job. An item the
-  lease pass still finds leased at the pass after the one that first found its job ended is owed to its
-  orderer once for that lease and kept until the lease ends (`job-awaits-close`), unless its commit waits for
-  its repository's batch deployment, which the notice of that commit tells instead.
-- **An item whose commit waits to go live stays leased until it is live.** Where the job's close handed a commit
+  lease pass still finds leased `close_wait_seconds` (`policy/job-notices.toml`) after the pass that first found its job
+  ended is owed to its orderer once for that lease and kept until the lease ends (`job-awaits-close`); while its
+  commit waits for its repository's batch deployment, which the notice of that commit tells instead, the span is
+  counted afresh, so it runs from the moment the commit goes live.
+- **An item whose commit waits to go live stays leased while it waits.** Where the job's close handed a commit
   over, the item's labels say so (the job service's `docs/cli.md`, 「`bmo-job job close`」), and the requester
   does not move it to `done` at the job's end: it puts the commit live, and closes the item once the deployment
-  ended live. A deployment that fails closes nothing and files nothing: the requester writes what failed onto
-  the item and launches the same item again on the lease that stands, as the same worker and role.
+  ended live. A deployment that fails closes nothing and files nothing. Where a run that carried the commit ended
+  without going live, the next lease pass gives the lease back and writes `deploy-failed` under the item's
+  `wait-reason` label, so the item is open again and a free seat then asks about it as about any other open item
+  (`docs/agent-control.md`, 「A free seat asks for the top item of its place」); its record of closes keeps the waiting
+  entry. A run carried the commit where it is the repository's last one and was made at that commit or at one
+  holding it; a run refused or not ended yet, a progress record that cannot be read and a repository with no
+  checkout on this machine count as no failure.
 - **A job's end takes back the merge permission it left unused.** Before its lease is kept or given back, the end
   reads the item's record of closes and moves every entry still `open` or `testing` out of it with one `POST
   /items/{itemId}/closes` per entry, under agency's ordinary job-service caller; an entry waiting for its batch
@@ -3254,8 +3527,9 @@ service.
 - **A job's end tells its item why it waits.** As the end is written, the reason is kept on the item under
   its `wait-reason` label, at this moment, on either road the end takes: `close-wait` where the job ended and
   the item is not closed, its close ending it, and `job-stopped` where the job ended any other way and the
-  item went back to the queue for a rerun. The console keeps `hold-released` under the same label when it
-  takes an item off its hold. `GET /item-states` answers it as the `waitReason` of an item in the queue with
+  item went back to the queue for a rerun. The lease pass keeps `deploy-failed` there as it gives back the lease
+  of an item whose deployment failed (above), and the console keeps `hold-released` when it takes an item off its
+  hold. `GET /item-states` answers it as the `waitReason` of an item in the queue with
   no job of it under way, deriving the same reason of the item's last ended job where no label stands
   (「item states」 above).
 - **A job's end reaches the room.** A job's answered send ends it only once its review has taken the
@@ -3267,7 +3541,8 @@ service.
   still stands on the item, which the close ends. The report goes whole only where no review
   examined it — a job stopped, failed or blocked; a job that ended `ended`, whose report its review
   passed and so told the orderer already, has its order name that report and the item it stands on
-  instead (`docs/job-review.md`, 「The job's end」). Agency owes it in its outbox until the receiver
+  instead, and the checks owed once its change is live where the job keeps any (`docs/job-review.md`,
+  「The job's end」). Agency owes it in its outbox until the receiver
   takes it, and owes the end of a job whose notice a restart of agency cut off once the policy's
   grace has passed (`docs/agent-control.md`, 「An item's change is told to its orderer」); the
   receiver keeps the instruction until a send takes it, so a chat session being replaced when the
@@ -3275,11 +3550,12 @@ service.
   in that room, as its own manual says, the report itself staying whole on the item. The orderer is
   the item's room, else its parent's up the chain it was raised from, read from the job service
   (`docs/agent-control.md`, 「An item's change is told to its orderer」); where the job service cannot
-  be read or the chain finds no room, the job's own `roomId` from the launch, which the harness
-  hands over as the item's `scope`; and where none is found, the owner's private room, which is the
-  room the receiver gives an instruction that names none. A job that ends `failed` or `blocked` in a
-  room other than the owner's private room is also queued as an instruction in the owner's private
-  room, under the kind `job-failed:<item>`.
+  be read or the chain finds no room, the job's own `roomId` from the launch, which is the room bound
+  to the item's scope, its `roomId`, else the one the harness hands over as the item's `scope`; and where none is found, the owner's private room, which is the
+  room the receiver gives an instruction that names none. Where the item could not be read, the notice is spoken by
+  the job's `orderedBy`. A job that ends `failed` or `blocked` in a room other than the private room of the account
+  owning the ordering supervisor, and not bound to the item's scope, is also queued as an instruction in that
+  account's private room, under the kind `job-failed:<item>`.
 
 - **A job whose send goes on across agency's restart ends as its send does.** Its send is kept in flight
   while it goes, and the server that starts next picks it up (「sessions」 above): a send whose program's
@@ -3378,29 +3654,36 @@ service.
   supervisor for its jobs, the owner's supervisor for the owner's — stands with both the reference and the brain
   switch on (`docs/supervisors.md`, 「Its settings」), an envelope is handed to the gate's send reading
   (`POST /reference/selected` of the gate) with no room, no situation and `agent` naming that supervisor. The
-  gate picks nothing: what it answers is what attaches to a send with no pick — the org sheet, the sheet of the rows the services of the deployment left standing in that supervisor's
-  brain, and any due or woken rows that brain holds (the gate's `docs/reference-selection.md`, 「What a send is given」) — attached to the prompt under a `## Reference` heading. The instruction's own lines
-  ride in the envelope and choose nothing, so a job with no instruction takes what attaches just as a
-  lineless round does. A job naming no such supervisor, one whose supervisor's switches close the reading, or a
-  gate that answers nothing stands on its own words; beyond what the reading hands at its start, a job's run
-  reads that brain itself through its memory tools.
+  gate picks nothing: what it answers is what attaches to a send with no pick (the gate's
+  `docs/reference-selection.md`, 「What a send is given」). The job takes it, the org sheet and any due or woken
+  rows of that brain among it, under a `## Reference` heading, but never `holders/sheet.md`, the sheet of the rows
+  the services of the deployment left standing in that brain; where nothing else came there is no heading.
+  The instruction's own lines ride in the envelope and choose nothing, so a job with no instruction takes
+  what attaches just as a lineless round does. A job naming no such supervisor, one whose supervisor's
+  switches close the reading, or a gate that answers nothing stands on its own words; beyond what the
+  reading hands at its start, a job's run reads that brain itself through its memory tools.
 - **A job goes out on the road of the agent its item names, or its launch takes for its item's model**
   (`docs/repositories.md`, 「An agent an item names」), let in on that agent alone. The item's `agent`, `model`
-  and `role` labels are read off the item `POST /jobs` is handed, its `labels`. An item naming a model and no
+  and `role` labels are read off the item `POST /jobs` is handed, its `labels`. The run's place is the
+  `queueName` of the item as the job service answers it; the `queueName` the call's `item` carries is used only
+  where there is no job service or it answers that it holds no such item. A launch takes no seat of another
+  place, and one naming neither an agent nor a model whose project queue holds no seat of the role is refused 422
+  `no-seat-in-place` (`docs/role-agents.md`, 「The place a seat belongs to」). An item naming a model and no
   agent takes the first agent by name of its role, switched on, of the holder's account, whose road runs the
   model, and free, chosen in the same transaction that writes the job with every candidate's row held, so two
   launches at once take two different agents; where every candidate is busy it is refused 409 `agent-busy`,
   its sentence naming each candidate and what it carries and the rule, one run at work for each agent, and where none exists 422 `no-candidate`, its
   sentence naming the role, the model and the role's agents with their roads, and the agents on the model the
   launch may not take with why, told to the item's orderer
-  (`item-no-candidate`). An item that names neither an agent nor a model, or names `auto`, refuses the launch
-  422 `agent-unnamed`, the sentence
+  (`item-no-candidate`). An item of the global queue that names neither an agent nor a model, or names `auto`,
+  refuses the launch where no seat of the role is one it may take, 422 `agent-unnamed`, the sentence
   naming the role it would run as and listing that role's agents, each with its road and whether it is free,
   so the supervisor names one and launches again; the `agent` label names the agent by its key, or by its label
   among the seats the launch may take; an agent the agency does not register so refuses it 422
   `unknown-agent`, a label two of those seats read alike 422 `agent-ambiguous`, naming each by its key, one that
   names no road 422 `agent-names-no-road`, and one on a seat the launch may not take
-  422 `seat-refused`, its sentence naming the agent and whose seat it is: the seats a launch may take are the
+  422 `seat-refused`, its sentence naming the agent and whose seat it is, or the other place its seat is of, a
+  key of another place's seat being read as its copy in the run's place: the seats a launch may take are the
   same whether the item names its agent or a model (`docs/role-agents.md`, 「Which agent a run takes」). A refusal writes nothing and leaves
   the assignment held; the item's orderer is told once for that label (`item-unlaunchable`,
   `docs/agent-control.md`, 「An item's change is told to its orderer」), and the mark is let go as a job of the
@@ -3428,7 +3711,8 @@ service.
   holds no slot while it waits for a road (`docs/provider-order.md`, 「Whether a road can answer」): its slot
   is asked as its first send goes out, and once let in it keeps that seat through every later send and its
   review until the job ends (`docs/role-agents.md`, 「Which agent a run takes」). A job's send not let in at its first ask for a slot of its role names that
-  wait as its `heldFor` — the agent it waits for, where its item names one, else its role — until it is let
+  wait as its `heldFor` — the role, the agent it asks for and that agent's `Job#` where another job holds it, else the
+  role's slot — until it is let
   in, so a job with a `heldFor` — still `starting`, or `running` toward a send its review asked for — waits for its send and works on nothing meanwhile. The slot of a job whose item named an agent belongs to that agent's
   account and asks that agent alone (`docs/role-slots.md`, 「Accounts」); where that agent has left the register,
   stands under another role, or moved to an account the ask cannot belong to, the line can never open the seat
@@ -3436,8 +3720,8 @@ service.
   waiting in `starting` on an impossible seat. A job's send waiting for its card
   names that wait as its `heldFor` until the
   card is granted (`docs/own-llm.md`, 「An engine the arbiter stands」). A job held so — for a road, for its
-  card — or not let in at its first ask for a slot of its role, is told to its item's orderer once as the
-  wait begins (`job-waiting`).
+  card — or not let in at its first ask for a slot of its role, is told to its item's orderer (`job-waiting`) when
+  `docs/agent-control.md`, 「A job's wait is told as it begins only where no end is in sight」, says.
 - **A job whose send makes no progress is told.** A running job's send that has made no progress for the stall
   span while it still works — no new line of the model's, no output grown with a new line, no processor time
   above the idle share — is told to its item's orderer once a stall through the receiver's `POST
@@ -3482,8 +3766,8 @@ service.
   under the key that names it; and `waits`, each
   thing it stands on. A hold's kind is written by whoever opens the hold, each naming its own: `seat` (the agent
   its item named, else its role, under `seat`, a role's beside `place`, the queue whose seat of it is waited for),
-  `road`, `card` (the card service under `service`), `supply`
-  and `checkout` (the repository under `checkout`); its `since` is the moment the hold was written,
+  `road`, `card` (the card service under `service`), `supply`, `checkout` (the repository under `checkout`) and `room`
+  (a checkout the job borrows that the machine has no room for); its `since` is the moment the hold was written,
   where no wait stood. A review that gave its checkout up waits under a `checkout` hold too while its next send
   takes the checkout again, so a rejected job never reads as a review while it waits for a place. Two more kinds are
   read of what resting holds rather than of a hold: `background-work`, its round resting on the shell
@@ -3496,14 +3780,35 @@ service.
   a workflow) answers no `waits` and the moment this server first read it resting as its `since`. A command is no
   wait until it has stood as long as `command_wait_seconds` (`policy/resting.toml`) asks, and a job whose
   send goes out on the model answers `jobWaiting` null; no other live job does, and none answers a null `since`.
-  `answer` is the one a person owes: the question under `question`, `parked` where the job gave its checkout up
-  while that question waits, and `since` the moment the question was put. `review` is a report standing before
-  its orderer, or a send the review owes of its own: the check under `check` and the supervisor that ordered the
-  item under `orderer`, or, where no check is due, the send owed under `owes` (`close` or `live`); its `since` is
-  the moment the check came due or the send became owed, and `parked` tells whether the job gave its checkout up
-  meanwhile. A job under review waits on its orderer's examination, which its `review` object says with `waits`: `close` where the
-  examination reached the close and the close's send is owed, `live` where a stage that works on the live system
-  waits for its deployment, null at any other moment of the review (`docs/job-review.md`, 「The close's send」).
+  A `seat` wait of a stage says why under `reason` and `said` (below), and carries the question under `question` while
+  that stage's own ask is open. `answer` is the one a person owes: the question under `question`, `parked` where the
+  job gave its checkout up while that question waits, and `since` the moment the question was put. `review` is a
+  report standing before its orderer, or a send the review owes of its own: the check under `check` and the supervisor
+  that ordered the item under `orderer`, or, where no check is due, the send owed under `owes` (`close` or `live`);
+  its `since` is the moment the check came due or the send became owed, and `parked` tells whether the job gave its
+  checkout up meanwhile. A job under review waits on its orderer's examination, which its `review` object says with
+  `waits`: `close` where the examination reached the close and the close's send is owed, `live` where a stage that
+  works on the live system waits for its deployment, null at any other moment of the review (`docs/job-review.md`,
+  「The close's send」).
+- **A wait for a seat or for room says why.** `reason` is one code telling why a stage waiting for its supervisor
+  to give it a seat still waits, and `said` the words that go with it. The code is the first of these that holds:
+  1. `supervisor-answer`, the stage's own ask is open.
+  2. `seat-wait`, the supervisor answered `wait` with a reason; `said` is that reason.
+  3. `launch-refused`, the stage's answer was refused less than `ask_again_seconds` ago.
+  4. `take-failed`, the take's last look could not put the stage's ask.
+  5. `supervisor-answer`, another ask is open under the job's item.
+  6. `no-seat-of-place`, no switched-on seat may take it.
+  7. `could_start`, a seat is ready for it, neither promised to other work nor holding an open ask.
+  8. `agents_asking`, every ready seat holds another ask open.
+  9. `server-concurrency`, the engine of every seat that may take it serves all of its runs at once.
+  10. `agents_peak_resting`, every such seat rests for its peak hours; else `agents_resting`, every one rests.
+  11. `agents_unusable`, a seat that neither rests nor works cannot be used now.
+  12. `agents_busy`, otherwise: the seats are at work, promised, or waiting for their own work to end.
+
+  Where none of these has been read yet, a stage waiting for a seat answers `could_start`, and one still in a busy
+  agent's line answers a null `reason`. `reason` is null as well on a `seat` wait no stage waits under and on every
+  other kind. A `room` wait answers a null `reason` and, under `said`, the refusal with each figure. `said` is null
+  everywhere else.
 - **A job never moves to another road.** A send that fails for its provider's availability — its quota,
   window, balance or credential refused, its last login closing under it, or its road found unable to answer
   as the send ends, a provider that answers it cannot serve now (a 5xx such as a service bench's 503, or a
@@ -3566,7 +3871,7 @@ notices carry it」).
 `code` is the reason as one word, for a screen that has fixed words for it: `supervisor-answer`, an item an open
 ask holds; `launch-refused`, an item whose `start` answer could not be carried out, which keeps its place in the
 order and is asked about again once the span an unanswered ask is told of over has passed; `machine-room-held`, a
-seat held from asking, or an item whose kept answer waits, while the machine has no room for a launch, each reason
+seat held from asking about an item, or an item whose kept answer waits, while the machine has no room for a launch, each reason
 with its figure; `checkout-held`, an item whose kept answer waits for a checkout of its repository to free;
 `start-kept`, an item whose kept answer is being carried out on this very look; `seat-wait`, an item whose `wait`
 answer has not come; `server-concurrency`, a seat or a job held because its engine serves all of its runs at once;
@@ -3641,9 +3946,9 @@ stands behind either:
 | `held` | set aside, nothing of it going |
 | `awaiting-approval` | a draft, waiting on whoever approves it |
 | `closing` | its close is under way: its examination passed and permitted the commit, or the close stands in its checks |
-| `awaiting-deploy` | its commit stands on its repository's main and waits for that repository's batch deployment |
+| `awaiting-deploy` | its commit stands on its repository's main and waits for that repository's batch deployment, no run that carried it having ended without going live |
 | `deploying` | a deployment run carrying that commit is under way |
-| `waiting-seat` | its job waits for the seat it runs on, or for a checkout of a repository its item lends |
+| `waiting-seat` | its job waits for the seat it runs on, for a checkout of a repository its item lends, or for the machine's room to lend one |
 | `waiting-model` | its job waits for the engine its send runs on: a road, the supply that road runs on, its card |
 | `starting` | its job is being launched |
 | `reviewing` | its report stands under its orderer's examination |
@@ -3658,6 +3963,11 @@ an item open forever.
 An item held only until its own change goes live is not `held`: its change's place is said, as it is for every
 other item, since that hold ends with the deployment. Such a hold is the console's own, carried on the item as
 its label `hold-after-deploy`, and agency reads that label and no word of the hold's reason.
+
+Where a run that carried one of an item's waiting commits ended without going live (「assignments and jobs」), and
+no run carrying one is under way, the item is not `awaiting-deploy` and its `hold-after-deploy` label ends no
+hold: a held item is `held` or `stopping`, and an open or leased one reads as its job stands, `waiting` where
+none is going, with `waitingCommits` still listing the commit.
 
 The facts beside the code:
 
@@ -3682,14 +3992,17 @@ The facts beside the code:
   never come, false where it has yet to, and null where the read could not tell, where the kind is unknown, or
   where the seat whose own ask carried the wait could not be read. Whether a part has come is judged by the take's
   own rule and no other (`docs/agent-control.md`, 「A seat asks for an item and is answered」), so a screen never
-  reads the difference out of `named` again. A consumer words a wait off these parts and of the orderer's own
+  reads the difference out of `named` again. Where a job of the item waits for a seat and its stage's `wait` answer
+  carries a reason, that reason, its conditions and the seat asked are what `wait` answers, ahead of the labels, judged
+  from the moment the answer was given. A consumer words a wait off these parts and of the orderer's own
   words, and never of the item's labels;
 - `waitReason`, the reason an item in the queue with no job of it under way waits, answered beside `waiting`
   alone: one code, each screen having fixed words of its own for it. The code stands on the item under the
   `wait-reason` label, kept there at the moment the event that put the item in the queue happened: the job
   service keeps its own codes at the roads that open an item or end its lease (its docs/api.md, "Its waiting
-  reason"), agency keeps `close-wait` where a job ended and the item is not closed and `job-stopped` where a
-  job ended any other way, and the console keeps `hold-released` at its release. Where no label stands, the
+  reason"), agency keeps `close-wait` where a job ended and the item is not closed, `job-stopped` where a job
+  ended any other way and `deploy-failed` where the lease of an item whose deployment failed was given back, and
+  the console keeps `hold-released` at its release. Where no label stands, the
   reason is derived of the item's last ended job — a reading of the items that stood in the queue before their
   reason was kept, never the guarantee. The label's words are carried unchanged and never rewritten, and the
   fact is null at every other place and where nothing of the item holds a reason;
@@ -3700,9 +4013,10 @@ The facts beside the code:
   program left running; `command`, its send holding nothing open but shell commands, told only once the oldest of
   them has stood as long as `command_wait_seconds` (`policy/resting.toml`) asks, since a short command is a
   step of the work going on and no wait; `answer`, the answer its own question or the owner's word still owes it;
-  `seat`, `road`, `card`, `supply` and `checkout`, the five waits written before a send goes out; and `review`,
+  `seat`, `road`, `card`, `supply`, `checkout` and `room`, the six waits written before a send goes out; and `review`,
   a report before its orderer or a send the review owes (`check`, `orderer` and `owes` stand beside the key
-  of the other kinds). A job that stands under review with no send going out never answers null. The
+  of the other kinds; `reason` and `said` of a `seat` or `room` wait are read as 「assignments and jobs」 says). A job
+  that stands under review with no send going out never answers null. The
   facts of a resting run are read of agency's watches, so a wait held of a place on a node,
   or of a mark no watch of agency's names, is answered with its kind alone and no items;
 - `jobStalled` and `jobLooping`, the two marks of the job of it under way that makes no progress, the same objects
@@ -3748,8 +4062,8 @@ notice to a reader resuming too late (「events」 above), never published as an
   end or the line on evidence its run ended, and when a reservation's seats are raised or given back.
 - **`account.changed`** carries a login's end the watch found (`docs/cache-fallback.md`, 「A login that is about
   to end」): `account`, the account's id, and `name`; `login`, `here` or `node-token`; `stands`, `gone`, `ending`
-  or `missing`; and `leftMs`, or null where nothing says. The same body told by the TypeScript side crosses the
-  stream as `account-login-notice`. The console is its consumer: it notifies the platform administrators and
+  or `missing`; and `leftMs`, or null where nothing says. The console is its consumer:
+  it notifies the platform administrators and
   lists the notice with the command off the account list.
 - **`supervisor-reset.created`** carries a supervisor's reset (`docs/supervisors.md`, 「Starting it afresh」) in
   two shapes: each move of its reset point, `agent` and `point` in epoch milliseconds, so the rooms' owner lets
@@ -3889,10 +4203,11 @@ input, so `bmo` finds it from any directory.
 | `claude batch` | `--model`, `--effort`, `--config-dir`, `--system-file` and `--title`, with the batch on standard input; the run lasts until it ends | the provider's program on this machine |
 | `live-claude` | `--purpose <what it measures and why>`, or `--list` | the store's run ledger |
 | `job borrow` | `<repository> [--wait]`, run inside a job, which names it by `BMO_RUN_NAME`; where the process holds the control token it calls under agency's key with that token behind it (`docs/account-isolation.md`, 「A unit's key」), and otherwise with the job's session token `BMO_MCP_TOKEN`; it is refused where it holds neither; on the port `AGENCY_CONTROL_PORT` names, else the one the data root's `env/agency.env` names (「The control port」); `--wait` asks with `wait` and asks again on each `still-waiting`, printing what it waits for | the service's `POST /borrowings` route (`docs/worker-slots.md`, 「A job writes only in its own checkout」) |
-| `job done` | `[--live-check <what>]…`, run inside a job, which names it by `BMO_RUN_NAME`; where the process holds the control token it calls under agency's key with that token behind it (`docs/account-isolation.md`, 「A unit's key」), and otherwise with the job's session token `BMO_MCP_TOKEN`; it is refused where it holds neither; it prints the job, where each checkout stood and the checks it named | the service's `POST /work-done` route (`docs/job-review.md`, 「The worker's word that the work is done」) |
+| `job done` | `[--live-check <what>]… [--part <steps>]… [--part-in <repository>]… [--did-part <number>] [--blocked <what>]`, run inside a job, which names it by `BMO_RUN_NAME`; where the process holds the control token it calls under agency's key with that token behind it (`docs/account-isolation.md`, 「A unit's key」), and otherwise with the job's session token `BMO_MCP_TOKEN`; it is refused where it holds neither; it prints the job, where each checkout stood and the checks it named | the service's `POST /work-done` route (`docs/job-review.md`, 「The worker's word that the work is done」) |
 | `repository` | `list`, `show <name>`, `set <name> --set field=value …`, `add <name> --path <base checkout> [--label <label>] [--umbrella]`, or `remove <name> [--confirm <token>]`: without `--confirm` it prints what the removal would take and the token, and with it removes the repository; where the process holds the control token it calls under agency's key with that token behind it, and otherwise with the run's session token `BMO_MCP_TOKEN`; it is refused where it holds neither | the service's `/repositories` and `/repositories/{repositoryName}` routes, a removal refused while a job holds one of its checkouts and to anyone but the owner |
 | `run list` | `--json`, or `--full` for every row whole | the store, herdr, and the machine's proc files |
 | `run say` | `<kind>:<id>` — `session:`, `job:`, `repository:` or `worker:` — `--words <text>`, `--file <path>` repeated, `--by <name>` | the server's words routes |
+| `run slept` | `--from <time>`, `--to <time>` (RFC 3339 with seconds), `--json`: how long the foreground Bash calls of the jobs' sessions under the workbench waited in the span, by plain sleeps, loops on a condition and `bmo wait`, the timers put in the background, what went on after the awaited run had ended, and all foreground Bash, each with its calls | the store's accounts and the session records under their configuration directories |
 | `run stop` | `<kind>:<id>` — `unit:`, `execution:` or `item:` — `--why <reason>` for an item, `--all`, or no target to list what is running | the store, herdr and systemd |
 | `machine memory` | `--runtime <runtime>` and `--unit <unit>`, each repeatable, and `--json` | the machine's proc root |
 
@@ -3920,7 +4235,10 @@ as a failure. The jobs tool on a node answers the same way.
   item creation on every program, and no prompt names it. Its description tells the agent to name the
   repository the work is in, none for host work, and to file one change that reaches two or more repositories
   as one item, its repository the one it runs in, an umbrella where it has no home of its own, and its label
-  `repositories` naming every repository it reaches.
+  `repositories` naming every repository it reaches. It and `rewrite_item` answer the messages their run holds,
+  those it started on and those pushed into it since (`pushed.json` in the place); their `answering` names the
+  ones the call answers, each one the run holds, and left out it takes the run's one message, and is refused
+  where the run holds several.
 - `stop_job` calls `POST /job-stops` the same way, naming the agent its server was started for, and is
   listed beside `file_item` only where the server was started for one.
 - `move_job` calls `POST /job-moves` the same way, and is listed beside them on the same terms.
@@ -3955,14 +4273,17 @@ as a failure. The jobs tool on a node answers the same way.
 
 Agency reaches upstreams through what their repositories publish: brain, node, arbiter,
 pocket, testbed, gate and chat through their clients, and cache-warmer through the schedule library
-`bmo-cache-warmer-schedule`. The job service's bodies and answers are the same kind of published thing: agency
+`bmo-cache-warmer-schedule`. Each skill registry the store is attached to is read over its public HTTP API
+(`docs/person-nodes.md`, 「Installing from a registry」). The job service's bodies and answers are the same kind of published thing: agency
 sends and reads the types `bmo-job-client` holds, so a body is shaped by the contract it is handed to rather than by
 a copy of it kept here, and a body the route cannot read is never written by accident. These routes below it are
 called: as a job is written, and with each renewal
 while it runs, the job service's lease is set to hold fixed what its launch read, and as the owner moves a stage's
 seat the lease is renewed without that stage's two label keys and the item's labels are merged with `PATCH /items`
 before it is held again; as a job is stopped, the
-job service's lease is given back, and while an ended job's lease stands for its item's close it is renewed; as a
+job service's lease is given back, and while an ended job's lease stands for its item's close, the item is read
+with `GET /items/{itemId}` and the lease renewed, or, where the run carrying its commit failed, given back and the
+item's `wait-reason` label merged with `PATCH /items`; as a
 job is written, its item's `GET /items/{itemId}/notes` is read for its handoff, and as a job's work moves to
 another session, `POST /items/{itemId}/notes` is handed the handoff the old session left; as an item is filed, the
 messages the filing names are read at the receiver's `GET /rooms/{roomId}/messages/{messageId}` and the item is raised
@@ -3994,7 +4315,8 @@ handed to that job (「assignments and
 jobs」, 「Words and notes for a running job」); an idle agent, and every change of an item or a job that calls
 for a judgement, is told to the item's orderer through the receiver's `POST /instructions`, as an order of one
 line under the sort `job` with a kind of its own, carrying `publisher` where the kind's tag is not its first word
-(`policy/job-notices.toml`, `[tags]`), and a job failed in another room to the owner's private room the same
+(`policy/job-notices.toml`, `[tags]`), and a job failed in another room to the private room of the ordering
+supervisor's account the same
 way, each owed in agency's outbox and sent again until the receiver takes it, a standing one told
 again under its kind while its condition holds; and an instruction for a question a settling reply answered,
 or for a standing notice whose condition ended, is withdrawn with `DELETE /instructions/{id}` (`docs/agent-control.md`, 「An item's change is told to its orderer」, which tables every
@@ -4004,7 +4326,7 @@ kind, event and code); the question a reply settled on its recommendation is rea
 `POST /items`, `POST /items/{itemId}/notes` and `PATCH /items/{itemId}`; every few seconds, for the jobs whose
 item's close merged its commit (`docs/role-agents.md`, 「When an agent is busy」), the job service's `GET /items`
 with `close` `waiting-batch` and every state not ended; every few seconds, for a deployment that did not go live
-(`docs/agent-control.md`, 「A deployment's start and its end are told」), the progress record under the deploy
+(`docs/agent-control.md`, 「A deployment's end is told」), the progress record under the deploy
 root of every repository agency holds on this machine, the user manager's `systemctl --user is-active` for a
 run's unit, and that unit's journal through `journalctl --user`, the testbed's event line
 for an event no hook took, and, for a run that went live, the deployment record `deployed.json` beside it; at
@@ -4053,12 +4375,14 @@ Of the brain it asks an agent's own brain made as the agent is registered, found
 let go whole or only found for a preview, the discipline a chat launch's system prompt carries, and the
 base layer of the agent's persona that prompt ends with; and for a supervisor's sleep (`docs/sleep.md`), the
 newest summary of its sleeps (`GET /brains/{brainId}/memories` by the type `reflection` and the label `sleep`),
+the tending started and read before a sleep (`POST` and `GET /brains/{brainId}/tending`),
 the consolidation state since it (`GET /brains/{brainId}/consolidation` with `since`), and the summary written
 (`POST /brains/{brainId}/memories`). For the same sleep it reads the arbiter master's picture (`GET /cluster`) for a
 card under a claim, and hands the receiver's `POST /lines/{agentName}` the record-only line `slept`. For a
 notice of an item's job it reads what the orderer's brain holds about the item (`GET /brains/{brainId}/subjects`
 by the type `item` and the item's number, then `GET /brains/{brainId}/memories` by that `subjectId` and the
-status `active`). Of the tool host it asks, on its control socket
+status `active`). Of the brain's health (`GET /health`) it reads how the last quarter hour's recalls went
+(`docs/agent-control.md`, 「A recall that falls behind is told to the owner」). Of the tool host it asks, on its control socket
 with the issuer token, a session token for each program and run that holds a capability, which it takes
 back, the asynchronous calls still running (`GET /uses`, `state=running`) before it takes back a token a
 supervisor's replaced program carried, a namespace's facts, the paragraph on finding and using tools that a chat launch's
@@ -4066,8 +4390,9 @@ system prompt carries, and, after a chat program's first send, the servers its s
 reached (`GET /tool-sessions/{token}`, its `connected`), where a host that saw none says nothing; and through
 `bmo-pocket`'s owner verbs it puts, takes and lists an account's personal tools (「personal-apps」). Of the gate it asks
 what the send reading attaches for a job's first prompt, read over the brain of the supervisor the call names
-in its `agent`, and attaches the entries it answers to that prompt; it asks `POST /translations` for the English of what a person wrote for a job's
-worker, the owner's part of its preamble and the words handed to a running job, waiting for the answer no longer
+in its `agent`, and attaches the entries it answers to that prompt, the services' sheet apart; it asks
+`POST /translations` for the English of what a person wrote for a job's worker, the owner's part of its
+preamble and the words handed to a running job, waiting for the answer no longer
 than its own bound (`docs/worker-language.md`, 「What agency translates on the way in」); and it
 reads the gate kinds and their order as the gate publishes them, so no copy of the gate order stands here. Of the
 mail service the DeepSeek top-up asks, while DeepSeek's sign-in waits on a code or a link it mails, `GET

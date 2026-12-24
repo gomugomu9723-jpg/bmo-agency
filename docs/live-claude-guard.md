@@ -25,8 +25,8 @@
   - A tool a room's session starts carries only the session mark.
   - The bot's and the console's services, and the runner through which the bot starts a job's send,
     carry no session mark.
-- **The second layer below stands only for a process carrying both marks.** A room's tools have
-  nothing to do with this guard.
+- **A job's refusal in the second layer below stands only for a process carrying both marks.** A room's
+  tools have nothing to do with this guard.
 - **Tool runs the bot starts as a unit or a pane** (search, browse, speaking and the like) are not
   a job's processes.
   - They receive only the environment the bot picked by name, and inherit neither mark.
@@ -52,6 +52,7 @@
   on, the shell habits that stall a job and a command that would print a saved value (「The same hook
   refuses a removal the CLI would stop on」, 「The same hook refuses the shell habits that stall a job」,
   「The same hook refuses a command that prints a saved value」), a write into another worker's checkout — then a
+  look at a screen the job's send may not take (「A job looks at a screen once, and once more after a mend」), a
   heavy command started
   outside the testbed (「The same hook sends a heavy command to the testbed」), then the four things below
   unless the job has opened the guard. A command none of them refuses goes to the tool with its standard
@@ -135,8 +136,9 @@
 
 ## The same hook refuses a removal the CLI would stop on
 
-- **Why:** Claude Code asks a person before some removals even in bypass mode, and a job's pane has
-  nobody to answer (`docs/agent-control.md`, 「A confirmation in the middle of a send」). A removal
+- **Whom it holds:** a job's program and a supervisor's.
+- **Why:** Claude Code asks a person before some removals even in bypass mode, and neither pane has
+  anybody to answer (`docs/agent-control.md`, 「A confirmation in the middle of a send」). A removal
   through an empty variable is also a real danger: `rm -f $S/*.md` becomes `rm -f /*.md` and
   `rm -rf $S/` becomes `rm -rf /`.
 - **What it refuses:** an `rm` or `rmdir` — behind assignments and runners, inside `bash -c`,
@@ -149,6 +151,19 @@
   targets come from elsewhere (`xargs rm`, `find … -delete`).
 - **Nothing opens it.** The refusal says how to write the removal instead: guard the
   variable, quote the path, or name the path outright, and leave files under `~/.claude` alone.
+
+## The same hook refuses a supervisor's command the CLI cannot read
+
+- **Why:** Claude Code asks a person before a command it cannot read, even in bypass mode. Behind the hook, a
+  supervisor's program refuses whatever it would ask about (`permissions.denyInsteadOfPrompting` in its
+  settings), and the program's own reason reaches the model.
+- **What it refuses:**
+  - `$$(`, `$${` or `$$[` anywhere in the command, quoted text and heredoc bodies included;
+  - outside single quotes, `$'…'`, comments and a quoted heredoc: `${` followed by `(`, `$`, `"` or a
+    backquote; `${#${`; a subscript opening with a bracket, `${a[(…`; `${x:#…}` and `${x:|…}`; three or more
+    colon modifiers that start with a letter, `${P:h:h:h}`.
+- **What it does not read:** the script handed to a shell's `-c`.
+- **Nothing opens it.** The refusal says how to write the command instead.
 
 ## The same hook keeps a job to its own checkout
 
@@ -294,18 +309,24 @@ This is what the hook does on every line, whether or not it judges as the job gu
     `rg` searches directories recursively by itself; the refusal gives the command without the `r`.
   - **A sleeping wait with no bound.** A `while` or `until` loop in a command that also sleeps,
     unless the loop runs under `timeout`.
-  - **A long wait built out of sleeps.** In a call that does not run in the background, a `for` loop
-    over a range whose turns times its longest `sleep` pass two minutes, or a single `sleep` past two
-    minutes. Past the cut such a wait goes on in the background, where the job's round stays open over
-    it and every look at its output is a send spent on a wait; the wait on a long run is asked of the
-    background directly (`run_in_background`) instead, and the work goes on meanwhile.
+  - **A wait past the limits** (`policy/shell-waits.toml`). What the call waits is read off its text: its
+    plain sleeps, added up over loops and nested scripts, may come to 10 s; a wait on a condition (a `while`
+    or `until` loop, a `for` loop holding a `break`, `bmo wait`) may hold it 30 s, with 10 s at most between two
+    looks. Waits repeated are counted together: what the session's Bash calls of the last 300 s waited, read
+    off its record (each no more than its command may wait and no longer than it took to answer), and what
+    this call may wait come to 60 s at most. A subagent's call, and one whose record cannot be read, is held to
+    the limits of its own alone. A `timeout` bounds what it wraps, and a length or a count the text does not give counts as over the
+    limit. A call in the background is refused only where it sleeps past 10 s and then reads a task's output.
+    The refusal says what to do instead: end the send and let the run's notice wake the job, or put
+    `bmo wait log` or `bmo wait process` in the background. A sleep inside a script file or another
+    language's program is out of this reading's sight.
   - **A `timeout` that only asks.** A `timeout` before a program that names no kill after its signal (`-k`
     or `--kill-after`, attached or as the next word) and whose signal is not `KILL`: a program that ignores
     the ask runs on past it, and the call waits on it with no end. The refusal gives
     `timeout -k 10 <secs> <command>`.
 - **What it lets through:** the same commands with a path, a file, a redirect, a quoted pattern,
-  `run_in_background`, `pgrep -af`, a `for` loop of fixed turns waiting two minutes at most, and a loop
-  under `timeout -k 10 <secs> zsh -c '…'`.
+  `pgrep -af`, a wait within the limits, a long wait under `run_in_background`, and a loop that waits on a
+  condition only under `timeout -k 10 <secs> zsh -c '…'`.
 - **Nothing opens it.** Each refusal names what the command would have done and how to write it.
 
 ## The same hook refuses a command that prints a saved value
@@ -354,6 +375,34 @@ This is what the hook does on every line, whether or not it judges as the job gu
   repository's batch deployment, through the hosted deploy tool.
 - **Nothing opens it.**
 
+## A job looks at a screen once, and once more after a mend
+
+- **The mark:** agency keeps one settings row for a job, `job_browser:<job>`: which part of the job's plan the
+  send carries out, of how many, and how often the send has run each browser file and stood each screen up.
+  Whoever hands a send writes it anew. A job with no mark is held to nothing here.
+- **What a look is,** judged by the program each command runs, so reading, searching or committing a browser
+  file is none: a test runner or `bun` run of a file under `tests/browser`, the console script
+  `browser-console.ts`, the browser tool `playwright-cli` (its `open` counts, the actions after it do not), and a
+  check or suite run that runs the browser files. The testbed's run verb, a shell's `-c` text, a heredoc fed to a shell and
+  a script file handed to one are looked through.
+- **A part others follow** takes no look, and its `bmo check` leaves the browser files out with
+  `--leave-browser`.
+- **Every other send** runs one browser file, or stands one screen up, twice at most. A run naming its files by
+  folder, filter word, glob, variable or inside a loop is refused, as is a bare run over a folder that holds
+  browser files, since it cannot be counted.
+- **Old code is not stood up to compare with:** `git archive`, `git worktree add`, a `git checkout` or
+  `git restore` of paths from a commit in a command that also runs a check, and a screen or browser file run
+  from outside the job's checkouts.
+- **A review job may stand up the code under review.** For a job whose item stands in a review lane
+  (`docs/pull-request-reviews.md`, 「The review item」), a `git worktree add` naming that code passes, and so does a
+  screen or browser file run from outside the job's checkouts where the `HEAD` there is that code. The code under
+  review is a commit that `origin`'s main does not hold and, where the item names a `head`, that is no earlier
+  commit of it. What cannot be read (the job, its item, the job service's answer, a commit, `origin`'s main)
+  refuses. `git archive` and the restore of older paths stay refused.
+- **Only a command let through is counted.** A refusal names `bmo job done --blocked` as the way on where the
+  work cannot go on without the look. The words and numbers stand in `policy/job-checks.toml`.
+- **A reading of text:** a program that stands a screen up by itself is out of its sight.
+
 ## The same hook sends a heavy command to the testbed
 
 - **Why:** one heavy test or build command holds the machine at a time (the testbed unit's `testbed.md`), and a
@@ -372,74 +421,35 @@ This is what the hook does on every line, whether or not it judges as the job gu
 
 ## Second layer: the guard in agency's code
 
-- **Why it exists:** the shell hook cannot see what a script file calls. If a job writes a script
-  that uses agency's code to open a session or put words into a pane, the command line shows only
-  `bun <file>`. So agency's code blocks it once more.
-- **One guard for every launch.** Every place that starts a Claude Code process — directly through a
-  pipe or inside a herdr pane — and every place that puts words into a CLI in a pane goes through
-  one guard. In a job's process the guard throws with the reason, and the process does not start.
-- **The herdr client asks too.**
-  - Calls that put words or keys into a pane, and calls that open a pane carrying the CLI as its
-    command, are blocked before they reach the socket.
-  - The function that opens a pane asks before it creates the workspace.
-  - So a script that calls the pane-opening function or the herdr client directly, bypassing the
-    function that runs a send, meets the same guard.
-- **What it blocks:** the lines that hold a session or write a prefix the next run will read — job,
-  room, a pieces-shaped send, search, browse, plain, and a session inside a pane.
-- **A pane holding another provider's program** — Codex's, standing in a supervisor's or a run's pane — is
-  still a pane a job does not put words into, so the job refusal holds there too. No Claude session is
-  written by it, so Claude being off does not refuse it and nothing is recorded as a Claude run.
-- **Agency's server's resident door asks the same marks.** In a test it reaches only a stand-in herdr under
-  the test's home or the temporary directory; in a process carrying both of a job's marks it refuses,
-  since the opening a job makes is read by the bun guard alone, except a run its procedure requires
-  that the verb declared first (「A run the procedure requires declares itself」); and Claude Code switched off
-  closes its sends on a Claude Code program as the bun guard does.
-  - **It reads the marks off the ground the send stands on.** Both of a job's marks and the test mark are
-    read from the environment of the ground's machine, never from the process beside it. A service or a
-    verb stands its ground on the process's own environment, so a job's process is refused as above. A
-    test stands its ground on an environment of its own that carries neither of a job's marks, so a test
-    the testbed runs from inside a job's shell is not a job; the shared test ground also names the test's
-    home in the test mark, which holds it to the stand-ins under that home.
-- **A test holds the list of files that start the CLI.** A file that starts the CLI without going
-  through the guard fails that test.
-- **Tests:** a process carrying the test mark follows the test rules instead of this one
-  (the operations repository's `test-suite.md`).
-
-### A run the procedure requires declares itself
-
-- A verb whose run the procedure requires declares the purpose of its run to the guard in agency's server
-  code before it opens anything, and the guard opens for the process that declared it.
-- A test holds the list of files allowed to declare. Any other file that declares fails the test.
+- **Why it exists:** the shell hook cannot see what a program run from a command goes on to start. So the
+  code of agency's server that starts a Claude Code program, or puts words into one in a pane, refuses a
+  job's process once more.
+- **A run apart** is refused before anything stands where the process carries both marks and the command
+  starts `claude` on a line that keeps a session: worker, chat, search, browse, plain or pane.
+- **Words into a pane.** A send of agency's resident door is refused in a process carrying both marks, and so
+  is a send onto another provider's program standing in a pane, Codex's. A send on a Claude Code program is
+  also refused while Claude Code is switched off, unless the program stands on a registration's road or a
+  configuration home of its own.
+- **In a test** agency reaches only a stand-in: a `claude` or a `herdr` under the test's home or the
+  temporary directory, started or reached through its socket.
+- **It reads the marks off the ground the send stands on,** from the environment of the ground's machine. A
+  service or a verb stands its ground on the process's own environment. A test stands its ground on an
+  environment of its own that carries neither of a job's marks and names the test's home in the test mark, so
+  a test the testbed runs from inside a job's shell is not a job.
+- **No opening lets a job past this layer.**
 
 ## A job opens it by saying what for
 
-- **The way in:** when the guard blocks, the refusal names it. The job runs
+- **The way in:** when the shell hook blocks one of the four things, the refusal names it. The job runs
   `bmo-agency live-claude --purpose '<what it measures and why>'` and goes on; nobody is asked
   and nothing waits.
-- **What it lets through:** the interactive program, a fork, a write into the records and words put
-  into a pane. Print mode stays refused, and its refusal names no way in.
+- **What it lets through:** the shell commands of the four things above. Print mode stays refused, and its
+  refusal names no way in.
 - **Scope:** the opening stands for the one job whose run name it was made under, found by that
   name as for everything else here. The stages of a work order are separate jobs, so each stage
   opens it separately. A process outside a job has nothing to open, and the script refuses it.
-- **Both layers read the same opening.** An opening is kept in agency's store under the run name it
-  was made under; the guard looks for an opening of its run's name there. Which job and item a run is,
-  agency does not read: a job's rows are the job unit's.
-- **A copy is still the same job.** A script a job points at a copy of the store — `BMO_DB_PATH`
-  or `BMO_DATA_DIR` naming a workbench copy — reads the store it was named first, and where that
-  holds no job of the run's name, agency's own store, which holds the job and its opening. The
-  opening is made there too, and every run it lets through is recorded where it was found.
-- **Agency's own store is found where agency reads it**, whatever data root the script is
-  pointed at: the PostgreSQL database the own data root's store setting names, and that root's
-  `bmo.db` file only where the setting names none.
-- **Every run it lets through is recorded** against that opening: the line or the command, and
-  when. The hook records each shell command it passes because of the opening; agency's code
-  records each launch or pane prompt it passes, a launch once however many places on its way ask
-  the guard about the same command line.
-- **The count reaches the report.** `bmo-agency live-claude --list` prints what this job has
-  opened and run, and agency's run routes serve the same to the job unit, whose close adds one line
-  to the report
-  for each opening made by any of the item's jobs — its purpose and how many runs it let through —
-  so the record says what was spent even when the job's own words leave it out.
+- **Every command it lets through is recorded** against that opening, in agency's store: the command and
+  when. `bmo-agency live-claude --list` prints what this job has opened and run.
 
 ## What the guard is not
 

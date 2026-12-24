@@ -8,8 +8,7 @@
 - **Where the lines are:** agency's server's `lines` module — the chat line every supervisor stands on,
   a pieces-shaped supervisor's send, and the lines a role names: the worker line, the search, browse, plain and
   translate lines. The interactive program a supervisor keeps standing in its pane, and the one each run of a role
-  stands in a pane of its own, are built from those same lines by the Claude Code surface in
-  `packages/agent/claude-code.ts` (`docs/agent-control.md`, 「The interactive surface a provider
+  stands in a pane of its own, are built from those same lines (`docs/agent-control.md`, 「The interactive surface a provider
   declares」).
 - **Two shapes of one line.** A supervisor's line is started once as the interactive program standing
   in the supervisor's pane: the same flags without print mode and without a prompt, the session named by
@@ -44,73 +43,34 @@
   the gateway serves the budget is the request's instead: the run sends it in the `x-bmo-thinking-budget`
   header, and the gateway writes it into the model request (`docs/own-llm.md`, 「How requests go」). No other
   word of the line moves, so the budget never changes the prefix the program is given.
-- **The advisor is the road's too, on Claude Code's own road alone.** A road naming one puts `--advisor` and
+- **The advisor is the road's too, where its provider takes one.** A road naming one puts `--advisor` and
   its model right after the effort word, or after the model where the road names no effort, on the chat line,
   the worker line and the runner lines, as the server's lines
-  compose them; a road naming none, and every road the gateway serves, carries no such word, so the line of a
-  road that names none is the line as written. The flag goes out only where the program would attach the
+  compose them; a road naming none, and every road whose provider takes none, carries no such word, so the line
+  of a road that names none is the line as written. The flag goes out only where the program would attach the
   advisor to the model the run really goes out on, judged by the provider's declared pairings, since the program
   refuses to start on one it cannot pair; one dropped so is said in the server's log (`docs/provider-order.md`,
   「The advisor」). A role's run takes its seat's advisor, or the asking supervisor's for a seat that follows it; a
   translation, which holds no seat, takes the advisor of the agent its road was taken from (「Translate runner」).
+  Every Claude Code line sets `CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR=1`, without which the program turns the
+  advisor off where its nonessential traffic is off, as on a gateway road.
   The CLI's own `/advisor` command, which writes the login's user settings every session on the login reads, is
   never used, and no line reads the user settings it would write.
 
 ## Harnesses
 
-- A launch line is one harness's answer to a description of a run. What a run is gets said once, in
-  agency's own words and no program's (`packages/agent/harness.ts`): the model and the effort, the
-  system prompt as a path to a file (both the CLI and any second harness take it that way, and a
-  chat's prompt is tens of kilobytes no command line would hold), the tools shown, the tools allowed
-  and the tools kept back, the MCP configuration, the prompt and whether it is written to the run's
-  input or stands in the command, the session resumed and whether one is kept at all, whether the
-  harness's own commands are reachable, whether the model thinks, the shape the answer comes back
-  in, the directory and the environment.
-- Not one of those fields is named after a flag, because the whole point is that another program
-  answers the same questions in different words.
-- A resumed harness reads that file again, so the runtime prompt files survive the atomic rebuild of
-  the deployed agent-document tree; a restart must not leave a stored thread pointing at a path the
-  rebuild erased before its first keepalive.
-- A harness answers two: the command for a run, and the reply read out of what the finished process
-  left behind — and both halves hold, so what a run printed is turned into a reply by an
-  implementation and by nobody else.
-- Whatever a caller wants of a finished run — the text a judgement answered with, the session a fold
-  folded, the account's windows, what the run cost — it asks the harness that built the command for
-  the reply and reads it off that; a run carried by one program and read in another's vocabulary
-  would throw on its first answer.
-- **Where the stream while it is still arriving says something in the program's own words, that too
-  is read behind the interface**: a watcher learns which session a run is answering in, and what the
-  run's events say about the subagents it opened, by handing each event to the harness rather than
-  reading those words itself, and a harness whose program streams neither answers neither.
-- What is still outside the interface is the reading no second program has yet wanted: a run's own
-  log, what it is doing this minute, the spans a job's time is broken into and what a run killed at
-  its ceiling had written are all read off the bytes as they come, in Claude Code's own stream
-  vocabulary, because there is no reply until the process has ended — so a second harness that
-  streamed anything of its own would want that reading behind the interface as well.
+- A provider's runs go out on a harness, the program that carries them; the `lines` module composes each
+  harness's command and reads back what its program answered.
+- A resumed program reads its system-prompt file again, so the runtime prompt files survive the atomic
+  rebuild of the deployed agent-document tree.
 
 ### The harnesses this build carries
 
-- **Claude Code is the one harness every provider's runs go out on** (`packages/agent/claude-code.ts`), and
-  every flag the CLI is spoken to with is written in that one file — the lines (a chat round, a run of the
-  worker line, a search, a browse, a translation) and the two folds are its answers, each in its fixed
-  order.
-- **dsh — the DeepSeek Harness — remains in the build** (`packages/agent/dsh.ts`) for a rollback to the road
-  this deployment left, and no provider of this build names it. Its program takes no flags to speak of, so a
-  run becomes a patch overlay written fresh for it, naming rows of dsh's own composition — the run's own prompt
-  as the persona suffix after dsh's own, the model and the provider's API it runs on as a route, the tools it
-  may have — and the command is the pinned `@deepseek-ai/dsh` at its headless profile with the task standing in
-  the line. The task stands there as words headless joins back with one space, each short of the kernel's limit
-  on one argument, and it reaches dsh out of a file of its own rather than through the string npx hands a shell,
-  because a task can run to hundreds of kilobytes and that string is refused whole long before then.
-- **dsh reads every `{{name}}` in a persona as a variable of its own** and refuses the whole prompt on a name
-  it does not hold, so each `{{` of the text agency hands it is broken by a word joiner, which the model reads
-  past; the headless opening line's own `{{model}}` is left for dsh to fill.
-- **What a run may do to the files around it is not one of those rows alone**: dsh keeps how far a write may
-  reach and whether the run stops to ask as two knobs, and names only the pairs they make together, so a run
-  that set the reach and left the asking behind would be a composition dsh refuses outright — before a word
-  goes anywhere. The mode therefore travels in the run's environment as the one name dsh resolves both ends
-  of, as well as on the row that states it.
-- **Codex is the one harness of its own a provider names** (`packages/agent/codex.ts`): `codex exec` on the
+- **Claude Code is the one harness every provider's runs go out on** (`lines::claude`).
+- **dsh — the DeepSeek Harness — remains in the build** (`lines::dsh`, `lines::openrouter`): its program takes
+  a patch overlay written fresh for the run rather than flags, and its task as words read from a file of its
+  own, since a task can run past what one command-line argument holds.
+- **Codex is the one harness of its own a provider names** (`lines::codex`): `codex exec` on the
   machine's own login, its JSON events read back into the same reply, a thread id kept per scope, model and
   effort. Its program takes its tools whole or not at all, so it carries the chat, the gate and the worker and
   not the lines that need every tool call gated.
@@ -118,7 +78,7 @@
   each to a switch the program reads from Codex's own service, so the same deployment would hold one tool set
   today and another tomorrow. Every feature agency depends on is therefore written on every launch, by the
   names Codex's own `features list` prints, and the list of them is `policy/providers/codex.toml`'s
-  `[features]`, read by the server's line and by the agent base and by nothing else. Switched off on every
+  `[features]`, read by the server's line and by nothing else. Switched off on every
   line: `apps` and `plugins` with `remote_plugin`, since Codex's app store and the plugins it installs from
   the catalogue reach a run as MCP servers of Codex's own, its security scan among them, beside the servers
   the line hands over; `memories` and `goals`, which are a store of Codex's own beside the brain;
@@ -154,39 +114,25 @@
 - **A model a run names has to be one the login holds.** The catalogue the executable bundles is the
   program's, not the account's, and a model the account's plan does not carry is refused as the turn goes
   out, whatever the road named (`docs/provider-presence.md`).
-- **A harness after those is one more file.** What it has to write is the whole of the interface: a name to be
-  registered under, the lines it can really carry, the word its own program folds a session with, a command
-  for each of those lines, a reader, and — where its program has them — the session one of its streamed events
-  names, what those events say about the children a run opened, and the tail of the record it kept for a
-  session it keeps.
-- What it does not write is everything above it — it composes no documents, decides no policy about who may
-  use which tool, records no usage, judges nothing about the account, and never reads the route that chose it.
-- **What a harness cannot answer it says so about rather than pretending**: dsh's own prompt preamble stands in
-  front of whatever prompt it is given, its tools are its own and can be had whole or not at all rather than by
-  name, it keeps no session agency could resume, and it reports nothing about what a run cost — so a reply off
-  it names no session and carries no figures, and nothing downstream is told a number that was never reported.
 
 ### Providers and what a route may promise
 
 - **The owner chooses a provider, never a harness.** The providers are Claude Code, Codex, OpenRouter, the
   registry's and DeepSeek.
-- Each is declared beside the program that carries it and answers for itself whether it can be used on this
+- Each is declared in a policy file of its own and answers for itself whether it can be used on this
   machine right now and why not, where its models come from, which effort words an entry of it may hold and
-  whether one of its runs may go out with an effort or without, whether an entry of it carries a ceiling on
-  the answer's tokens, whether agency chooses the login it goes out under, and how its own reply reports what
+  whether one of its runs may go out with an effort or without, whether agency chooses the login it goes out under, and how its own reply reports what
   one send cost — so whoever wants one of those facts asks the provider, and no file outside those programs
   writes the providers' names out to answer it.
-- `packages/agent/harnesses.ts` is the one file that names the providers this build carries: it composes them
-  into the agent base's provider registry (`packages/agent/agent-providers.ts`), and every other file reaches
-  a provider through that registry.
+- The `harness-providers` crate carries the providers, each a module behind one trait, and every other file
+  reaches a provider through it.
 - Claude Code is carried by Claude Code, Codex by the Codex CLI on the login its road names, OpenRouter and
-  DeepSeek by Claude Code pointed at agency's gateway under a member of their road
-  (`packages/agent/member-provider.ts`), and the registry's by Claude Code pointed at the gateway under a
-  registration, with a request that needs no tools asked of the gateway directly. The models of each member
-  road are the members the deployment names, which the owner adds and changes with no commit
-  (`docs/own-llm.md`); Codex's are the catalogue its installed executable bundles. On every line but Codex's
-  their program in the agent's pane is Claude Code, and a headless run of any of them is the same program on
-  the same gateway; Codex's pane holds its own screen.
+  DeepSeek by Claude Code pointed at agency's gateway under a member of their road, and the registry's by
+  Claude Code pointed at the gateway under a registration, with a request that needs no tools asked of the
+  gateway directly. The models of each member road are the members the deployment names, which the owner
+  adds and changes with no commit (`docs/own-llm.md`); Codex's are the catalogue its installed executable
+  bundles. On every line but Codex's their program in the agent's pane is Claude Code, and a headless run of
+  any of them is the same program on the same gateway; Codex's pane holds its own screen.
 - Which provider runs a piece of work is its road's, judged for quota and whether it can answer now
   (`docs/provider-order.md`, 「Whether a road can answer」), so a program is picked in exactly one place.
 - **A runner line's apart session goes out on any road.** A consumer
@@ -264,7 +210,8 @@
   session cron tools, since a supervisor's sends are the ones its runner puts into its program — and the
   job plugin's own item creation — and the program's own tools no supervisor is asked to use: its design
   sync, plan mode, phone notifications, remote triggers, findings report, feedback and the sends to its own
-  projects. The CLI's own subagent tool stands, for reading and searching inside the supervisor's send
+  projects — and the ones nothing a supervisor does uses, `Workflow`, `AskUserQuestion`, `EnterWorktree`,
+  `ExitWorktree` and `NotebookEdit`, whose descriptions every call would otherwise carry. The CLI's own subagent tool stands, for reading and searching inside the supervisor's send
   (`docs/supervisors.md`, 「A supervisor's long work」), with the subagent types the line's carries keep and
   no other (「What a line carries」 below). The program is
   shown every other tool of its own, no `--tools` list
@@ -306,7 +253,7 @@
   `Explore` type alone, which holds no file-editing tool, and also denies `Agent(fork)`, which would inherit
   the job's own tools, and `Workflow`, whose agents the program's concurrent limit does not count. A job's
   program takes the `job_variables` of `policy/providers/claude-code.toml` in its settings' `env`: a spawn depth
-  of one, so a subagent opens no agent of its own, and four subagents at once, both enforced by the program
+  of one, so a subagent opens no agent of its own, and at most the setting `maxSubagents` (three by default) at once, both enforced by the program
   (code.claude.com/docs/en/sub-agents). A job asks its supervisor with
   `bmo job ask`, which waits on the answer the supervisor gives or the owner gives once the supervisor puts it
   to him. The claude.ai account's connectors — Gmail, Google Calendar,
@@ -326,11 +273,15 @@
   composes for the run — the standing rules for every job,
   `prompts/agents/worker/standing-rules.md`, then, on a registration that names the languages it writes,
   the result-language piece `prompts/agents/worker/result-languages.md` filled with them (`docs/own-llm.md`,
-  「A run on the worker line is composed as on Claude」), then the rulebook against destroying the system and the
+  「A run on the worker line is composed as on Claude」), then the rules for changing things (nodes, secrets and
+  asking, code and tests, going live, what goes into git), `prompts/agents/worker/change-rules.md`, or the
+  role's own
+  `prompts/agents/<role>/change-rules.md` where the release has one (the verifier's, which reads and changes
+  nothing), then the rulebook against destroying the system and the
   platform's `prompts/platform/environment.md` and `prompts/platform/preservation.md`, the platform around the
   run and the platform's own parts the rule protects, or on a run seated on an agent of any account, a platform
-  administrator's among them, or of a unit `prompts/rules/own-node.md` in their place (`docs/prompt-layers.md`,
-  「The platform's rules」), then the
+  administrator's among them, or of a unit `prompts/rules/own-node.md` in their place, a job in a repository's checkout of an
+  account's agent carrying neither (`docs/prompt-layers.md`, 「The platform's rules」), then the
   repository's own rules where the run works in a repository's checkout and the repository names a
   document of its own, `prompts/agents/<folder>/own-rules.md` from the prompt folder its row names (a
   co-work branch in a standing checkout takes none), then the report trailer every job is held to,
@@ -348,7 +299,8 @@
   its endpoint's harness runs on rather than on the platform's opening (`docs/base-prompts.md`). The base
   is composed with the account the run goes out on, so the line's prefix is the account's as well as the
   role's. Where the role gives a provider prompt for the provider the run goes out on, it stands after the
-  role's prompt (`docs/agent-roles.md`, 「A role's provider prompts」). A job carried by another provider whose program is a
+  role's prompt, the agent's own text for that provider standing in its place where it names one
+  (`docs/agent-roles.md`, 「A role's provider prompts」). A job carried by another provider whose program is a
   harness of its own is handed
   the rules file alone, in the place that program keeps beside its own default prompt, never in place of
   it, and the platform's opening is not sent: on Codex as the run's developer instructions (`developer_instructions`), with Codex's own
@@ -363,7 +315,9 @@
   line, and in its place the line hands over the skills as a plugin directory — the role's bundle: the
   skills repository's `worker` bundle at `prompts/agents/worker/plugin/` of the release for every run but
   the coder's and the producer's, the `coder` bundle at `prompts/agents/coder/plugin/` for the coder, and
-  the `producer` bundle at `prompts/agents/producer/plugin/` for the producer, each placed afresh with
+  the `producer` bundle at `prompts/agents/producer/plugin/` for the producer, and for the scout and the verifier
+  the worker bundle's manifest with only the skills their work uses at `prompts/agents/scout/plugin/` and
+  `prompts/agents/verifier/plugin/` (`docs/agent-roles.md`, 「The scout and verifier roles」), each placed afresh with
   that repository's own placer (`bmo-skills place --bundle worker|coder|producer`) from the skills
   repository's main as the skills checkout beside agency's in its workspace fetches it — a clean tree of main,
   never the branch that checkout stands on, so a job's unmerged skill never reaches a release — or from the
@@ -387,10 +341,11 @@
   `BMO_BRAIN_AGENT` names, the line's policy marking it a line that works for a supervisor's brain. It names a
   fourth, `review`, which no configuration names either: bmo-review's code review, which the line's own
   capability `review.code` opens to every run of it whatever its role, reached with `bmo use`
-  (`docs/pull-request-reviews.md`, 「Its reach」). No other line is handed that file, so what is added to it reaches runs on the worker line
-  and nothing else. So exactly one copy of each reaches a run, a checkout on another
-  machine runs the same job, and changing any of it is a commit here rather than an edit to the
-  machine. The deploy unit's `deploy.md` says what the whole of it adds up to and what to do when it moves.
+  (`docs/pull-request-reviews.md`, 「Its reach」). Its other own capability, `node.exec`, likewise opens
+  `bmo/node_exec` to every run of it, bounded by the tool's own check of each node's owner. No other line is
+  handed that file, so what is added to it reaches runs on the worker line and nothing else. So exactly one
+  copy of each reaches a run, a checkout on another machine runs the same job, and changing any of it is a
+  commit here rather than an edit to the machine. The deploy unit's `deploy.md` says what the whole of it adds up to and what to do when it moves.
   Every one of those files — the settings and their hooks, the plugin and the rules — is read out of the release the job was launched on rather than through the deploy
   tree's link: the job carries that release in `BMO_DEPLOY_DIR` (`docs/agent-control.md`, 「The
   job's release」), so a deployment during the job changes none of them under it.
@@ -458,7 +413,7 @@
   session on it (`docs/api.md`, 「sessions」) — the research unit for its searches, their rounds and their
   branches. Its instructions are handed in whole by that caller; agency composes none and asks nothing of a
   run after its answer. On Claude Code: the model and effort the session names, else those the voyager
-  role's order names for the provider it goes out on, don't-ask mode, no built-in tool shown, the web MCP
+  role's order names for the provider it goes out on, don't-ask mode, no built-in tool shown but the subagent tool below, the web MCP
   server's tools and the brain's `bmo` namespace, and nothing else allowed; any other hosted tool it holds
   is reached with `bmo use`; no settings sources, no other MCP, no Chrome, run in its deployed directory
   unless the session names a folder. It is handed the standing `search.mcp.json`, and the run's session
@@ -468,8 +423,11 @@
   establishes is written into the supervisor's brain while the run itself stays the runner's. The voyager role's bundles show it
   bmo-explorer's `research` tool, which opens a branch through the research unit, and the research unit's
   `rulebook` reader where the record holds `web.rulebooks`; the line's `eye` namespace shows it `eye/see`,
-  which looks at a picture by its address and answers a question about it. No native Claude Code subagent is
-  opened by any run on it.
+  which looks at a picture by its address and answers a question about it. On Claude Code's own road it
+  is shown `Agent` as well and keeps the `Explore` type alone, allowed `Agent(Explore)` and denied every other
+  type, `Agent(fork)` and `Workflow`; its environment holds its subagents to a spawn depth of one, to the setting
+  `maxSubagents` at once and out of fork mode. On a gateway road, which takes no subagent model, and in a run
+  stood in a place of its own it is shown no built-in tool and opens no subagent.
   - **Its system prompt is the platform's harness opening and then the instructions handed in**, as one
     file replacing the CLI's own, written under a name its text gives, so two sessions handed the same
     instructions read one prefix. What differs per run is the prompt. The program's own prompt is not sent
@@ -515,7 +473,7 @@
   thinking off. No other provider carries the line. The answer is the translation whole. A translation
   through the gateway leaves a run of the translator role and its log lines (`docs/run-records.md`, 「The run
   ledger」), as a run apart on Claude Code leaves its own.
-- **The app review**: one shared item's review (`docs/person-nodes.md`, 「Shared apps」) goes out as a translation
+- **The app review**: the review of each item a shared plugin holds (`docs/person-nodes.md`, 「Shared apps」) goes out as a translation
   does, on the same runner and its key, as a supervisor: the maker's own, the first of theirs by name, else the
   research supervisor in force for the maker; on the first of that supervisor's roads the line carries that can
   answer. Its whole system prompt is the platform's review prompt, `prompts/platform/app-review.md`, and its input
@@ -533,6 +491,9 @@
   - any kind's memory pack, `memory.toml`, whose lessons stand in the brain of every agent a receiver owns and are
     read whenever a send meets their situation: what each tells the agents to do and when, and the same dangers as a
     skill's, a lesson reaching past the item's own work among them.
+  The report ends on a line of its verdict, `Verdict: install` or `Verdict: refuse`. It decides nothing for an item a
+  person shared or a repository's; an item from an outside registry is installed only on `install`, and not at all
+  where no report comes back (`docs/person-nodes.md`, 「Installing from a registry」).
   The run holds no role and no seat: it goes out under the name `app-review`, which no store holds, so it opens a
   fresh session, and it stands under no account.
 - **Browse runner**: the line a browse goes out on, carried by agency and composed, as the search line is,
@@ -560,7 +521,8 @@
   - **What the program adds of itself stays,** since no word of its command drops it: its one-line identity
     ahead of that file, the environment block it puts beside the first prompt (the folder, the platform, the
     model and the date), the login's mail address on a subscription login, and the typed line a run apart's
-    words are pasted behind (`policy/resident-run.toml`, `apart_lead`).
+    words are pasted behind (`policy/resident-run.toml`, `apart_lead`; a word put into its working send goes in
+    behind `notice_lead` or `joined_lead`).
 - **The web**: no agent of the system's is shown the CLI's WebSearch or WebFetch. Those hand back a
   model's rendering of a page, and a page can steer that model. The web reaches every agent
   through the tool host's `web` namespace (`mcp-host.md`):
@@ -615,7 +577,8 @@
     them, and each listing is prefix every send pays for.
   - The plugins the CLI builds in that bring a run what no role declares — guides and tips, a chart server, a
     diagram and a diff renderer, the reading of a checkout's `AGENTS.md` beside its CLAUDE.md, the program's
-    own platform helpers — which Claude Code's policy names (`policy/providers/claude-code.toml`,
+    own platform helpers, its guidance to write a plan into a file of its own and wait for comments — which Claude
+    Code's policy names (`policy/providers/claude-code.toml`,
     `builtin_plugins`), are each named off under `enabledPlugins` in every settings file a line hands its
     program; the built-in plugins holding the program's own security, privacy and telemetry defaults stay as
     they are. The files a line hands are the settings of a place a supervisor's or a run's program stands in,
@@ -686,7 +649,8 @@
   | chat | harness, persona, platform-rules, organisation, role, personal | none | own, attached | line, attached | yes | `Explore`, `general-purpose` |
   | gate | instructions | none | none | none | yes | none |
   | worker | opening, organisation, role, personal, rules | project, local | role, attached | line, attached | yes | `Explore` |
-  | search, browse | harness, instructions | none | none | line | yes | none |
+  | search | harness, instructions | none | none | line | yes | `Explore` |
+  | browse | harness, instructions | none | none | line | yes | none |
   | plain | instructions | none | none | line | no | none |
   | translate | role, purpose | none | none | none | no | none |
 

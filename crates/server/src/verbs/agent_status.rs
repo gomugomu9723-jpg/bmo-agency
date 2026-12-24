@@ -2,7 +2,8 @@
 //! a resident send reads」). Claude Code runs it with what it has to say on standard input: the status
 //! line's running totals, or a hook's word that a prompt was submitted, a send ended or failed, or a
 //! session started. Each is written into the agent's place with the moment it came, and the status line is
-//! answered with the one line the program draws at the foot of its screen. Started with the hold flag, a
+//! answered with the one line the program draws at the foot of its screen. A compaction's start is answered with
+//! the words to read again what was cited. Started with the hold flag, a
 //! send's end is answered with a block while the send's background work runs; started with the text-call
 //! flag, while the send's final answer is a tool call written as text; started with the wording flag,
 //! while the send's final answer uses a word `WORDING.md` bans. Started with the typed flag, a
@@ -19,21 +20,25 @@
 //! still says what it can. A hook that ended otherwise would stand in the program's way.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use policy::shell_waits::SHELL_WAITS;
 use serde_json::{Value, json};
 
+use super::behind;
 use super::{CONTROL_PORT, CONTROL_TOKEN, control_port};
 use crate::command_reading::alongside;
 use crate::command_reading::job_guard::{
   FILE_WRITERS, JobGround, edit_refusal, file_refusal, job_refusal, supervisor_refusal,
 };
 use crate::command_reading::records::claude_launch;
-use crate::command_reading::{hook_input, hook_refusal};
+use crate::command_reading::waits::{waited_since, waits_of};
+use crate::command_reading::{HookInput, ShellCall, hook_input, hook_refusal};
 pub use crate::door::place_run::typed_submission;
 use crate::door::place_run::{
-  OpenHold, STOP_HOLDS, TASK_HOLDS, ends_send, notice_submitted, open_hold, person_submits, read_hooks,
-  read_run, record_call, record_notice, status_line, stop_hold, write_launches,
+  OpenHold, STOP_HOLDS, TASK_HOLDS, ends_send, notice_submitted, open_hold, person_submits, push_pending,
+  read_hooks, read_run, record_call, record_notice, status_line, stop_hold, write_launches,
 };
 use crate::door::record::{Notices, background_going, read_send, sends_owed};
 use crate::door::resident::program_login;
@@ -41,8 +46,17 @@ use crate::door::written_call::text_tool_call;
 use crate::lines::place::{FAILURE_KIND, RECALL_KIND, SHELL_KIND, TOOL_KIND};
 use crate::wording::{banned_terms_in, banned_terms_line, read_glossary};
 
-const KINDS: [&str; 8] =
-  ["status", "stop", FAILURE_KIND, "submit", "start", SHELL_KIND, TOOL_KIND, RECALL_KIND];
+const KINDS: [&str; 9] = [
+  "status",
+  "stop",
+  FAILURE_KIND,
+  "submit",
+  "start",
+  SHELL_KIND,
+  TOOL_KIND,
+  RECALL_KIND,
+  behind::KIND,
+];
 
 /// What one call of the hook is asked: the kind of call, the place, and what its line asks of it.
 #[derive(Clone, Debug, Default)]
@@ -53,12 +67,16 @@ pub struct Asked {
   pub hold_text_tool_call: bool,
   pub hold_wording: bool,
   pub compose_typed: bool,
+  /// Whether the line's words are lines of the chat page's own.
+  pub chat_line: bool,
   /// Whether the program's background work is carried apart: a stop writes the tasks it names running into
   /// the place's background record, a notice's submit is kept as the program's own send, and a round reads
   /// its notices apart.
   pub carry_background: bool,
   /// What the shell hook refuses beside closing a shell command's standard input.
   pub refuses: Refuses,
+  /// In a live talk's place, the verbs binary the reads its hooks do not wait for go on in.
+  pub behind: Option<PathBuf>,
 }
 
 /// What the hook stands on beside the place: its own environment, the code tree whose `WORDING.md` it holds
@@ -87,12 +105,19 @@ fn lines_since(payload: &Value, started_at: i64) -> Option<Vec<Value>> {
 // queued, one taken off the queue that opens a send after this one, or, read with notices joined, work put in
 // the background whose notice is still to come and opens a send of its own. The ends are counted by the hooks,
 // since the program writes its own end line after this hook may already have run. Read with notices apart,
-// a notice owes the round nothing, so only a word handed over and still queued keeps the run open.
-fn round_owes_more(place: &Path, kind: &str, payload: &Value, notices: Notices) -> bool {
+// a notice owes the round nothing, so only a word handed over and still queued keeps the run open. A word typed
+// and not yet written down owes a send too; its mark is read before the record, since it is taken back only once
+// the record holds the word.
+fn round_owes_more(place: &Path, kind: &str, payload: &Value, at: i64, notices: Notices) -> bool {
   let Some(run) = read_run(place).filter(|run| ends_send(kind) && !run.person && run.ended_at.is_none())
   else {
     return false;
   };
+
+  if push_pending(place, at) {
+    return true;
+  }
+
   let Some(lines) = lines_since(payload, run.started_at) else { return false };
   let lines = from_its_prompt(place, run.started_at, lines);
   let owed = sends_owed(&lines, notices);
@@ -268,6 +293,21 @@ pub async fn typed_hook_output(
   submit_output(&context)
 }
 
+// The start hook's answer to a compaction of the main conversation: the words to read again what it cites, put
+// into the context the program goes on with, so no send is opened for them (docs/agent-control.md, 「Words put
+// into a working send are kept in the record」).
+fn compacted_output(chat: bool, now_ms: i64) -> String {
+  let words = &policy::door_words::DOOR_WORDS;
+  let context = if chat {
+    crate::door::resident::chat_line(&words.chat.compacted, now_ms)
+  } else {
+    words.notes.compacted.clone()
+  };
+
+  json!({ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": context } })
+    .to_string()
+}
+
 // The submit hook's answer adding `context` to the send.
 fn submit_output(context: &str) -> String {
   json!({ "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": context } })
@@ -331,16 +371,23 @@ pub fn shell_guard(input: &str, refuses: Refuses) -> Option<String> {
 
 /// The shell hook's answer to a PreToolUse call, the job guard first where `refuses` asks it: its refusal of a
 /// job's shell command or of a file tool's write, read with what `job` stands on and the paths spelled under
-/// `home`; otherwise the shell guard's answer, which is nothing for a file tool's call. Input it cannot read
-/// lets the call through as it is.
+/// `home`, a foreground call that waits read against the session's own record too; otherwise the shell guard's
+/// answer, which is nothing for a file tool's call. Input it cannot read lets the call through as it is.
 pub async fn shell_hook(input: &str, refuses: Refuses, home: &str, job: &impl JobGround) -> Option<String> {
   if refuses.job
     && let Ok(read) = hook_input(input)
   {
-    let refused = match (read.tool.as_str(), read.command, read.path) {
-      ("Bash", Some(command), _) => job_refusal(&command, read.call, home, read.cwd.as_deref(), job).await,
+    let refused = match (read.tool.as_str(), read.command.as_deref(), read.path.as_deref()) {
+      ("Bash", Some(command), _) => {
+        let call = ShellCall {
+          waited: recently_waited(&read, command),
+          ..read.call
+        };
+
+        job_refusal(command, call, home, read.cwd.as_deref(), job).await
+      }
       (tool, _, Some(path)) if FILE_WRITERS.contains(&tool) => {
-        file_refusal(&path, job).await.or_else(|| edit_refusal(tool, &read.given))
+        file_refusal(path, job).await.or_else(|| edit_refusal(tool, &read.given))
       }
       _ => None,
     };
@@ -372,6 +419,21 @@ pub async fn shell_hook(input: &str, refuses: Refuses, home: &str, job: &impl Jo
   }
 
   shell_guard(input, refuses)
+}
+
+// What the session's calls of the last window waited, read off its record only for a call that waits in the
+// foreground; nothing where the record cannot be read or a subagent made the call.
+fn recently_waited(read: &HookInput, command: &str) -> Duration {
+  let transcript = read.transcript.as_deref().filter(|_| !read.subagent && !read.call.background);
+  let Some(transcript) = transcript.filter(|_| waits_of(command).most() > 0.0) else {
+    return Duration::ZERO;
+  };
+  let window = i64::try_from(SHELL_WAITS.recent_window_seconds * 1000).unwrap_or(i64::MAX);
+  let since = chrono::Utc::now().timestamp_millis() - window;
+
+  // A call answered inside the window may have been made before it.
+  crate::door::place_run::transcript_since(Path::new(transcript), since - window)
+    .map_or(Duration::ZERO, |records| waited_since(&records, since))
 }
 
 // The call's whole input again, as the program takes a rewritten call: the whole input replaces the one it had.
@@ -429,21 +491,45 @@ pub async fn agent_status(asked: &Asked, input: &str, ground: &Ground<'_>) -> Ve
   let place = Path::new(&asked.place);
   let kind = asked.kind.as_str();
 
+  if kind == behind::KIND {
+    behind::run(place, input, ground.env).await;
+
+    return vec![];
+  }
+
   // The tool brief reads only the call it is handed and the place's list of tools it briefed.
   if kind == TOOL_KIND {
     let payload = serde_json::from_str::<Value>(input).unwrap_or(Value::Null);
+    let briefed = match &asked.behind {
+      Some(binary) => super::tool_brief::brief_behind(place, &payload, ground.env, binary).await,
+      None => super::tool_brief::brief(place, &payload).await,
+    };
 
-    return super::tool_brief::brief(place, &payload).await.into_iter().collect();
+    return briefed.into_iter().collect();
   }
 
   if kind == RECALL_KIND {
     let payload = serde_json::from_str::<Value>(input).unwrap_or(Value::Null);
 
-    return super::step_recall::after_call(place, &payload, ground.env).await.into_iter().collect();
+    let behind = asked.behind.as_deref();
+
+    return super::step_recall::after_call(place, &payload, ground.env, behind)
+      .await
+      .into_iter()
+      .collect();
   }
 
   // What was handed over is kept as it came where it is not the JSON the program promises.
   let payload = serde_json::from_str::<Value>(input).unwrap_or_else(|_| Value::String(input.to_owned()));
+  // A compaction takes what the session was handed out of its context, so it opens a new key.
+  let compacted = kind == "start" && payload.get("source").and_then(Value::as_str) == Some("compact");
+
+  if compacted {
+    super::session_key::renew(place, &payload, ground.now_ms);
+  } else if kind == "start" {
+    super::session_key::stand(place, &payload);
+  }
+
   // A person's line, on a line that composes typed lines: asked before the submit is recorded, since
   // recording it opens the person's send.
   let notices = if asked.carry_background { Notices::Apart } else { Notices::Joined };
@@ -456,7 +542,8 @@ pub async fn agent_status(asked: &Asked, input: &str, ground: &Ground<'_>) -> Ve
     }
 
     // The notice's words reach the chat as the line `[agency]` tells; only what they call up is added here.
-    let memories = super::step_recall::at_prompt(place, &payload, ground.env).await;
+    let memories =
+      super::step_recall::at_prompt(place, &payload, ground.env, asked.behind.as_deref()).await;
 
     return memories.map(|memories| submit_output(&memories)).into_iter().collect();
   }
@@ -504,7 +591,7 @@ pub async fn agent_status(asked: &Asked, input: &str, ground: &Ground<'_>) -> Ve
         kind,
         &payload,
         ground.now_ms,
-        round_owes_more(place, kind, &payload, notices),
+        round_owes_more(place, kind, &payload, ground.now_ms, notices),
         login.as_ref(),
       )
     }
@@ -516,6 +603,11 @@ pub async fn agent_status(asked: &Asked, input: &str, ground: &Ground<'_>) -> Ve
 
   if kind == "status" {
     printed.push(status_line(read_run(place).as_ref()));
+  }
+
+  // A subagent's compaction is its own conversation's.
+  if compacted && payload.get("agent_id").is_none() {
+    printed.push(compacted_output(asked.chat_line, ground.now_ms));
   }
 
   if notice {
@@ -544,7 +636,8 @@ pub async fn agent_status(asked: &Asked, input: &str, ground: &Ground<'_>) -> Ve
   }
 
   if kind == "submit"
-    && let Some(memories) = super::step_recall::at_prompt(place, &payload, ground.env).await
+    && let Some(memories) =
+      super::step_recall::at_prompt(place, &payload, ground.env, asked.behind.as_deref()).await
   {
     add_context(&mut printed, &memories);
   }

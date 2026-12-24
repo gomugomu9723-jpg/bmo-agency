@@ -3,26 +3,34 @@
 //! naming a person acts on that person's account alone; the deployment's own caller acts on the account the path
 //! names. Whether the person may make a change is the delegation chain's word for that person.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use harness_providers::ARCHIVE_PROVIDERS;
+use harness_providers::{ARCHIVE_PROVIDERS, Machine, OfferedModel, Provider};
 use policy::organisation::ORGANISATION;
 use policy::prompt_layers::PROMPT_LAYERS;
+use policy::roles::ROLES;
 use serde_json::{Value, json};
 
+use super::agent_roles::bundle_view;
 use super::claude_accounts::Judging;
+use super::custom_providers::{self, Custom};
 use super::role_agents::{queue_told, seats_changed, view};
+use super::walk_reads::field_refused;
 use super::{Call, Refused, Route, answer};
 use crate::access::Acting;
 use crate::chain::{self, Subject};
+use crate::organisation::declared;
 use crate::organisation::own_agents::{self, RoleSupply, Supplied};
+use crate::peak_hours;
 use crate::places::Ground;
-use crate::role_agents::{self, RoleAgent};
+use crate::role_agents::{self, Group, RoleAgent};
 
 // The account the path names, refused where a caller naming a person names another.
-fn account_of(call: &Call) -> impl std::future::Future<Output = Result<i64, Refused>> + Send + 'static {
+pub(super) fn account_of(
+  call: &Call,
+) -> impl std::future::Future<Output = Result<i64, Refused>> + Send + 'static {
   let account = call
     .param("ownerAccount")
     .map(str::trim)
@@ -57,18 +65,20 @@ fn road_view(road: Option<&crate::organisation::composition::Road>) -> Value {
 }
 
 // One agent of the person's as the routes answer it: the agent where it stands, the seat supplied where it is one,
-// and whether the person's own changes stand over that seat.
-fn agent_view(
-  agent: Option<&RoleAgent>,
+// the groups held fixed on it, where each of its settings comes from, and whether it stands otherwise than supplied.
+async fn agent_view(
+  ground: &Ground,
+  agent: &RoleAgent,
   supplied: Option<&Supplied>,
-  follows: bool,
+  role: &RoleSupply,
   standing: &super::role_agents::Standing,
-) -> Value {
-  let name = agent.map(|agent| agent.name.clone()).or_else(|| supplied.map(|seat| seat.name.clone()));
+) -> Result<Value, Refused> {
+  let fixed = declared::held_fixed(ground, agent, &Group::ALL).await?;
+  let organisation = supplied.map(|seat| &seat.declaration).or(role.template.as_ref());
 
-  json!({
-    "name": name,
-    "agent": agent.map(|agent| view(agent, follows, standing)),
+  Ok(json!({
+    "name": agent.name,
+    "agent": view(agent, role.role.follows_asker, standing),
     "supplied": supplied.map(|seat| json!({
       "road": road_view(seat.road.as_ref()),
       "from": seat.from,
@@ -76,11 +86,23 @@ fn agent_view(
       "editable": seat.editable(),
       "fixed": seat.declaration.fixed_groups().iter().map(|group| group.word()).collect::<Vec<_>>(),
     })),
-    "changed": match (agent, supplied) {
-      (Some(agent), Some(seat)) => !own_agents::as_supplied(agent, seat),
-      _ => false,
-    },
-  })
+    "fixed": fixed.into_iter().map(Group::word).collect::<Vec<_>>(),
+    "origins": own_agents::origins(agent, organisation),
+    "changed": supplied.is_some_and(|seat| !own_agents::as_supplied(agent, seat)),
+  }))
+}
+
+// What an agent of the role follows where it lays nothing of its own, for this person.
+async fn preset_view(ground: &Ground, role: &RoleSupply, person: i64) -> Result<Value, Refused> {
+  let held = &role.role;
+
+  Ok(json!({
+    "prompt": held.prompt_for(Some(person)),
+    "providerPrompts": crate::agent_roles::provider_prompts(&ground.db, &held.name).await?,
+    "bundles": held.bundles_for(Some(person)),
+    "skills": crate::builtins::role_skills(ground, &held.name, Some(person)).await?,
+    "followsAsker": held.follows_asker,
+  }))
 }
 
 // Every role as it stands for the person, with the agents they hold: the seats supplied first, in their order, then
@@ -94,34 +116,34 @@ async fn roles_view(ground: &Ground, person: i64) -> Result<Vec<Value>, Refused>
 
   for role in &supply {
     let standing = super::role_agents::Standing::of_role(ground, &role.role.name).await?;
-    let mut agents: Vec<Value> = role
-      .supplied
+    let supplied = role.supplied.iter().filter_map(|seat| {
+      held.iter().find(|agent| agent.name == seat.name).map(|agent| (agent, Some(seat)))
+    });
+    let own = held
       .iter()
-      .filter(|seat| held.iter().any(|agent| agent.name == seat.name))
-      .map(|seat| {
-        let agent = held.iter().find(|agent| agent.name == seat.name);
-
-        agent_view(agent, Some(seat), role.role.follows_asker, &standing)
+      .filter(|agent| {
+        agent.role == role.role.name && !role.supplied.iter().any(|seat| seat.name == agent.name)
       })
-      .collect();
+      .map(|agent| (agent, None));
+    let mut agents = Vec::new();
 
-    agents.extend(
-      held
-        .iter()
-        .filter(|agent| {
-          agent.role == role.role.name && !role.supplied.iter().any(|seat| seat.name == agent.name)
-        })
-        .map(|agent| agent_view(Some(agent), None, role.role.follows_asker, &standing)),
-    );
+    for (agent, seat) in supplied.chain(own) {
+      agents.push(agent_view(ground, agent, seat, role, &standing).await?);
+    }
 
     out.push(json!({
       "role": role.role.name,
       "label": role.role.label,
-      "description": role.role.description,
+      "description": role
+        .role
+        .layer(Some(person))
+        .and_then(|layer| layer.description.as_ref())
+        .or(role.role.description.as_ref()),
       "line": role.role.line,
-      "off": role.off,
-      "offFrom": role.off_from,
+      "off": role.is_off(),
+      "offFrom": role.turned_off_by(person),
       "most": ORGANISATION.own_agents.most_agents,
+      "preset": preset_view(ground, role, person).await?,
       "agents": agents,
     }));
   }
@@ -153,17 +175,23 @@ async fn providers_view(ground: &Ground, person: i64) -> Result<Vec<Value>, Refu
 }
 
 async fn whole_view(ground: &Ground, person: i64) -> Result<Value, Refused> {
-  let (add, road) = futures_util::try_join!(
+  let (add, road, own_roles, extensions) = futures_util::try_join!(
     own_agents::may_add(ground, person),
-    own_agents::may_choose_road(ground, person)
+    own_agents::may_choose_road(ground, person),
+    crate::organisation::own_roles::may_change(ground, person),
+    own_agents::may_change_extensions(ground, person)
   )?;
 
   Ok(json!({
     "account": person,
     "add": add.view(),
     "road": road.view(),
+    "ownRoles": own_roles.view(),
+    "extensions": extensions.view(),
     "roles": roles_view(ground, person).await?,
     "providers": providers_view(ground, person).await?,
+    "bundles": ROLES.bundles.iter().map(|bundle| bundle_view(&bundle.name)).collect::<Vec<_>>(),
+    "skills": crate::lines::agent_plugin::carried(&crate::lines::Trees::of(ground)),
   }))
 }
 
@@ -196,6 +224,47 @@ impl Route for OwnAgentList {
 
 crate::moved!(OwnAgentList);
 
+/// The models of a provider the person may stand a road on: those the provider offers, a model another person
+/// owns and a model filed under a unit the person does not stand on left out. The inner error says why the
+/// provider's catalogue was not read.
+pub(super) async fn open_models(
+  ground: &Ground,
+  machine: &Machine,
+  provider: &dyn Provider,
+  person: i64,
+) -> Result<Result<Vec<OfferedModel>, String>, Refused> {
+  let name = provider.name();
+  let offered = match super::harness::offered(Judging::of(ground), machine, provider).await {
+    Ok(offered) => offered,
+    Err(why) => return Ok(Err(why)),
+  };
+  let mut open = Vec::new();
+  let mut units = Vec::new();
+
+  for model in offered.models {
+    let owner = crate::supply::owner_of(ground, name, &model.id).await?;
+
+    if owner.is_some_and(|owner| owner != person) {
+      continue;
+    }
+
+    match crate::supply::model_unit(ground, name, &model.id).await? {
+      None => open.push(model),
+      Some(unit) => units.push((model, unit)),
+    }
+  }
+
+  // A unit's model stands before the unit's people alone: the same path that takes the unit's supply
+  // (docs/supply.md, 「Organisation supply」).
+  if !units.is_empty() {
+    let path = crate::supply::sources::path_for(ground, person).await;
+
+    open.extend(units.into_iter().filter(|(_, unit)| path.contains(unit)).map(|(model, _)| model));
+  }
+
+  Ok(Ok(open))
+}
+
 /// `GET /own-agents/{ownerAccount}/models/{providerName}`: the models of a provider the person may stand an agent
 /// on — a model another person owns and a model filed under a unit the person does not stand on left out —
 /// each with whether their supply carries it now, which a closed provider leaves none of.
@@ -209,33 +278,9 @@ impl Route for OwnAgentModels {
     let person = account_of(&call).await?;
     let name = call.param("providerName").unwrap_or_default().to_owned();
     let provider = super::harness::named(&name)?;
-    let offered = super::harness::offered(Judging::of(call.ground()), call.machine(), provider)
-      .await
+    let open = open_models(call.ground(), call.machine(), provider, person)
+      .await?
       .map_err(|why| Refused::new(StatusCode::SERVICE_UNAVAILABLE, why))?;
-    let mut open = Vec::new();
-    let mut units = Vec::new();
-
-    for model in &offered.models {
-      let owner = crate::supply::owner_of(call.ground(), &name, &model.id).await?;
-
-      if owner.is_some_and(|owner| owner != person) {
-        continue;
-      }
-
-      match crate::supply::model_unit(call.ground(), &name, &model.id).await? {
-        None => open.push(model),
-        Some(unit) => units.push((model, unit)),
-      }
-    }
-
-    // A unit's model stands before the unit's people alone: the same path that takes the unit's supply
-    // (docs/supply.md, 「Organisation supply」).
-    if !units.is_empty() {
-      let path = crate::supply::sources::path_for(call.ground(), person).await;
-
-      open.extend(units.into_iter().filter(|(_, unit)| path.contains(unit)).map(|(model, _)| model));
-    }
-
     let ids: Vec<String> = open.iter().map(|model| model.id.clone()).collect();
     let carried = crate::supply::carries(call.ground(), person, &name, &ids).await?;
     let models: Vec<Value> = open
@@ -276,7 +321,7 @@ impl Route for OwnAgentCreate {
       .await?
       .required("own-agents-withheld", "add agents of their own")?;
 
-    if role.off {
+    if role.is_off() {
       return Err(
         Refused::new(StatusCode::FORBIDDEN, format!("The role {} is off for the person", role.role.name))
           .with_code("role-off"),
@@ -353,10 +398,9 @@ impl Route for OwnAgentCreate {
     seats_changed(call.store(), call.events(), &agent.role).await?;
     queue_told(&call);
 
-    Ok(answer(
-      StatusCode::CREATED,
-      agent_view(Some(&agent), None, role.role.follows_asker, &super::role_agents::Standing::default()),
-    ))
+    let view = agent_view(ground, &agent, None, &role, &super::role_agents::Standing::default()).await?;
+
+    Ok(answer(StatusCode::CREATED, view))
   }
 }
 
@@ -382,28 +426,21 @@ async fn theirs(
 async fn seat_answered(
   call: Call,
   agent: &RoleAgent,
-  follows: bool,
+  role: &RoleSupply,
   seat: Option<&Supplied>,
-  copies: Option<bool>,
 ) -> Result<Response, Refused> {
   role_agents::write(call.store(), agent).await?;
-
-  if let Some(on) = copies {
-    role_agents::switch_copies(call.store(), &agent.name, on)
-      .await
-      .map_err(Refused::failed)?;
-  }
 
   seats_changed(call.store(), call.events(), &agent.role).await?;
   queue_told(&call);
 
   let standing = super::role_agents::Standing::of_role(call.ground(), &agent.role).await?;
 
-  Ok(answer(StatusCode::OK, agent_view(Some(agent), seat, follows, &standing)))
+  Ok(answer(StatusCode::OK, agent_view(call.ground(), agent, seat, role, &standing).await?))
 }
 
-/// `PATCH /own-agents/{ownerAccount}/{agentName}`: an agent of the person's laid on another road, or switched on
-/// or off.
+/// `PATCH /own-agents/{ownerAccount}/{agentName}`: an agent of the person's laid on another road, switched on or
+/// off, or given settings of its own in place of its role's.
 pub struct OwnAgentChange;
 
 impl Route for OwnAgentChange {
@@ -416,27 +453,17 @@ impl Route for OwnAgentChange {
     let ground = call.ground();
     let name = call.param("agentName").unwrap_or_default().to_owned();
     let (mut agent, role, seat) = theirs(ground, &name, person).await?;
+    let before = agent.clone();
 
-    let project_use_was = agent.project_use;
-    let touched: Vec<crate::role_agents::Group> = [
-      ("road", crate::role_agents::Group::Roads),
-      ("enabled", crate::role_agents::Group::Switch),
-      ("projectUse", crate::role_agents::Group::Switch),
-    ]
-    .into_iter()
-    .filter(|(field, _)| body.get(field).is_some())
-    .map(|(_, group)| group)
-    .collect();
-
-    crate::organisation::declared::fixed_guard(ground, &agent, &touched).await?;
+    declared::fixed_guard(ground, &agent, &declared::touched(&body)).await?;
+    own_agents::change_allowed(ground, person, &body).await?;
 
     if let Some(road) = own_agents::road_asked(&body)? {
-      own_agents::may_choose_road(ground, person)
-        .await?
-        .required("road-choice-withheld", "choose a road")?;
       own_agents::carried(ground, person, road.as_ref()).await?;
       agent = own_agents::laid(ground, agent, road.as_ref()).await?;
     }
+
+    super::role_agents::settings_laid(ground, &mut agent, &body)?;
 
     if let Some(enabled) = body.get("enabled") {
       let enabled = enabled.as_bool().ok_or_else(|| {
@@ -468,16 +495,21 @@ impl Route for OwnAgentChange {
       })?;
     }
 
-    let copies = (agent.project_use != project_use_was).then_some(agent.project_use);
+    if let Some(peak_rest) = body.get("peakRest") {
+      agent.peak_rest = super::role_agents::peak_rest_judged(peak_rest)?;
+    }
 
-    seat_answered(call, &agent, role.role.follows_asker, seat.as_ref(), copies).await
+    super::role_agents::peak_work_judged(ground, &mut agent, &body).await?;
+    agent.hold_changes(&before);
+
+    seat_answered(call, &agent, &role, seat.as_ref()).await
   }
 }
 
 crate::moved!(OwnAgentChange);
 
-/// `POST /own-agents/{ownerAccount}/{agentName}/back`: a seat supplied to the person stands again as supplied — on,
-/// on the road supplied — made where it no longer stands. Open whatever the chain withholds, since it only takes the
+/// `POST /own-agents/{ownerAccount}/{agentName}/back`: a seat supplied to the person stands again as supplied —
+/// every group as its declaration's — made where it no longer stands. Open whatever the chain withholds, since it only takes the
 /// person's own change away.
 pub struct OwnAgentBack;
 
@@ -498,18 +530,16 @@ impl Route for OwnAgentBack {
           .with_code("not-supplied")
       })?;
     let agent = match role_agents::named(call.store(), &name).await? {
-      Some(agent) if agent.owner_account == Some(person) => {
-        let mut agent = own_agents::laid(ground, agent, seat.road.as_ref()).await?;
-
-        agent.enabled = true;
+      Some(mut agent) if agent.owner_account == Some(person) => {
+        super::declarations::lay(&mut agent, &seat.declaration, &Group::ALL);
         agent.declared_from = Some(seat.declaration.name.clone());
-        agent
+        super::role_agents::judged(ground, agent, &json!({})).await?
       }
       Some(_) => return Err(not_theirs(&name)),
-      None => own_agents::seat_of(ground, &seat, person, seat.road.as_ref()).await?,
+      None => own_agents::seat_of(ground, &seat, person).await?,
     };
 
-    seat_answered(call, &agent, role.role.follows_asker, Some(&seat), None).await
+    seat_answered(call, &agent, role, Some(&seat)).await
   }
 }
 
@@ -546,6 +576,7 @@ impl Route for OwnAgentDelete {
     }
 
     role_agents::remove(call.store(), &agent.name).await?;
+    role_agents::settle_copies(call.ground()).await?;
     queue_told(&call);
 
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -558,7 +589,7 @@ crate::moved!(OwnAgentDelete);
 
 // The person's agents an instruction may name: their supervisors and their role agents, each with its label.
 async fn named_agents(ground: &Ground, person: i64) -> Result<Vec<Value>, Refused> {
-  let mut out: Vec<Value> = crate::supervisors::every(&ground.db)
+  let mut out: Vec<Value> = crate::supervisors::unbound(&ground.db)
     .await?
     .into_iter()
     .filter(|supervisor| supervisor.owner_account == Some(person))
@@ -634,7 +665,7 @@ fn bad_instructions(error: impl Into<String>, field: &str) -> Refused {
 }
 
 // One instruction as the body gives it: a text of at most the policy's characters, an empty one none.
-fn instruction(value: Option<&Value>, field: &str) -> Result<Option<String>, Refused> {
+pub(super) fn instruction(value: Option<&Value>, field: &str) -> Result<Option<String>, Refused> {
   match value {
     None | Some(Value::Null) => Ok(None),
     Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
@@ -706,3 +737,181 @@ impl Route for OwnInstructionsWrite {
 }
 
 crate::moved!(OwnInstructionsWrite);
+
+// Whether a person may be told of a custom provider: not another person's, nor a unit's they do not stand on.
+async fn told_of(ground: &Ground, custom: &Custom, person: i64) -> bool {
+  if custom.owner_account.is_some_and(|owner| owner != person) {
+    return false;
+  }
+
+  match custom.owner_unit {
+    Some(unit) => crate::supply::sources::path_for(ground, person).await.contains(&unit),
+    None => true,
+  }
+}
+
+// The providers a person may choose for their rest hours, name and label: each built in, each custom one they may be
+// told of and each their hours already name.
+async fn rest_providers(ground: &Ground, person: i64) -> Result<Vec<(String, String)>, Refused> {
+  let mut used = peak_hours::without_defaults(&ground.db, person).await?;
+
+  for held in peak_hours::list(&ground.db, Some(person)).await? {
+    used.extend(held.providers.unwrap_or_default());
+  }
+
+  let mut out = Vec::new();
+
+  for name in ARCHIVE_PROVIDERS {
+    out.push((name.to_owned(), super::harness::named(name)?.declared().label.clone()));
+  }
+
+  for custom in custom_providers::every(&ground.db).await? {
+    if used.contains(&custom.name) || told_of(ground, &custom, person).await {
+      out.push((custom.name, custom.label));
+    }
+  }
+
+  Ok(out)
+}
+
+async fn rest_names(ground: &Ground, person: i64) -> Result<BTreeSet<String>, Refused> {
+  Ok(rest_providers(ground, person).await?.into_iter().map(|(name, _)| name).collect())
+}
+
+// A person's rest hours: their own windows, the platform's, naming no provider the person may not be told of, the
+// providers they take none of the platform's for, and those they may choose.
+async fn rest_hours_view(ground: &Ground, person: i64) -> Result<Value, Refused> {
+  let now = peak_hours::now();
+  let providers = rest_providers(ground, person).await?;
+  let windows = peak_hours::list(&ground.db, Some(person)).await?;
+  let windows: Vec<Value> = windows.iter().map(|held| held.view(now)).collect();
+  let mut defaults = Vec::new();
+
+  for mut held in peak_hours::list(&ground.db, None).await? {
+    if let Some(names) = &mut held.providers {
+      names.retain(|name| providers.iter().any(|(told, _)| told == name));
+
+      if names.is_empty() {
+        continue;
+      }
+    }
+
+    defaults.push(held.view(now));
+  }
+
+  Ok(json!({
+    "windows": windows,
+    "defaults": defaults,
+    "withoutDefaults": peak_hours::without_defaults(&ground.db, person).await?,
+    "providers": providers
+      .into_iter()
+      .map(|(name, label)| json!({ "name": name, "label": label }))
+      .collect::<Vec<_>>(),
+  }))
+}
+
+/// `GET /own-agents/{ownerAccount}/rest-hours`: the person's rest windows and the platform's they stand beside.
+pub struct OwnRestHoursList;
+
+impl Route for OwnRestHoursList {
+  const METHOD: Method = Method::GET;
+  const PATH: &'static str = "/own-agents/{ownerAccount}/rest-hours";
+
+  async fn answer(&self, call: Call) -> Result<Response, Refused> {
+    let person = account_of(&call).await?;
+
+    Ok(answer(StatusCode::OK, rest_hours_view(call.ground(), person).await?))
+  }
+}
+
+crate::moved!(OwnRestHoursList);
+
+/// `POST /own-agents/{ownerAccount}/rest-hours`: a window added to the person's own.
+pub struct OwnRestHoursAdd;
+
+impl Route for OwnRestHoursAdd {
+  const METHOD: Method = Method::POST;
+  const PATH: &'static str = "/own-agents/{ownerAccount}/rest-hours";
+
+  async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
+    let person = account_of(&call).await?;
+    let body = call.body().await?;
+    let allowed = rest_names(call.ground(), person).await?;
+    let added = peak_hours::added(call.store(), Some(person), &body, &allowed)
+      .await
+      .map_err(field_refused)?;
+
+    queue_told(&call);
+
+    Ok(answer(StatusCode::CREATED, added.view(peak_hours::now())))
+  }
+}
+
+crate::moved!(OwnRestHoursAdd);
+
+/// `PUT /own-agents/{ownerAccount}/rest-hours`: the providers the person takes none of the platform's windows for.
+pub struct OwnRestDefaultsSet;
+
+impl Route for OwnRestDefaultsSet {
+  const METHOD: Method = Method::PUT;
+  const PATH: &'static str = "/own-agents/{ownerAccount}/rest-hours";
+
+  async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
+    let person = account_of(&call).await?;
+    let body = call.body().await?;
+    let allowed = rest_names(call.ground(), person).await?;
+
+    peak_hours::set_without_defaults(call.store(), person, &body, &allowed)
+      .await
+      .map_err(field_refused)?;
+    queue_told(&call);
+
+    Ok(answer(StatusCode::OK, rest_hours_view(call.ground(), person).await?))
+  }
+}
+
+crate::moved!(OwnRestDefaultsSet);
+
+/// `PUT /own-agents/{ownerAccount}/rest-hours/{id}`: a window of the person's own written anew.
+pub struct OwnRestHoursChange;
+
+impl Route for OwnRestHoursChange {
+  const METHOD: Method = Method::PUT;
+  const PATH: &'static str = "/own-agents/{ownerAccount}/rest-hours/{id}";
+
+  async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
+    let person = account_of(&call).await?;
+    let id = call.param("id").unwrap_or_default().to_owned();
+    let body = call.body().await?;
+    let allowed = rest_names(call.ground(), person).await?;
+    let changed = peak_hours::changed(call.store(), Some(person), &id, &body, &allowed)
+      .await
+      .map_err(field_refused)?;
+
+    queue_told(&call);
+
+    Ok(answer(StatusCode::OK, changed.view(peak_hours::now())))
+  }
+}
+
+crate::moved!(OwnRestHoursChange);
+
+/// `DELETE /own-agents/{ownerAccount}/rest-hours/{id}`: a window of the person's own taken away.
+pub struct OwnRestHoursDrop;
+
+impl Route for OwnRestHoursDrop {
+  const METHOD: Method = Method::DELETE;
+  const PATH: &'static str = "/own-agents/{ownerAccount}/rest-hours/{id}";
+
+  async fn answer(&self, call: Call) -> Result<Response, Refused> {
+    let person = account_of(&call).await?;
+    let id = call.param("id").unwrap_or_default().to_owned();
+
+    peak_hours::removed(call.store(), Some(person), &id).await.map_err(field_refused)?;
+    queue_told(&call);
+
+    Ok(StatusCode::NO_CONTENT.into_response())
+  }
+}
+
+crate::moved!(OwnRestHoursDrop);

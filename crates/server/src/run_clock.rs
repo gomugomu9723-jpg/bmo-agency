@@ -507,6 +507,10 @@ impl<W: Watch + Send> Watch for Asked<'_, W> {
     self.inner.said(outcome)
   }
 
+  fn timed(&mut self, line: &str) -> impl Future<Output = ()> + Send {
+    self.inner.timed(line)
+  }
+
   async fn overtime(&mut self, overdue: &Overrun) -> Overtime {
     let asked = match self.ask {
       Some(ask) => self.looked(ask, overdue).await,
@@ -546,6 +550,10 @@ impl<W: Watch + Send> Watch for Asked<'_, W> {
 
   fn cuts_on_stop(&self) -> bool {
     self.inner.cuts_on_stop()
+  }
+
+  fn job(&self) -> Option<i64> {
+    self.inner.job()
   }
 
   fn waiting(&mut self, waiting: Option<agent_session::Waiting>) -> impl Future<Output = ()> + Send {

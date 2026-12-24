@@ -10,6 +10,8 @@
 //! reads as no command at all: the shell refuses the first, and the second is out of this reading's
 //! sight as a script file is.
 
+use std::time::Duration;
+
 use brush_parser::word::{self, WordPiece, WordPieceWithSource};
 use brush_parser::{ParserOptions, Token};
 
@@ -46,6 +48,8 @@ pub struct Substitution {
 pub struct Heredoc {
   pub opener: String,
   pub text: String,
+  /// Whether its delimiter was quoted, so the shell expands nothing in the text.
+  pub quoted: bool,
 }
 
 /// A command line read: its simple commands in order, the substitutions standing in their words, and the
@@ -177,6 +181,7 @@ pub fn split(text: &str) -> Split {
             _ => String::new(),
           };
           let plain = brush_parser::unquote_str(&tag);
+          let tag_quoted = tag != plain;
           let mut next = at + 2;
           let mut body = String::new();
 
@@ -196,6 +201,7 @@ pub fn split(text: &str) -> Split {
           read.heredocs.push(Heredoc {
             opener: line_at(text, byte(span.start.index)),
             text: body,
+            quoted: tag_quoted,
           });
           descriptor = None;
           at = next;
@@ -265,29 +271,6 @@ fn heredoc_tokens(tokens: &[Token]) -> Vec<usize> {
   }
 
   held
-}
-
-/// The text with every heredoc's body and closing delimiter taken out, the line that opened it kept: what
-/// the shell runs as commands, apart from the text a command carries. Text the tokenizer cannot read stands
-/// as it is.
-pub fn without_heredoc_bodies(text: &str) -> String {
-  let Ok(tokens) = brush_parser::tokenize_str(text) else {
-    return text.to_owned();
-  };
-  let places = offsets(text);
-  let byte = |at: usize| places.get(at).copied().unwrap_or(text.len());
-  let mut kept = String::with_capacity(text.len());
-  let mut from = 0;
-
-  for at in heredoc_tokens(&tokens) {
-    let (start, end) = span_of(&tokens[at]);
-
-    kept.push_str(&text[from.min(byte(start))..byte(start)]);
-    from = byte(end);
-  }
-
-  kept.push_str(&text[from.min(text.len())..]);
-  kept
 }
 
 /// The command as the shell reads its structure: its tokens one space apart, heredoc bodies out and every
@@ -460,6 +443,21 @@ pub struct Run {
   /// runs on past it: one that names no kill after the ask (`-k`, `--kill-after`) and whose signal is not
   /// `KILL`.
   pub soft_timeout: bool,
+  /// The shortest end a `timeout` among the runners puts to the program.
+  pub timeout: Option<Duration>,
+}
+
+/// A length as `sleep` and `timeout` take one, in seconds: a number with `s`, `m`, `h`, `d` or no suffix.
+pub fn seconds_of(word: &str) -> Option<f64> {
+  let (number, unit) = match word.chars().last()? {
+    's' => (&word[..word.len() - 1], 1.0),
+    'm' => (&word[..word.len() - 1], 60.0),
+    'h' => (&word[..word.len() - 1], 3600.0),
+    'd' => (&word[..word.len() - 1], 86400.0),
+    _ => (word, 1.0),
+  };
+
+  number.parse::<f64>().ok().map(|value| value * unit).filter(|seconds| *seconds >= 0.0)
 }
 
 // What may stand in front of a program without being it: runners, and the words of the shell's own
@@ -512,6 +510,7 @@ fn past_options(name: &str, words: &[String], mut at: usize) -> (usize, bool) {
 pub fn program_of(words: &[String]) -> Option<Run> {
   let mut passed = vec![];
   let mut soft_timeout = false;
+  let mut timeout: Option<Duration> = None;
   let mut at = 0;
 
   while at < words.len() {
@@ -533,6 +532,12 @@ pub fn program_of(words: &[String]) -> Option<Run> {
       if name == "timeout"
         && words.get(at).is_some_and(|word| word.starts_with(|ch: char| ch.is_ascii_digit()))
       {
+        // `timeout 0` sets no end.
+        let limit = seconds_of(&unquoted(&words[at]))
+          .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+          .filter(|limit| !limit.is_zero());
+
+        timeout = [timeout, limit].into_iter().flatten().min();
         at += 1;
         soft_timeout |= !forced;
       }
@@ -546,6 +551,7 @@ pub fn program_of(words: &[String]) -> Option<Run> {
       args: words[at + 1..].to_vec(),
       runners: passed,
       soft_timeout,
+      timeout,
     });
   }
 

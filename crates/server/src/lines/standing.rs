@@ -101,6 +101,35 @@ pub fn member_model(machine: &Machine, road: &'static str, name: &str) -> Result
   Ok(GatewayModel::member(machine, road, &held))
 }
 
+// The provider whose models are the registry's registrations, carried by Claude Code on the gateway.
+const REGISTERED_PROVIDER: &str = "registered";
+
+/// The gateway model a road's model is, with its window and answer ceiling: a registration, or a member of an
+/// external provider's road. None for a road whose model is not on the gateway, such as Claude Code's own.
+pub async fn gateway_model(
+  ground: &Ground,
+  machine: &Machine,
+  provider: &str,
+  model: &str,
+  card: Option<&crate::cards::Held>,
+) -> Result<Option<GatewayModel>, Refusal> {
+  match provider {
+    REGISTERED_PROVIDER => {
+      let registration = super::pieces::registration_named(ground, model).await?;
+      let window = crate::cards::window(ground, &registration, card).await?;
+
+      Ok(Some(GatewayModel::registration(machine, &registration, window)))
+    }
+    road if crate::chat_stand_in::member_declared(road) => {
+      let provider = harness_providers::provider(road)
+        .ok_or_else(|| fault(format!("{road} is no provider of this build")))?;
+
+      member_model(machine, provider.name(), model).map(Some)
+    }
+    _ => Ok(None),
+  }
+}
+
 /// The model a run on the gateway goes out on: a registration, or a member of an external provider's road.
 /// The home, the window, the answer ceiling and the thinking default are the model's own.
 #[derive(Clone, Debug)]
@@ -234,7 +263,11 @@ pub async fn gateway_command(
     json!({ "options": [{ "model": placed.clone(), "label": held.label }] }),
   );
 
-  let settings = write_place_settings(&place.path, picked, &status_root(ground), on.holds)?;
+  let holds = Holds {
+    max_subagents: crate::notice_settings::max_subagents(&ground.db).await,
+    ..on.holds
+  };
+  let settings = write_place_settings(&place.path, picked, &status_root(ground), holds)?;
   let answer_tokens = answer_tokens.unwrap_or(held.answer_tokens);
 
   // A window read from a card leaves the answer ceiling unchecked until now: one that leaves no room in it is
@@ -265,9 +298,12 @@ pub async fn gateway_command(
   // stands on its seat's owner's node, which is handed that account's call key and never the gateway's own.
   let run_agent =
     crate::apart_places::session_agent(&ground.roots.data, on.agent).unwrap_or_else(|| on.agent.to_owned());
+  let kept_as = crate::supervisor_run::room_settings::supply_name(&ground.db, &run_agent, on.place)
+    .await
+    .map_err(|why| fault(why.detail))?;
   let chosen = crate::role_agents::composed_seat()
     .and_then(|seat| crate::supply::chosen_for(&ground.roots.data, &seat))
-    .or_else(|| crate::supply::chosen_for(&ground.roots.data, &run_agent));
+    .or_else(|| crate::supply::chosen_for(&ground.roots.data, &kept_as));
   let account = match &chosen {
     Some(chosen) => chosen.account,
     None => crate::supply::account_of(ground, on.agent).await?,

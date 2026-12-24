@@ -27,8 +27,9 @@ async fn server(told: Arc<Mutex<Vec<Value>>>) -> u16 {
           axum::Json(json!({
             "jobId": 7,
             "heads": {},
-            "liveChecks": asked["liveChecks"],
+            "liveChecks": asked.get("liveChecks").cloned().unwrap_or_else(|| json!([])),
             "parts": asked.get("parts").cloned().unwrap_or_else(|| json!([])),
+            "blocked": asked.get("blocked"),
           })),
         )
       }
@@ -40,13 +41,28 @@ async fn server(told: Arc<Mutex<Vec<Value>>>) -> u16 {
 }
 
 // `bmo job done` as a job's shell runs it, with the variables given and none of the run's own of the caller's.
-fn done(data: &std::path::Path, port: u16, env: &[(&str, String)], parts: &[&str]) -> (i32, String) {
+fn done(
+  data: &std::path::Path,
+  port: u16,
+  env: &[(&str, String)],
+  parts: &[&str],
+  part_in: &[&str],
+  did_part: Option<&str>,
+) -> (i32, String) {
   let mut command = std::process::Command::new(binary::path("bmo-agency"));
 
   command.args(["job", "done", "--live-check", "the filter offers the four categories"]);
 
   for part in parts {
     command.args(["--part", part]);
+  }
+
+  for repository in part_in {
+    command.args(["--part-in", repository]);
+  }
+
+  if let Some(number) = did_part {
+    command.args(["--did-part", number]);
   }
 
   let ran = command
@@ -90,6 +106,8 @@ async fn a_job_s_shell_in_a_standing_program_s_place_says_its_work_is_done_for_t
     port,
     &[("BMO_AGENT_PLACE", place.path().to_string_lossy().into_owned())],
     &[],
+    &[],
+    None,
   );
 
   assert_eq!(code, 0, "{said}");
@@ -106,17 +124,42 @@ async fn a_job_s_shell_in_a_standing_program_s_place_says_its_work_is_done_for_t
     port,
     &[("BMO_AGENT_PLACE", place.path().to_string_lossy().into_owned())],
     &["Mend the guard", "Mend its test"],
+    &["bmo-agency", "bmo-pipeline"],
+    Some("2"),
   );
 
   assert_eq!(code, 0, "{said}");
   assert!(said.contains("the work runs in 2 parts"), "{said}");
   assert!(said.contains("Mend the guard") && said.contains("Mend its test"), "{said}");
   assert_eq!(told.lock().unwrap()[1]["parts"], json!(["Mend the guard", "Mend its test"]));
+  assert_eq!(told.lock().unwrap()[1]["partRepositories"], json!(["bmo-agency", "bmo-pipeline"]));
+  assert!(told.lock().unwrap()[0].get("partRepositories").is_none(), "no repository, no field");
+  assert_eq!(told.lock().unwrap()[1]["didPart"], json!(2));
+  assert!(told.lock().unwrap()[0].get("didPart").is_none(), "no part number, no field");
+
+  // A blocked word goes to the server, and the line says the job waits for the supervisor's answer.
+  let ran = std::process::Command::new(binary::path("bmo-agency"))
+    .args(["job", "done", "--blocked", "which of the two keys to keep"])
+    .env("BMO_DATA_DIR", data.path())
+    .env("AGENCY_CONTROL_PORT", port.to_string())
+    .env("BMO_MCP_TOKEN", "a-job-token")
+    .env("BMO_AGENT_PLACE", place.path())
+    .env_remove("BMO_RUN_NAME")
+    .env_remove("AGENCY_CONTROL_TOKEN")
+    .env_remove("AGENCY_CONTROL_TOKEN_FILE")
+    .stdin(std::process::Stdio::null())
+    .output()
+    .unwrap();
+  let said = String::from_utf8_lossy(&ran.stdout);
+
+  assert!(ran.status.success(), "{said}{}", String::from_utf8_lossy(&ran.stderr));
+  assert!(said.contains("the job waits for the answer: which of the two keys to keep"), "{said}");
+  assert_eq!(told.lock().unwrap()[2]["blocked"], json!("which of the two keys to keep"));
 
   // A process in no run of a job is refused, and nothing is told.
-  let (code, said) = done(data.path(), port, &[], &[]);
+  let (code, said) = done(data.path(), port, &[], &[], &[], None);
 
   assert_ne!(code, 0, "{said}");
   assert!(said.contains("not run inside one"), "{said}");
-  assert_eq!(told.lock().unwrap().len(), 2);
+  assert_eq!(told.lock().unwrap().len(), 3);
 }

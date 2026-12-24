@@ -7,9 +7,6 @@ label = "Claude Code"
 # The shape its addresses are asked in, in the one form every provider but Codex answers (docs/providers.md).
 protocol = "anthropic"
 
-# A mapping of it carries no ceiling on the answer's tokens: the provider publishes none.
-caps_answer_tokens = false
-
 # Its engine is the owner's own: Claude Code on the owner's own logins.
 owners_engine = true
 
@@ -39,24 +36,26 @@ suffix = "-cc.json"
 # answers in the call that ran it rather than in a notice that wakes the session and a second call that reads
 # it. The tool clock watches no call shorter than its own floor, which stands above this wait. And the tool search
 # switched off, so every tool a line shows is loaded up front and no call is spent fetching a deferred one's
-# schema, the line's own few tools and `TaskStop` among them.
-variables = { CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS = "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "0", CLAUDE_CODE_ENABLE_AWAY_SUMMARY = "0", CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1", CLAUDE_CODE_DISABLE_BUNDLED_SKILLS = "1", CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS = "120000", ENABLE_TOOL_SEARCH = "false" }
+# schema, the line's own few tools and `TaskStop` among them. And the advisor kept on where the program turns it
+# off: without the program's nonessential traffic, as a gateway road runs, and on the program's own end date.
+variables = { CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS = "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "0", CLAUDE_CODE_ENABLE_AWAY_SUMMARY = "0", CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1", CLAUDE_CODE_DISABLE_BUNDLED_SKILLS = "1", CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS = "120000", ENABLE_TOOL_SEARCH = "false", CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR = "1" }
 # The variables a job's program takes beside them, in its settings' env: a subagent opens no agent of its own,
-# and no more than four run at once (the maker's sub-agents document, code.claude.com/docs/en/sub-agents).
-job_variables = { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH = "1", CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = "4" }
+# and no more run at once than the setting `maxSubagents`, whose default the concurrent count here is (the
+# maker's sub-agents document, code.claude.com/docs/en/sub-agents).
+job_variables = { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH = "1", CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = "3" }
 # The program's own subagent types, each denied by name as Agent(<type>) on a line whose carries do not keep it
 # (docs/launch-lines.md, 「What a line carries」).
 agent_types = ["claude", "claude-code-guide", "Explore", "general-purpose", "Plan", "statusline-setup"]
 # The plugins the program builds in that bring a run what no role declares — guides, tips, a chart server, a
 # diagram and a diff renderer, the reading of a checkout's AGENTS.md beside its CLAUDE.md, its own platform's
-# helpers — each named off under enabledPlugins in every settings file a line hands its program, so none of
+# helpers, its guidance to write a plan into a file of its own and wait for comments — each named off under enabledPlugins in every settings file a line hands its program, so none of
 # their servers, skills or instructions reaches a run (docs/launch-lines.md, 「The CLI's own skills and plugins
 # are switched off on every line」). Each is named as the program names it, its marketplace `builtin` added. The
 # built-in plugins that hold the program's own security, privacy and telemetry defaults stay as they are.
 builtin_plugins = [
   "cc-plugin-agents-md", "cc-plugin-claude-test", "cc-plugin-diff", "cc-plugin-easel", "cc-plugin-mermaid",
-  "cc-plugin-mods-guide", "cc-plugin-plugin-authoring", "cc-plugin-responsive-mode", "cc-plugin-tips",
-  "cc-plugin-you-should-know", "claude-platform",
+  "cc-plugin-mods-guide", "cc-plugin-plan", "cc-plugin-plugin-authoring", "cc-plugin-responsive-mode",
+  "cc-plugin-tips", "cc-plugin-you-should-know", "claude-platform",
 ]
 # The variables the program reads a login off: a configuration directory of its own, or a token handed
 # straight over.
@@ -86,10 +85,11 @@ keepalive_idle_minutes = 40
 # is read, and for how many passes a reading stands — enough to ride out a
 # passing failure of the endpoint, few enough that a quota that came back early stops closing its login —
 # and how long an account the endpoint refused for asking too often is left unasked where its refusal names
-# no moment of its own.
+# no moment of its own. The endpoint refuses a machine that asks every minute for each account, pausing an
+# account for up to an hour, so a pass comes every five minutes.
 url = "https://api.anthropic.com/oauth/usage"
-pass_seconds = 60
-fresh_passes = 30
+pass_seconds = 300
+fresh_passes = 6
 refused_pause_seconds = 300
 # The run of the CLI that renews a directory account's login as it goes out, asked by the reader on a login
 # found expired or refused and by a run going out on a login near its end (docs/cache-fallback.md, 「A login
@@ -115,6 +115,9 @@ credits = "extra_usage"
 # send short (docs/agent-control.md, 「Stopping」), and close the choice it stands at after a send it ended on
 # its own error, a full window's 「What do you want to do?」, on its first answer, 「Stop and wait」.
 interrupt = ["escape"]
+# The keys that have its program read at once a word waiting in its queue while it works (docs/agent-control.md,
+# 「Words that arrive while a send is working」).
+send_now = ["ctrl+x", "ctrl+s"]
 # Its lines run their own sends, read out of the session's transcript; its surface carries none.
 sends = "transcript"
 # Words put in while a send works are taken into that send (measured).
@@ -204,6 +207,11 @@ missing = "bmo: the workplace holds no Claude Code of its own"
 path = "bin/claude-code/claude"
 downloads = "https://downloads.claude.ai/claude-code-releases"
 env = [["DISABLE_AUTOUPDATER", "1"]]
+
+[subagent]
+# The model a road of Claude Code may name for its subagents (docs/provider-order.md, 「The subagent model」): a
+# model of the catalogue or one of these family words, which the program itself reads.
+aliases = ["haiku", "opus", "sonnet"]
 
 [advisor]
 # The advisor a road of Claude Code may name (docs/provider-order.md, 「The advisor」), which its program is

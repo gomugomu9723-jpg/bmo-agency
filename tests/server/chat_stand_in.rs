@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::os::unix::fs::PermissionsExt;
 
 use crate::support::grounds::{OrderEntry, set_provider_order};
-use crate::support::rows::supervisor;
+use crate::support::rows::{room_settings, supervisor};
 use agency_server::Service;
 use agency_server::chat_stand_in::road_send;
 use agency_server::config::Config;
@@ -24,6 +24,7 @@ use agency_server::lines::worker::Reasoning;
 use agency_server::places::Ground;
 use agency_server::run_log::{RunLog, Target};
 use agency_server::stand_in::{Step, held_thinking};
+use agency_server::supervisor_run::own_rooms::place_key;
 use agency_server::supervisor_run::run::NoAnswer;
 use harness_providers::Machine;
 use policy::providers::claude_code::CLAUDE_CODE;
@@ -75,6 +76,7 @@ fn chat_run(home: &std::path::Path) -> ChatRun {
     reasoning: Reasoning::default(),
     thinking: true,
     thinking_budget: None,
+    subagent_model: None,
     system_path: home.join("system.md"),
     system_hash,
     system_parts: None,
@@ -124,10 +126,12 @@ fn step(provider: &str, model: &str) -> Step {
 async fn a_codex_step_goes_out_on_the_kept_thread_with_the_sends_variables_beside_the_command() {
   let home = tempfile::tempdir().unwrap();
   let ground = ground_on(DatabaseConnection::Disconnected, home.path(), &[]);
-  let run = chat_run(home.path());
+  let run = ChatRun {
+    advisor: Some("claude-opus-5-5".into()),
+    ..chat_run(home.path())
+  };
   let thread = Door::Codex {
     thread: Some("thread-1".into()),
-    login: None,
   };
   let composed =
     compose_stand_in(&ground, &ground.machine(), &run, &step("codex", "gpt-x"), &thread, &[7, 8], 1_000)
@@ -138,6 +142,7 @@ async fn a_codex_step_goes_out_on_the_kept_thread_with_the_sends_variables_besid
   let launch = CLAUDE_CODE.launch.variables.keys().next().unwrap();
 
   assert_eq!(args[0], "codex");
+  assert!(!args.iter().any(|arg| arg == "--advisor"), "{args:?}");
   assert!(args.windows(2).any(|pair| pair == ["resume", "thread-1"]), "{args:?}");
   assert!(args.windows(2).any(|pair| pair == ["--model", "gpt-x"]), "{args:?}");
   assert_eq!(composed.session, "thread-1");
@@ -172,10 +177,7 @@ async fn a_codex_step_with_no_kept_thread_opens_one() {
     &ground.machine(),
     &chat_run(home.path()),
     &step("codex", "gpt-x"),
-    &Door::Codex {
-      thread: None,
-      login: None,
-    },
+    &Door::Codex { thread: None },
     &[],
     1,
   )
@@ -210,10 +212,14 @@ async fn an_openrouter_member_step_stands_claude_code_on_the_gateway() {
     registration: None,
     road: Some("openrouter"),
   };
+  let run = ChatRun {
+    advisor: Some("claude-opus-5-5".into()),
+    ..chat_run(home.path())
+  };
   let composed = compose_stand_in(
     &ground,
     &ground.machine(),
-    &chat_run(home.path()),
+    &run,
     &step("openrouter", "vendor/model"),
     &Door::Gateway {
       held: Box::new(held),
@@ -226,6 +232,11 @@ async fn an_openrouter_member_step_stands_claude_code_on_the_gateway() {
   .unwrap();
   let args = &composed.command.args;
   let env = &composed.command.env;
+
+  assert!(
+    !args.iter().any(|arg| arg == "--advisor"),
+    "a road that takes none carries none: {args:?}"
+  );
 
   assert_eq!(args.first().map(String::as_str), Some("claude"));
   assert_eq!(env.get("ANTHROPIC_MODEL").map(String::as_str), Some("vendor/model"));
@@ -308,20 +319,25 @@ async fn an_anthropic_member_step_keeps_claude_code_s_attribution_block() {
   std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
 
   let held = GatewayModel {
-    name: "claude-model".into(),
+    name: "claude-sonnet-5-5".into(),
     label: "Claude Model".into(),
-    home: ground.roots.data.join("claude-roads/anthropic/claude-model"),
+    home: ground.roots.data.join("claude-roads/anthropic/claude-sonnet-5-5"),
     context_tokens: 200_000,
     answer_tokens: 32_000,
     thinking: true,
     registration: None,
     road: Some("anthropic"),
   };
+  let run = ChatRun {
+    model: "claude-sonnet-5-5".into(),
+    advisor: Some("claude-opus-5-5".into()),
+    ..chat_run(home.path())
+  };
   let composed = compose_stand_in(
     &ground,
     &ground.machine(),
-    &chat_run(home.path()),
-    &step("anthropic", "claude-model"),
+    &run,
+    &step("anthropic", "claude-sonnet-5-5"),
     &Door::Gateway {
       held: Box::new(held),
       placement: None,
@@ -332,6 +348,11 @@ async fn an_anthropic_member_step_keeps_claude_code_s_attribution_block() {
   .await
   .unwrap();
   let env = &composed.command.env;
+  let args = &composed.command.args;
+  let advised = args.iter().position(|arg| arg == "--advisor").map(|at| args[at + 1].as_str());
+
+  assert_eq!(advised, Some("claude-opus-5-5"), "{args:?}");
+  assert_eq!(env.get("CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR").map(String::as_str), Some("1"));
 
   assert_eq!(env.get("ANTHROPIC_BASE_URL").map(String::as_str), Some("http://127.0.0.1:18030"));
   assert_eq!(
@@ -442,7 +463,6 @@ async fn a_claude_code_step_stands_claude_code_on_its_login_and_not_on_the_gatew
   let ground = ground_on(DatabaseConnection::Disconnected, home.path(), &[]);
   let login_home = home.path().join("login");
   let login = Account {
-    provider: "claude-code".into(),
     workspace: None,
     id: "main".into(),
     name: "main".into(),
@@ -461,7 +481,10 @@ async fn a_claude_code_step_stands_claude_code_on_its_login_and_not_on_the_gatew
   let composed = compose_stand_in(
     &ground,
     &ground.machine(),
-    &chat_run(home.path()),
+    &ChatRun {
+      subagent_model: Some("haiku".to_owned()),
+      ..chat_run(home.path())
+    },
     &step("claude-code", "claude-sonnet-5"),
     &Door::Claude {
       login: Some(Box::new(login)),
@@ -483,6 +506,8 @@ async fn a_claude_code_step_stands_claude_code_on_its_login_and_not_on_the_gatew
     "{env:?}"
   );
   assert!(env.contains_key(launch), "{env:?}");
+  assert_eq!(env.get("CLAUDE_CODE_SUBAGENT_MODEL").map(String::as_str), Some("haiku"));
+  assert_eq!(env.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE").map(String::as_str), Some("1"));
   assert_eq!(
     env.get("CLAUDE_CONFIG_DIR").map(String::as_str),
     Some(login_home.to_string_lossy().as_ref())
@@ -752,7 +777,6 @@ async fn a_rooms_own_program_is_composed_in_its_own_place_on_every_road() {
   let main = agency_server::lines::place::Place::of(&ground.roots.data, "chat-agent");
   let login_home = home.path().join("login");
   let login = Account {
-    provider: "claude-code".into(),
     workspace: None,
     id: "main".into(),
     name: "main".into(),
@@ -974,30 +998,35 @@ async fn a_run_on_its_askers_research_road_is_mapped_by_that_setting() {
   assert_ne!(seated.effort, "max", "a seat on its own road keeps its own entry");
 }
 
-/// Which road each provider's sends take is read off its own declaration and never off its name
-/// (docs/agent-control.md, 「The interactive surface a provider declares」). Codex is the one provider whose
-/// program is its own: its sends go in and are read back through its thread's rollout, so no member of the
-/// gateway serves it and no key of a road is named on it.
-#[test]
-fn codex_carries_its_own_sends_through_its_rollout_rather_than_a_member_of_the_gateway() {
-  use policy::providers::Sends;
-
-  let sends = |name: &str| {
-    harness_providers::provider(name)
-      .and_then(|provider| provider.declared().resident.as_ref())
-      .map(|resident| resident.sends)
+// A room's own model on another provider than its supervisor's is stepped from the room's entry, never looked up
+// on the supervisor's row, which holds no road on that provider: the send gets as far as that model itself.
+#[tokio::test]
+async fn a_rooms_model_on_another_provider_is_stepped_from_the_rooms_own_entry() {
+  let home = tempfile::tempdir().unwrap();
+  let scratch = store_on("claude-code", &[("claude-code", true), ("codex", true)]).await;
+  let ground = ground_on(scratch.db().clone(), home.path(), &[]);
+  let run = ChatRun {
+    place: place_key("chat-agent", "7"),
+    ..chat_run(home.path())
+  };
+  let road = agency_server::road::Road {
+    provider: "codex".into(),
+    model: "gpt-5.6-sol".into(),
+    account: None,
   };
 
-  assert_eq!(sends("codex"), Some(Sends::Rollout));
-  assert_eq!(sends("deepseek"), Some(Sends::Endpoint), "a member road is Claude Code on the gateway");
-  assert_eq!(sends("openrouter"), Some(Sends::Endpoint));
-  assert_eq!(sends("claude-code"), Some(Sends::Transcript));
+  room_settings(
+    scratch.db(),
+    "chat-agent",
+    7,
+    &[("provider", "codex".into()), ("model", "gpt-5.6-sol".into())],
+  )
+  .await;
 
-  assert!(!harness_providers::provider("codex").unwrap().models_on_gateway());
-  assert!(
-    !agency_server::credentials::keyed_road("codex"),
-    "its program goes out on a login of its own, so a road on it names no credential"
-  );
-  assert!(agency_server::credentials::keyed_road("deepseek"));
-  assert!(!agency_server::credentials::keyed_road("claude-code"));
+  let sent = road_send(&ground, &mut log(), &run, "chat-agent", &[], 1, None, Some(&road)).await;
+  let Err(NoAnswer::Failed(why)) = sent else {
+    panic!("the test holds no model on that road")
+  };
+
+  assert!(why.contains("gpt-5.6-sol"), "{why}");
 }

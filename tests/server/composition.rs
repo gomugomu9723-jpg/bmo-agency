@@ -18,6 +18,7 @@ use axum::extract::{Path as Route, Query};
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
 
+use crate::support::agents::role_agent;
 use crate::support::grounds::ground_with;
 use crate::support::scratch::Scratch;
 
@@ -120,42 +121,11 @@ fn locked(name: &str, role: &str, unit: Option<i64>, at: i64) -> RoleAgent {
 
 fn template(role: &str) -> RoleAgent {
   RoleAgent {
-    account: None,
-    name: format!("{role}-01"),
-    label: None,
-    role: role.to_owned(),
-    provider: None,
-    model: None,
-    effort: None,
-    thinking: None,
-    thinking_budget: None,
-    answer_tokens: None,
-    advisor: None,
-    enabled: true,
     keeps_cache: true,
-    place: Some("todo".to_owned()),
-    rest: false,
-    project_use: true,
     declared: true,
-    editable: true,
-    fixed: Vec::new(),
-    locked: false,
-    withdrawn: false,
-    mcp_off: Vec::new(),
-    declared_from: None,
-    declared_by: None,
-    copied_from: None,
-    sessions: policy::roles::Sessions::default(),
-    fold_ratio: None,
     prompt: Some(format!("The {role} template's own words.")),
-    bundles: None,
-    skills: None,
     added_at: 1,
-    owner_account: None,
-    owner_unit: None,
-    home_node: None,
-    follows_asker: None,
-    fallbacks: Vec::new(),
+    ..role_agent(&format!("{role}-01"), role)
   }
 }
 

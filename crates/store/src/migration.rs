@@ -75,6 +75,33 @@ mod m20280102_000001_declaration_declared_by;
 mod m20280103_000001_pipelines;
 mod m20280104_000001_agent_project_use;
 mod m20280105_000001_turn_gone;
+mod m20280106_000001_subagent_model;
+mod m20280108_000001_transliterator_gone;
+mod m20280109_000001_agent_road_in_use;
+mod m20280110_000001_agent_follows_source;
+mod m20280111_000001_job_review_part_repositories;
+mod m20280112_000001_work_checks;
+mod m20280113_000001_supervisor_live_talk;
+mod m20280114_000001_peak_hours;
+mod m20280115_000001_account_rest_hours;
+mod m20280116_000001_personal_roles;
+mod m20280117_000001_catalogue_registry;
+mod m20280118_000001_supervisor_live_on;
+mod m20280119_000001_session_answered_at;
+mod m20280120_000001_supervisor_memory_shares;
+mod m20280121_000001_supervisor_live_speech;
+mod m20280121_000002_supervisor_live_answer;
+mod m20280122_000001_mcp_server_plugin;
+mod m20280122_000002_catalogue_owners;
+mod m20280123_000001_supervisor_output_language;
+mod m20280124_000001_rest_windows;
+mod m20280125_000001_agent_provider_prompts;
+mod m20280125_000002_supervisor_live_session;
+mod m20280125_000003_live_talk_session;
+mod m20280126_000001_old_rest_hours_gone;
+mod m20280127_000001_room_session_settings;
+mod m20280128_000001_new_commit_check;
+mod m20280128_000002_room_bound_supervisors;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -249,6 +276,57 @@ pub const AGENT_PROJECT_USE: &str = m20280104_000001_agent_project_use::NAME;
 
 /// The migration that takes the store's removed tables, columns and names away.
 pub const TURN_GONE: &str = m20280105_000001_turn_gone::NAME;
+/// The migration that keeps the model a role agent's subagents run on.
+pub const SUBAGENT_MODEL: &str = m20280106_000001_subagent_model::NAME;
+/// The migration that takes the retired transliterator role and its agents out of the store.
+pub const TRANSLITERATOR_GONE: &str = m20280108_000001_transliterator_gone::NAME;
+/// The migration that keeps the road of its list a role agent runs on now.
+pub const AGENT_ROAD_IN_USE: &str = m20280109_000001_agent_road_in_use::NAME;
+pub const AGENT_FOLLOWS_SOURCE: &str = m20280110_000001_agent_follows_source::NAME;
+/// The migration that keeps the repository each part of a job's work order is meant for.
+pub const JOB_REVIEW_PART_REPOSITORIES: &str = m20280111_000001_job_review_part_repositories::NAME;
+/// The migration that keeps the checks run when a coder says the work is done.
+pub const WORK_CHECKS: &str = m20280112_000001_work_checks::NAME;
+/// The migration that keeps a supervisor's live talk settings.
+pub const SUPERVISOR_LIVE_TALK: &str = m20280113_000001_supervisor_live_talk::NAME;
+/// The migration that keeps the providers' peak hours.
+pub const PEAK_HOURS: &str = m20280114_000001_peak_hours::NAME;
+/// The migration that keeps the rest hours an account sets of its own.
+pub const ACCOUNT_REST_HOURS: &str = m20280115_000001_account_rest_hours::NAME;
+/// The migration that keeps a person's own roles and their changes over the others.
+pub const PERSONAL_ROLES: &str = m20280116_000001_personal_roles::NAME;
+/// The migration that records what the store installed of a company from an outside skill registry.
+pub const CATALOGUE_REGISTRY: &str = m20280117_000001_catalogue_registry::NAME;
+/// The migration that keeps a supervisor's live talk switch.
+pub const SUPERVISOR_LIVE_ON: &str = m20280118_000001_supervisor_live_on::NAME;
+/// The migration that keeps when each held session last answered.
+pub const SESSION_ANSWERED_AT: &str = m20280119_000001_session_answered_at::NAME;
+/// The migration that keeps the pairs of supervisors that share their memories.
+pub const SUPERVISOR_MEMORY_SHARES: &str = m20280120_000001_supervisor_memory_shares::NAME;
+pub const SUPERVISOR_LIVE_SPEECH: &str = m20280121_000001_supervisor_live_speech::NAME;
+/// The migration that drops the separate model that answered a live talk.
+pub const SUPERVISOR_LIVE_ANSWER: &str = m20280121_000002_supervisor_live_answer::NAME;
+/// The migration that keeps the plugin each MCP server came in.
+pub const MCP_SERVER_PLUGIN: &str = m20280122_000001_mcp_server_plugin::NAME;
+/// The migration that keeps who owns each shared plugin.
+pub const CATALOGUE_OWNERS: &str = m20280122_000002_catalogue_owners::NAME;
+/// The migration that keeps a supervisor's output languages.
+pub const SUPERVISOR_OUTPUT_LANGUAGE: &str = m20280123_000001_supervisor_output_language::NAME;
+pub const REST_WINDOWS: &str = m20280124_000001_rest_windows::NAME;
+/// The migration that keeps the provider prompts an agent lays over its role's.
+pub const AGENT_PROVIDER_PROMPTS: &str = m20280125_000001_agent_provider_prompts::NAME;
+/// The migration that keeps who answers a supervisor's live talk.
+pub const SUPERVISOR_LIVE_SESSION: &str = m20280125_000002_supervisor_live_session::NAME;
+/// The migration that keeps what a live talk's session is kept by.
+pub const LIVE_TALK_SESSION: &str = m20280125_000003_live_talk_session::NAME;
+/// The migration that drops the rest hours kept a provider at a time.
+pub const OLD_REST_HOURS_GONE: &str = m20280126_000001_old_rest_hours_gone::NAME;
+/// The migration that keeps the settings a room lays over its supervisor's.
+pub const ROOM_SESSION_SETTINGS: &str = m20280127_000001_room_session_settings::NAME;
+/// The migration that brings the seeded check of a new commit to its current command.
+pub const NEW_COMMIT_CHECK: &str = m20280128_000001_new_commit_check::NAME;
+/// The migration that keeps the one room a supervisor answers.
+pub const ROOM_BOUND_SUPERVISORS: &str = m20280128_000002_room_bound_supervisors::NAME;
 /// The migration that keeps a supervisor's step recall switch.
 pub const SUPERVISOR_LOOP_RECALL: &str = m20271230_000001_supervisor_loop_recall::NAME;
 /// The migration that marks a registration a reranker.
@@ -268,9 +346,11 @@ pub const SUPERVISOR_RESEARCH_ROAD: &str = m20271209_000001_supervisor_research_
 
 /// Every table the store's migrations make, beside the record of what ran: what reads every table of the
 /// store reads these and no other service's beside them (docs/store.md, 「Its tables」).
-pub const OWN_TABLES: [&str; 79] = [
+pub const OWN_TABLES: [&str; 90] = [
   "supervisors",
+  "room_session_settings",
   "roles",
+  "role_layers",
   "role_seeded",
   "role_bundle_seeded",
   "repositories",
@@ -324,6 +404,7 @@ pub const OWN_TABLES: [&str; 79] = [
   "supervisor_settings",
   "supervisor_accounts",
   "supervisor_sleep",
+  "supervisor_memory_shares",
   "settings",
   "assignments",
   "jobs",
@@ -344,10 +425,18 @@ pub const OWN_TABLES: [&str; 79] = [
   "queue_reasons",
   "catalogue_pieces",
   "catalogue_github",
+  "catalogue_registry",
+  "catalogue_owners",
   "usage_sources",
   "relation_writes",
   "pipelines",
   "pipeline_versions",
+  "work_checks",
+  "work_check_seeded",
+  "provider_peak_seeded",
+  "rest_windows",
+  "rest_window_providers",
+  "account_rest_without_defaults",
 ];
 
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema is
@@ -542,6 +631,33 @@ impl MigratorTrait for Migrator {
       Box::new(m20280103_000001_pipelines::Migration),
       Box::new(m20280104_000001_agent_project_use::Migration),
       Box::new(m20280105_000001_turn_gone::Migration),
+      Box::new(m20280106_000001_subagent_model::Migration),
+      Box::new(m20280108_000001_transliterator_gone::Migration),
+      Box::new(m20280109_000001_agent_road_in_use::Migration),
+      Box::new(m20280110_000001_agent_follows_source::Migration),
+      Box::new(m20280111_000001_job_review_part_repositories::Migration),
+      Box::new(m20280112_000001_work_checks::Migration),
+      Box::new(m20280113_000001_supervisor_live_talk::Migration),
+      Box::new(m20280114_000001_peak_hours::Migration),
+      Box::new(m20280115_000001_account_rest_hours::Migration),
+      Box::new(m20280116_000001_personal_roles::Migration),
+      Box::new(m20280117_000001_catalogue_registry::Migration),
+      Box::new(m20280118_000001_supervisor_live_on::Migration),
+      Box::new(m20280119_000001_session_answered_at::Migration),
+      Box::new(m20280120_000001_supervisor_memory_shares::Migration),
+      Box::new(m20280121_000001_supervisor_live_speech::Migration),
+      Box::new(m20280121_000002_supervisor_live_answer::Migration),
+      Box::new(m20280122_000001_mcp_server_plugin::Migration),
+      Box::new(m20280122_000002_catalogue_owners::Migration),
+      Box::new(m20280123_000001_supervisor_output_language::Migration),
+      Box::new(m20280124_000001_rest_windows::Migration),
+      Box::new(m20280125_000001_agent_provider_prompts::Migration),
+      Box::new(m20280125_000002_supervisor_live_session::Migration),
+      Box::new(m20280125_000003_live_talk_session::Migration),
+      Box::new(m20280126_000001_old_rest_hours_gone::Migration),
+      Box::new(m20280127_000001_room_session_settings::Migration),
+      Box::new(m20280128_000001_new_commit_check::Migration),
+      Box::new(m20280128_000002_room_bound_supervisors::Migration),
     ]
   }
 

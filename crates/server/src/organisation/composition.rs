@@ -35,10 +35,13 @@ pub(crate) fn fresh(role: &str, name: Option<String>) -> RoleAgent {
     thinking_budget: None,
     answer_tokens: None,
     advisor: None,
+    subagent_model: None,
     enabled: true,
     keeps_cache: false,
     place: None,
     rest: true,
+    peak_rest: false,
+    peak_work_until: None,
     project_use: true,
     declared: false,
     declared_by: None,
@@ -52,6 +55,7 @@ pub(crate) fn fresh(role: &str, name: Option<String>) -> RoleAgent {
     sessions: policy::roles::Sessions::default(),
     fold_ratio: None,
     prompt: None,
+    provider_prompts: Default::default(),
     bundles: None,
     skills: None,
     added_at: crate::now_ms(),
@@ -60,6 +64,9 @@ pub(crate) fn fresh(role: &str, name: Option<String>) -> RoleAgent {
     home_node: None,
     follows_asker: None,
     fallbacks: Vec::new(),
+    road_in_use: None,
+    overrides: Vec::new(),
+    ending: false,
   }
 }
 
@@ -85,7 +92,7 @@ pub async fn compose(ground: &Ground, user: i64) -> Result<Vec<RoleAgent>, Refus
   let mut made = Vec::new();
 
   for role in &supply {
-    if role.off
+    if role.is_off()
       || held.iter().any(|agent| {
         agent.role == role.role.name
           && agent.owner_account == Some(user)
@@ -101,7 +108,7 @@ pub async fn compose(ground: &Ground, user: i64) -> Result<Vec<RoleAgent>, Refus
         continue;
       }
 
-      match super::own_agents::seat_of(ground, supplied, user, supplied.road.as_ref()).await {
+      match super::own_agents::seat_of(ground, supplied, user).await {
         Ok(agent) => {
           role_agents::write(&ground.db, &agent).await?;
           made.push(agent);

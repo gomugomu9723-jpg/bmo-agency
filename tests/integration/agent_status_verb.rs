@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agency_server::door::place_run::{
-  BackgroundLine, begin_run, end_run, hand_run, person_submits, read_background, read_hooks, read_run,
-  read_status,
+  BackgroundLine, begin_run, end_run, hand_run, person_submits, push_run, read_background, read_hooks,
+  read_run, read_status,
 };
 use agency_server::verbs::agent_status::{
   Asked, CLOSED_INPUT, Ground, Refuses, add_context, agent_status, notice_mark_output, shell_guard,
@@ -23,6 +23,7 @@ use axum::Router;
 use axum::extract::Request;
 use axum::http::StatusCode;
 use http_body_util::BodyExt;
+use policy::door_words::DOOR_WORDS;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
@@ -78,11 +79,13 @@ impl Hook {
       hold_text_tool_call: flags.contains(&"--hold-text-tool-call"),
       hold_wording: flags.contains(&"--hold-wording"),
       compose_typed: flags.contains(&"--compose-typed"),
+      chat_line: flags.contains(&"--chat-line"),
       carry_background: flags.contains(&"--carry-background"),
       refuses: Refuses {
         claude: flags.contains(&"--refuse-claude"),
         job: flags.contains(&"--guard-job"),
       },
+      behind: None,
     };
     let ground = Ground {
       env: &self.env,
@@ -128,6 +131,38 @@ async fn the_hook_records_what_it_is_handed_and_answers_the_status_line() {
 
   assert!(hook.call("stop", &[], &json!({})).await.is_empty());
   assert!(read_run(hook.path()).unwrap().ended_at.is_some());
+}
+
+/// a compaction of the main conversation is answered with the words to read again, a chat's as the chat's line
+#[tokio::test]
+async fn a_compaction_s_start_hands_the_program_the_words_to_read_again() {
+  let hook = Hook::new();
+  let compacted = json!({ "source": "compact", "session_id": SESSION });
+  let context = |said: &[String]| {
+    assert_eq!(said.len(), 1, "{said:?}");
+
+    let said: Value = serde_json::from_str(&said[0]).unwrap();
+
+    assert_eq!(said["hookSpecificOutput"]["hookEventName"], "SessionStart");
+    said["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned()
+  };
+
+  assert_eq!(context(&hook.call("start", &[], &compacted).await), DOOR_WORDS.notes.compacted);
+
+  let chat = context(&hook.call("start", &["--chat-line"], &compacted).await);
+
+  assert!(chat.starts_with("[session][time:"), "{chat}");
+  assert!(chat.ends_with(&format!("]: {}", DOOR_WORDS.chat.compacted)), "{chat}");
+
+  let subagent = json!({ "source": "compact", "session_id": SESSION, "agent_id": "a-1" });
+
+  assert!(hook.call("start", &[], &subagent).await.is_empty());
+  assert!(
+    hook
+      .call("start", &[], &json!({ "source": "resume", "session_id": SESSION }))
+      .await
+      .is_empty()
+  );
 }
 
 /// a line that asks for the hold has a stop with its background work running answered with a block
@@ -600,6 +635,46 @@ fn bodies(asked: &[(Option<String>, Value)]) -> Vec<Value> {
   asked.iter().map(|(_, body)| body.clone()).collect()
 }
 
+/// a stop run before the program has written down a word pushed into the send leaves the run open
+#[tokio::test]
+async fn a_stop_run_before_the_program_has_written_down_a_pushed_word_leaves_the_run_open() {
+  let hook = Hook::new();
+  let session = tempfile::tempdir().unwrap();
+  let started_at = now() - 1_000;
+  let stamped = |mut line: Value| {
+    line["timestamp"] = json!(at(now()));
+    line
+  };
+  let mut lines = vec![
+    stamped(json!({ "type": "user", "message": { "content": "the work" } })),
+    stamped(json!({ "type": "system", "subtype": "turn_duration" })),
+  ];
+  let stopped = json!({ "session_id": SESSION, "transcript_path": transcript(session.path(), &lines) });
+  let ended_at = || read_run(hook.path()).unwrap().ended_at;
+
+  begin_run(hook.path(), "job-1", "a job", started_at, BTreeMap::new()).unwrap();
+  push_run(hook.path(), true);
+  hook.call("stop", &[], &stopped).await;
+  assert_eq!(ended_at(), None, "the word is on its way");
+
+  lines.push(stamped(
+    json!({ "type": "queue-operation", "operation": "enqueue", "content": "one more" }),
+  ));
+  transcript(session.path(), &lines);
+  push_run(hook.path(), false);
+  hook.call("stop", &[], &stopped).await;
+  assert_eq!(ended_at(), None, "the record holds the word, which the round still owes");
+
+  lines.extend([
+    stamped(json!({ "type": "queue-operation", "operation": "dequeue" })),
+    stamped(json!({ "type": "user", "message": { "content": "one more" } })),
+    stamped(json!({ "type": "system", "subtype": "turn_duration" })),
+  ]);
+  transcript(session.path(), &lines);
+  hook.call("stop", &[], &stopped).await;
+  assert!(ended_at().is_some(), "nothing is owed and no word is on its way");
+}
+
 /// a word the service pushed that lands after the send's end is the round's, not a typed line
 #[tokio::test]
 async fn a_word_the_service_pushed_that_lands_after_the_sends_end_is_the_rounds_not_a_typed_line() {
@@ -1024,7 +1099,7 @@ async fn the_step_recall_needs_the_session_s_token_and_answers_a_submit_once() {
 }
 
 /// a call's hook calls `bmo use bmo/brain_recall` for a step and hands the program the memories under their line,
-/// and nothing where the answer's block is empty
+/// and nothing where the answer's block is empty; a failed ask leaves a line, a run with nothing to ask none
 #[tokio::test]
 async fn a_call_s_hook_hands_on_what_the_brain_calls_up_and_nothing_for_an_empty_block() {
   let hook = Hook::new();
@@ -1036,8 +1111,14 @@ async fn a_call_s_hook_hands_on_what_the_brain_calls_up_and_nothing_for_an_empty
     let stand_in = bin.path().join("bmo");
     let asked = bin.path().join("asked");
 
-    std::fs::write(&stand_in, format!("#!/bin/sh\necho \"$@\" > '{}'\necho '{answer}'\n", asked.display()))
-      .unwrap();
+    let script = format!(
+      "#!/bin/sh\necho \"$@\" > '{}'\ncat '{}' > '{}'\necho '{answer}'\n",
+      asked.display(),
+      hook.path().join("session-variables.json").display(),
+      bin.path().join("key").display()
+    );
+
+    std::fs::write(&stand_in, script).unwrap();
     std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
   };
   let called = |file: &str| {
@@ -1074,10 +1155,90 @@ async fn a_call_s_hook_hands_on_what_the_brain_calls_up_and_nothing_for_an_empty
     asked.starts_with("use bmo/brain_recall --json ") && asked.contains("\"step\":true"),
     "{asked}"
   );
+  // The key stands before the brain is asked, so the tool's process reads it.
+  assert_eq!(std::fs::read_to_string(bin.path().join("key")).unwrap(), r#"{"BMO_SESSION_KEY":"s"}"#);
 
   answered("");
 
   assert_eq!(called("/a/two.rs"), "");
+
+  let cuts = hook.data.path().join("agency/recall-cuts");
+
+  assert!(!cuts.exists());
+
+  let refused = |why: &str| {
+    std::fs::write(bin.path().join("bmo"), format!("#!/bin/sh\necho '{why}' >&2\nexit 1\n")).unwrap();
+  };
+
+  refused("bmo: `bmo/brain_recall` was refused: refused: the agent \"a\" has no brain");
+
+  assert_eq!(called("/a/three.rs"), "");
+  assert!(!cuts.exists());
+
+  refused("bmo: `bmo/brain_recall` was refused: refused: ERROR: Tool bmo/brain_recall not found");
+
+  assert_eq!(called("/a/unheld.rs"), "");
+  assert!(!cuts.exists());
+
+  refused("bmo: `bmo/brain_recall` was refused: unreachable: words-of-the-failure");
+
+  assert_eq!(called("/a/four.rs"), "");
+
+  let kept = std::fs::read_to_string(&cuts).unwrap();
+
+  assert_eq!(kept.lines().count(), 1, "{kept}");
+  assert!(kept.trim_end().ends_with(" exit status: 1"), "{kept}");
+}
+
+/// a session's key is renewed by the start a compaction makes and by no other
+#[tokio::test]
+async fn a_session_s_key_changes_at_a_compaction_alone() {
+  let hook = Hook::new();
+  let started = |source: &'static str| {
+    let hook = &hook;
+
+    async move {
+      hook.call("start", &[], &json!({ "session_id": "s", "source": source })).await;
+
+      let held = std::fs::read_to_string(hook.path().join("session-variables.json")).unwrap();
+
+      serde_json::from_str::<Value>(&held).unwrap()["BMO_SESSION_KEY"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+    }
+  };
+
+  assert_eq!(started("startup").await, "s");
+
+  let compacted = started("compact").await;
+
+  assert!(compacted.starts_with("s:"), "{compacted}");
+  assert_eq!(started("resume").await, compacted);
+}
+
+/// a prompt's recall runs the `bmo` the hook's own environment finds, never one of the process's around it
+#[tokio::test]
+async fn a_prompt_s_recall_runs_in_the_hook_s_own_environment() {
+  let mut hook = Hook::new();
+  let bin = tempfile::tempdir().unwrap();
+  let answer = json!({ "block": "- [#1 tip] Walk first.", "chosen": [] });
+
+  // Written by a child, so no handle of this process's holds the file open as it is run.
+  let written = std::process::Command::new("sh")
+    .args(["-c", r#"printf '#!/bin/sh\necho "%s"\n' "$1" > "$2" && chmod 755 "$2""#, "sh"])
+    .arg(answer.to_string().replace('"', "\\\""))
+    .arg(bin.path().join("bmo"))
+    .status()
+    .unwrap();
+
+  assert!(written.success());
+  hook.env.insert("PATH".into(), bin.path().to_string_lossy().into_owned());
+  hook.env.insert("BMO_MCP_TOKEN".into(), "a-session-token".into());
+
+  let said = hook.call("submit", &[], &json!({ "session_id": "s", "prompt": "walk the dog" })).await;
+
+  assert!(said[0].contains("- [#1 tip] Walk first."), "{said:?}");
 }
 
 /// a job's line carries nothing apart: neither its stop nor a notice's submit writes a background record, and

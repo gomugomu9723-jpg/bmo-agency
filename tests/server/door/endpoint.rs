@@ -1,5 +1,372 @@
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
 use agency_server::door::endpoint::*;
+use agency_server::door::execution::Identity;
 use agency_server::door::record::Reply;
+use agency_server::door::resident::{Ending, ResidentRun, Seat, Timings, Watch, put};
+use agency_server::door::stand::Interrupt;
+use agency_server::door::surface::{Clocks, Run, SurfaceEnding, SurfaceSend, send};
+use agency_server::door::tool_clock::ToolClock;
+use agency_server::places::Ground;
+use agent_host::identity::ProcessIdentity;
+use agent_host::place::{Place, ResidentCommand};
+use harness_providers::Machine;
+use harness_providers::claude_code::ClaudeCode;
+use policy::resident_run::RESIDENT_RUN;
+use policy::tool_clock::TOOL_CLOCK;
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+
+use super::stop_rest::Program;
+use crate::server::lines::token::issuing_host;
+use crate::support::common;
+use crate::support::common::Scratch;
+use crate::support::common::herdr::HerdrModel;
+
+const AGENT: &str = "tester-road";
+
+struct Quiet;
+
+impl Watch for Quiet {}
+
+// Signals once the door has noted that the send's session was compacted.
+struct Clocked(Arc<Notify>);
+
+impl Watch for Clocked {
+  async fn note(&mut self, text: &str) {
+    if text.contains("was compacted") {
+      self.0.notify_one();
+    }
+  }
+
+  fn tool_clock(&self) -> Option<ToolClock> {
+    Some(ToolClock::from(&TOOL_CLOCK.call))
+  }
+}
+
+struct Stage {
+  _scratch: Scratch,
+  home: tempfile::TempDir,
+  ground: Ground,
+  herdr: HerdrModel,
+}
+
+async fn stage() -> Stage {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  let config = home.path().join("config");
+
+  std::fs::create_dir_all(config.join("herdr")).unwrap();
+  std::fs::create_dir_all(home.path().join("work")).unwrap();
+
+  let herdr = HerdrModel::stand(config.join("herdr").join("herdr.sock"));
+  let host = home.path().join("mcp-host.sock");
+
+  // A program written into a place is handed its session token first.
+  issuing_host(
+    &host,
+    axum::http::StatusCode::CREATED,
+    json!({ "token": "token", "holderName": AGENT, "namespaces": [], "capabilities": [], "grants": [], "shown": [],
+            "variables": {}, "variablesFile": null, "labels": {}, "expiresAt": null, "createdAt": 1 }),
+  );
+  let at = |path: &Path| path.to_string_lossy().into_owned();
+  let machine = Machine::with_env(
+    [
+      ("HOME".to_owned(), at(home.path())),
+      ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+      ("XDG_CONFIG_HOME".to_owned(), at(&config)),
+      ("BMO_MCP_HOST_SOCKET".to_owned(), at(&host)),
+      ("BMO_MCP_HOST_ISSUER_TOKEN".to_owned(), "issuer".to_owned()),
+      ("BMO_DEPLOY_DIR".to_owned(), env!("CARGO_MANIFEST_DIR").to_owned()),
+    ],
+    home.path().join("data"),
+  );
+  let service = common::service(&scratch, &[("AGENCY_SOURCE_DIR", at(&home.path().join("source")))]);
+  let ground = Ground::new(&service, &machine, Some(herdr::Herdr::there(herdr.socket.clone())));
+
+  Stage {
+    _scratch: scratch,
+    home,
+    ground,
+    herdr,
+  }
+}
+
+fn append(path: &Path, lines: &[Value]) {
+  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+  let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+
+  for line in lines {
+    writeln!(file, "{line}").unwrap();
+  }
+}
+
+// One record of the program's status line on its session, which the door reads it is drawn and done by.
+fn draw(place: &Place, session: &str) {
+  let record = json!({ "at": agency_server::now_ms(), "payload": { "session_id": session } });
+
+  append(&place.0.join("status.jsonl"), &[record]);
+}
+
+impl Stage {
+  fn config(&self) -> PathBuf {
+    self.home.path().join("road-home")
+  }
+
+  // The agent's program as its pane's loop and the CLI in it would play it: each program written into the
+  // place is started, and every words put into it are written into its session's record with `answer`.
+  fn played(&self, answer: Value) -> tokio::task::JoinHandle<()> {
+    self.playing(answer, None)
+  }
+
+  // The same, where `compacts` has the program answer the first words with a compaction of its session and one
+  // call made again and again, and write its answer on the next words put in.
+  fn playing(&self, answer: Value, compacts: Option<Arc<Notify>>) -> tokio::task::JoinHandle<()> {
+    let (herdr, config, cwd) = (self.herdr.clone(), self.config(), self.home.path().join("work"));
+    let place = Place::named(&self.ground.roots.data, AGENT);
+
+    tokio::spawn(async move {
+      let mut programs: Vec<Program> = Vec::new();
+      let mut stood = None;
+      let mut session = String::new();
+      let mut taken = 0;
+
+      loop {
+        programs.iter_mut().for_each(Program::reap);
+
+        if let Some(program) = place.program()
+          && stood.as_ref() != Some(&program.identity)
+          && let Some(pane) = herdr.panes().first().map(|pane| pane.id.clone())
+        {
+          session = session_named(&program.command.args).unwrap().to_owned();
+
+          let child =
+            Program::spawn_args(&["bash", "-c", "while :; do sleep 0.05; done", "--session-id", &session]);
+          let identity = ProcessIdentity::of(child.pid).unwrap();
+
+          std::fs::write(
+            place.0.join("running.json"),
+            json!({ "identity": program.identity, "pid": identity.pid, "birth": identity.birth, "loop": identity,
+                    "starts": 1, "startedAt": 1, "paneId": pane, "recent": [] })
+            .to_string(),
+          )
+          .unwrap();
+          herdr.agent_status(&pane, "idle");
+          programs.push(child);
+          stood = Some(program.identity);
+        }
+
+        let prompts = herdr.prompts();
+
+        if let Some((pane, words)) = prompts.get(taken) {
+          let record = ClaudeCode::records_under(&config, &cwd, &session).swap_remove(0);
+          let typed = herdr.typed().get(taken).map(|(_, lead)| lead.clone()).unwrap_or_default();
+          let said =
+            json!({ "type": "user", "message": { "role": "user", "content": format!("{typed}{words}") } });
+
+          herdr.agent_status(pane, "working");
+
+          if let Some(noted) = compacts.as_ref().filter(|_| taken == 0) {
+            append(&record, &[said, json!({ "type": "system", "subtype": "compact_boundary" })]);
+            // The call clock's first read only learns the calls it finds, so these come once the door has read.
+            tokio::time::timeout(Duration::from_secs(60), noted.notified())
+              .await
+              .expect("the boundary is noted");
+            append(&record, &alike_calls(TOOL_CLOCK.stall.repeat_say));
+          } else {
+            append(
+              &record,
+              &[said, answer.clone(), json!({ "type": "system", "subtype": "turn_duration" })],
+            );
+            herdr.agent_status(pane, "idle");
+          }
+          taken += 1;
+        }
+
+        // A program up runs its status line over and over, so one comes after each send however late its end is read.
+        if stood.is_some() {
+          draw(&place, &session);
+        }
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+      }
+    })
+  }
+
+  // One send through the gateway's surface, on a command opening or resuming the session named.
+  async fn send(&self, name: &str, flag: &str, session: &str) -> SurfaceEnding {
+    let cwd = self.home.path().join("work").to_string_lossy().into_owned();
+    let env = BTreeMap::from([
+      ("CLAUDE_CONFIG_DIR".to_owned(), self.config().to_string_lossy().into_owned()),
+      ("HOME".to_owned(), self.home.path().to_string_lossy().into_owned()),
+    ]);
+    let asked = SurfaceSend {
+      run: Run {
+        line: "worker".into(),
+        model: "qwen-test".into(),
+        effort: "high".into(),
+        tier: None,
+        prompt: format!("the work of {name}"),
+        cwd: cwd.clone(),
+        env: env.clone(),
+        resume_session_id: (flag == "--resume").then(|| session.to_owned()),
+      },
+      given: json!({}),
+      home: self.ground.home_of(AGENT, AGENT).unwrap(),
+      name: name.into(),
+      title: "a talk".into(),
+      root: None,
+      parent: None,
+      command: ResidentCommand {
+        args: ["claude-program", flag, session].map(str::to_owned).to_vec(),
+        cwd: cwd.into(),
+        env,
+        login_file: None,
+      },
+      clocks: Clocks {
+        poll: Some(Duration::from_millis(30)),
+      },
+    };
+
+    tokio::time::timeout(Duration::from_secs(120), send(&self.ground, "registered", &asked, &mut Quiet))
+      .await
+      .expect("the send ends within its bound")
+      .expect("the send is put in and ended")
+  }
+}
+
+// The lines of one call made `times` over, each answered the same.
+fn alike_calls(times: usize) -> Vec<Value> {
+  (0..times)
+    .flat_map(|at| {
+      let id = format!("call-{at}");
+
+      [
+        json!({ "type": "assistant", "message": { "id": id, "model": "qwen-test", "role": "assistant",
+          "content": [{ "type": "tool_use", "id": id, "name": "Read", "input": { "file_path": "/nowhere" } }] } }),
+        json!({ "type": "user", "message": { "role": "user",
+          "content": [{ "type": "tool_result", "tool_use_id": id, "content": "nothing" }] } }),
+      ]
+    })
+    .collect()
+}
+
+fn answered(words: &str) -> Value {
+  json!({ "type": "assistant", "message": {
+    "id": "m-1", "model": "qwen-test", "role": "assistant",
+    "content": [{ "type": "text", "text": words }],
+    "usage": { "input_tokens": 5, "output_tokens": 2 },
+  }})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_on_the_gateway_opens_a_session_of_its_own_and_a_later_one_goes_on_in_the_session_named() {
+  let stage = stage().await;
+  let playing = stage.played(answered("done"));
+
+  for (name, flag, session) in [
+    ("worker-word:1", "--session-id", "road-new"),
+    ("worker-word:2", "--resume", "road-kept"),
+  ] {
+    let session = format!("{session}-{}", std::process::id());
+    let SurfaceEnding::Reply(reply) = stage.send(name, flag, &session).await else {
+      panic!("{name} is answered");
+    };
+
+    assert_eq!((reply.mode.as_str(), reply.text.as_str()), ("registered", "done"));
+    assert_eq!(reply.session_id.as_deref(), Some(session.as_str()));
+  }
+
+  playing.abort();
+  let _ = playing.await;
+}
+
+// A send that runs the call clock, as a job's does, on a place whose start hook hands a compaction's words to
+// the program: the door types none, and what it does type, the alike-call telling, goes in as a notice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compaction_types_nothing_where_a_hook_hands_its_words_and_a_notice_goes_in_as_one() {
+  let noted = Arc::new(Notify::new());
+  let stage = stage().await;
+  let playing = stage.playing(answered("done"), Some(noted.clone()));
+  let session = format!("road-compacted-{}", std::process::id());
+  let cwd = stage.home.path().join("work").to_string_lossy().into_owned();
+  let env = BTreeMap::from([
+    ("CLAUDE_CONFIG_DIR".to_owned(), stage.config().to_string_lossy().into_owned()),
+    ("HOME".to_owned(), stage.home.path().to_string_lossy().into_owned()),
+  ]);
+  let send = ResidentRun {
+    name: "bmo-job-1".into(),
+    title: "a job".into(),
+    seat: Seat::Standing(stage.ground.home_of(AGENT, AGENT).unwrap()),
+    cwd,
+    command: ["claude-program", "--session-id", &session].map(str::to_owned).to_vec(),
+    env,
+    prompt: "the work".into(),
+    session: session.clone(),
+    identity: Identity {
+      agent: None,
+      root: None,
+      parent: None,
+      role: None,
+      model: None,
+      effort: None,
+    },
+    line: "worker".into(),
+    provider: "claude-code".into(),
+    lead: RESIDENT_RUN.pasted_lead.clone(),
+    trusts_folder: true,
+    ends_what_it_starts: false,
+    clock: None,
+    interrupt: Interrupt::Keys(vec!["escape".into()]),
+    timings: Timings {
+      settle: Duration::ZERO,
+      poll: Duration::from_millis(30),
+      ..Timings::default()
+    },
+  };
+
+  let ending =
+    tokio::time::timeout(Duration::from_secs(120), put(&stage.ground, &send, &mut Clocked(noted.clone())))
+      .await
+      .expect("the send ends within its bound")
+      .expect("the send is put in and ended");
+  let Ending::Answered { reply, .. } = ending else { panic!("the send is answered") };
+
+  assert_eq!(reply.text, "done");
+  let told = TOOL_CLOCK
+    .stall
+    .repeat_words
+    .replace("{count}", &TOOL_CLOCK.stall.repeat_say.to_string());
+  let put: Vec<String> = stage.herdr.prompts().into_iter().skip(1).map(|(_, words)| words).collect();
+
+  assert_eq!(put, [told], "no words go in beside the boundary");
+  assert_eq!(stage.herdr.typed()[1].1, format!("{} ", RESIDENT_RUN.notice_lead));
+  playing.abort();
+  let _ = playing.await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_error_the_program_wrote_is_the_send_s_error() {
+  let stage = stage().await;
+  let playing = stage.played(json!({ "type": "assistant", "isApiErrorMessage": true, "message": {
+    "id": "e", "model": "<synthetic>", "content": [{ "type": "text", "text": "API Error: 529 Overloaded" }] } }));
+  let session = format!("road-errored-{}", std::process::id());
+
+  let ended = stage.send("worker-word:3", "--session-id", &session).await;
+
+  playing.abort();
+  let _ = playing.await;
+
+  assert!(
+    matches!(&ended, SurfaceEnding::Errored { error, .. } if error == "API Error: 529 Overloaded"),
+    "{ended:?}"
+  );
+}
 
 #[test]
 fn the_session_is_the_one_the_command_opens_or_resumes() {

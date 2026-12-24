@@ -12,21 +12,11 @@ action = "The requested action is not valid."
 [fallback]
 no_provider = "No provider that is on can answer this work key. Check the providers' installs, keys and model settings."
 models_unread = "The {provider} model list could not be read: {why}"
-unknown_key = "Unknown fallback key: {key}"
 models_retired = "Per-provider model settings are retired. Use the model tier settings."
 order = "The order must name each of {providers} once."
 all_off = "Not every provider can be turned off: keep at least one on."
 provider_switch = "A provider's name and an on or off value are needed."
-run_mode = "The run mode is automatic or one provider."
 unknown_action = "Unknown fallback action."
-not_offered = "The {key} key cannot be put on {mode}."
-# What a tier screen's cell says where a work key cannot go out on a provider: one short clause, and the whole
-# of why beside it, {provider} the provider's label.
-cell_off = "Switched off."
-cell_off_detail = "{provider} is switched off in the provider order, so the key goes out on it only once it is turned on."
-cell_unsettled = "A choice to review."
-cell_unsettled_detail = "An owner's choice for this key on {provider} from before the tiers waits for review on the tier screen."
-cell_unresolved = "No mapping."
 
 # The Claude accounts: what a change to one names wrongly, an {id} or a {name} not known or already
 # taken, a name longer than its {most} characters, a credential kind that is none of {kinds}, a credential
@@ -54,8 +44,6 @@ choice = "The account is automatic or one account."
 unknown = "There is no account {id}."
 off = "{name} is turned off."
 no_id = "No identifier could be made for the account."
-id_shape = "An identifier is 2 to 32 characters opening with a lowercase letter or a digit, with only dots, underscores and hyphens besides."
-id_taken = "There is already an account {id}."
 name_empty = "The account's name is empty."
 name_long = "An account's name is at most {most} characters."
 name_taken = "There is already an account named \"{name}\"."
@@ -104,7 +92,7 @@ road_needed = "Name the road the key serves."
 unknown = "There is no key {id} of yours."
 place = "A key's place is a whole number from 1."
 enabled = "A key's switch is true or false."
-nothing = "Give the key's place or its switch."
+nothing = "Give the key's place, its secret or its switch."
 off_boarding = "Off-boarding is the deployment's own call."
 taken = "That secret already stands as your key for {road}."
 
@@ -124,13 +112,17 @@ too_many = "A person keeps at most {most} usage sources."
 
 # An organisation's own supply (docs/supply.md, 「Organisation supply」): a caller who heads no such unit, the
 # account service out of reach, a unit whose chain leaves organisation supply closed, a key {id} of no such unit's,
-# a switch that is not true or false, and a secret the unit already holds as its key for {road}.
+# a switch that is not true or false, a name that is not text or given to a key, a change naming nothing, and a
+# secret the unit already holds as its key for {road}.
 [organisation_supply]
 not_head = "Only a head of the unit, or the owner, manages its own supply."
 unchecked = "Whether you head the unit could not be checked: the account service did not answer."
 closed = "The unit's supply is closed: the platform has not opened organisation supply to its company, or a unit above closed it."
 unknown = "There is no supply {id} of the unit's."
 enabled = "A switch is true or false."
+name = "An account's name is text."
+key_name = "A key takes no name of its own: its secret's name stands for it."
+nothing = "Give the account's name or the switch."
 taken = "That secret already stands as the unit's key for {road}."
 no_person = "Only a signed-in person reads the sources their organisations leave open."
 
@@ -145,7 +137,6 @@ not_removed = "It could not be removed."
 
 [workers.sampling]
 no_agent = "There is no agent {agent}."
-not_worker = "{label} is not a worker, so it keeps no sampling of its own."
 follows_base = "{label}'s sampling follows its base worker's."
 shape = "A sampling is names paired with values."
 unknown = "The sampling has no setting {name}."
@@ -157,10 +148,7 @@ unknown = "The sampling has no setting {name}."
 # {label}.
 [agents]
 not_found = "There is no agent {agent}."
-no_gates = "{agent} answers in no room, so its sends pass no gate."
-gates_of = "The gates {agent}'s send passes are {gates}."
 gate_switch = "A gate is on or off."
-follows_tier = "{agent}'s thinking and effort follow the tier settings."
 follows_base = "{agent}'s thinking and effort follow its base worker's."
 thinking = "Thinking is on, off or the default."
 effort = "Effort is one of {levels}, or the default."
@@ -169,12 +157,6 @@ kind = "A kind is one of {kinds}."
 owner = "The owner is the id of a login account, or none for the platform's."
 seeded = "{label} is an agent the deployment seeds, so its registration cannot be ended."
 running = "{label} is running a send now. End it once the send is over, or force it."
-model_method = "A model is selected by its key's route or kept as a fixed model."
-model_registration = "There is no registered model {name}."
-model_registration_missing = "A fixed model names a provider and a model, or a registered model."
-model_route_only = "{agent} answers on no supervisor route: only a supervisor selects one, and any agent may keep a fixed model."
-model_provider = "A fixed model's provider is one of {providers}."
-model_none = "{label} takes no model of its own to fix."
 
 # The roles: a {name} out of its shape of at most {most} characters, one a role already holds, or none the
 # store holds; a label past its {most} characters, {bundles} the policy declares, one of the {lines}, a cap, a
@@ -230,18 +212,24 @@ not_generation = "Not a generation setting: {name}"
 reference = "The reference switch is on or off."
 brain = "The brain switch is on or off."
 loop_recall = "The step recall switch is on or off."
+live_on = "The live talk switch is on or off."
+live_answer = "The live talk is answered by null, \"separate\" or \"working\"."
+live_road = "The live talk's road is null or a provider and a model."
+live_exchange = "The exchange between the live talk's two sessions is null, on or off."
+live_hearing = "The live talk's hearing is null or the number of a registration."
+live_voice = "The live talk's voice is null or the number of a registration."
+live_silence = "The live talk's wait for a finished line is null or a whole number of milliseconds from {min} to {max}."
+live_patience = "The live talk's wait for an unfinished line is null or a whole number of milliseconds from {min} to {max}."
+live_waits = "The live talk's wait for an unfinished line, {patience} ms, cannot be shorter than for a finished one, {silence} ms."
+output_language = "The {field} setting is null or one of {offered}."
 tools = "A tool limit is null or a list of capabilities among {offered}."
-own_pairs = "Own pieces are names paired with texts."
-own_name = "The own piece name {name} cannot be used: it starts with a lowercase letter, holds only lowercase letters, digits and hyphens, is at most 40 characters, and is none of {pieces}."
-own_size = "The own piece {name} is 1 to {most} characters."
 pieces = "Pieces are chosen from {offered}."
-pieces_twice = "A piece cannot be put in twice."
-pieces_none = "A system prompt holds at least one piece."
 persona = "A persona is a text of at most {most} characters."
 registration = "Choose a registered model with an address."
 not_field = "Not a supervisor setting: {field}"
 thinking = "Thinking is on, off or the default."
 reset_reason = "generation settings saved"
+shares_reset_reason = "memory sharing ended"
 
 # A generation setting's value out of what it takes: its {name}, and the {span} it must stand in, made
 # of a {least} bound above or from its {min} and a {max} it may reach.
@@ -275,8 +263,6 @@ answer_tokens = "An answer ceiling is set only on {providers}, as one of {choice
 [registry]
 tier = "the {tier} tier"
 worker_pin = "worker {worker}'s pin"
-supervisor_pin = "supervisor {supervisor}'s pin"
-key_pin = "work key {key}'s own registration"
 model_file = "model file {entry}"
 name = "A name starts with a lowercase letter and holds only lowercase letters, digits and hyphens, at most 40 characters."
 node = "A node's name starts with a lowercase letter and holds only lowercase letters, digits and hyphens, at most 40 characters."

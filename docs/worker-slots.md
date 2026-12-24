@@ -69,6 +69,12 @@
   deleted, here and at the slot's next launch, which makes the worktree anew. So is a worktree git fails to
   remove.
 
+  A folder there whose `.git` names a registration that is gone, or one that now names another folder, has lost
+  its worktree. It is told by the files alone, before git is run in it at the slot's next launch, at its job's
+  end and when it is idle. Where every file in it, ignored ones aside, is content some commit of the repository
+  has, the heads of its worktrees not counted, it is deleted; otherwise it holds someone's work and is moved to
+  `workbench/<checkout>/kept/<folder>-<time>`, its `.git` removed, and the move said on the error stream.
+
   The slot's record stays, so the next job's launch of it makes the folder again from main at the same path
   (「Names and places」), and a job is always handed a copy fresh from main. The Cargo build output stands
   outside the checkout under the testbed's target root, keyed by the path, and Bun's installs hard-link out of
@@ -84,7 +90,8 @@
   looks on the heads' clock, every ten minutes, and only on its own data root.
 - **What is never taken away:** a checkout something holds — an assignment `held` or `running`, or a job at
   work in it — or whose checkout lock a job or a fold holds; and a worktree with anything open in it, which
-  stays and is named on the error stream each pass. Its branches and commits are the repository's and stay
+  stays and is named on the error stream each pass, one that lost its worktree apart (「A support checkout after
+  its job」). Its branches and commits are the repository's and stay
   with it, and its workbench folder under the data root stays for the slot's next making.
 - **The taking away** is `git worktree remove` from the base checkout, or the folder removed for an
   empty-folder support checkout, then the record dropped. A record whose folder is already gone is dropped alone.
@@ -93,8 +100,8 @@
 - **Each checkout is settled apart,** so one that cannot be taken away holds back no other of its repository.
 - **A folder at a slot's path that is no worktree of the base,** such as a repository cloned there on its own,
   is never removed: `git worktree remove` cannot take it, and its branches may be nowhere else. A folder in
-  the slot's own job tree with no `.git` at all holds no branch and is not one of these (「A support checkout
-  after its job」).
+  the slot's own job tree with no `.git` at all holds no branch and is not one of these, nor is one there that
+  lost its worktree (「A support checkout after its job」).
 - **A checkout that cannot be taken away is told once.** The first pass that fails on it says why on the error
   stream and owes the owner's private room one notice naming the checkout, its path, what failed and how it is
   fixed; for a folder that is no worktree of the base the fix is to keep its local branches in the base
@@ -116,7 +123,8 @@
     (「The main copies」), else as its base checkout, but where its job holds a checkout of it (「A checkout lent
     to a job」); a worktree standing among them that no main copy stands for, a leftover of someone's work, is
     left unlinked, so no search through the tree reads it for the repository it was cut from. The links are
-    settled again at every launch;
+    settled again at every launch, and a worktree the job stood in its tree itself is left as it is, its links
+    with it;
   - **for a base that is no checkout,** the `tree` folder itself, empty.
 
   The folder is written on the slot's record when the slot is first made, so the root is read once.
@@ -157,6 +165,9 @@
   over, and a worktree whose setup failed is taken away so that the next launch starts it afresh. The
   setup runs until its script exits, however long a cold install takes, and a second launch of the same
   checkout waits for the first to finish making the worktree, then finds it standing.
+- **A repository's `git worktree` commands run one at a time,** each under `flock` on
+  `bmo-worktrees.lock` in the repository's common git directory, which the testbed takes too: a removal drops
+  its registration by name after the files, so a worktree made meanwhile under that name would lose it.
 - **An empty-folder support checkout is made empty at its launch** where it is missing, and runs no setup.
 - **The setup is run again every time agency moves a checkout's files under its installs:** whenever it
   puts a checkout lent to a job on that job's branch (「A checkout lent to a job」) and whenever it brings a
@@ -178,8 +189,9 @@
 - **A job starts on a branch of its own, fresh from the remote's main** (「A job's own branch」). A support worktree is
   made at the launch from main, detached, and set up, its last job's end having taken the earlier one away (「A
   support checkout after its job」); one still standing at a launch — its taking away failed, or it stands beside its
-  base from before the folders moved — is brought up to main where nothing is open in it, and otherwise handed as it
-  stands, the failure said on the error stream. It is then put on the job's branch. Past that agency moves no branch
+  base from before the folders moved — is brought up to main where it stands detached with nothing open in it, and
+  otherwise handed as it stands, a failure said on the error stream. One standing on a branch is never brought up, so a
+  job keeps its branch from stage to stage. It is then put on the job's branch. Past that agency moves no branch
   in it while the job holds it: what the job commits stays on its branch until its close lands it (「Landing on
   main」).
 - **Main is the branch the base checkout stands on,** read off the base checkout — the one the
@@ -214,6 +226,9 @@
   from the base's main. A fetch that fails or hangs is said on the error stream and the branch is cut from what git
   last knew. The branch follows no remote
   branch, and main is written down beside it in the repository's git config.
+- **A detached commit main lacks is carried onto the job's branch:** where a checkout stands detached at a commit the
+  base's main does not hold, the branch is made there, or moved there where the commit carries on from it. A branch it
+  does not carry on from leaves the checkout as it stands, said on the error stream for the job's own checkout.
 - **The setup runs on the fresh branch:** the submodules brought to their pins, then the repository's
   `worktree:setup` script where its `package.json` names one, and otherwise its testbed declaration's `[test]
   setup` through `bmo-testbed setup`, within `setup_seconds`, with the ready mark the job's own change check reads,
@@ -236,8 +251,9 @@
   The console's item page shows it with the item's jobs, each saying whether it stands under review at its last
   stage (`GET /items/{itemId}/workspace`).
 - **The files two items at work change alike** in one repository are named per pair, with those `git merge-tree`
-  cannot merge (`GET /workspace-overlaps`). After every job send each pair is told to the later item's orderer
-  (`workspace-overlap`), once for each set of files it shares, so the orderer holds one back or has the later job
+  cannot merge (`GET /workspace-overlaps`). After every job send a pair whose branches git cannot merge cleanly is told to the later item's
+  orderer (`workspace-overlap`), once for each set of files it shares and clashes on; a pair that merges cleanly is
+  told to no one and stays readable there. So the orderer holds one back or has the later job
   rebase before its close.
 - **The clean takes an item's workspace down once no job of it is at work** (`POST /items/{itemId}/workspace/clean`,
   refused `job-at-work` before): in each support checkout on the branch that nothing holds, its dev server taken
@@ -269,12 +285,14 @@
 
   A support checkout not made yet is made first, as a launch makes it (「Names and places」).
 - **A launch takes its loans together or waits.** Before the job's first send every repository its item
-  names is lent in one pass. Where any of them has no checkout to give, every loan the pass took is given
-  back and the job waits `starting`, its `heldFor` naming the repositories it waits for, told to its item's
-  orderer once, with no clock, as a launch waits for its seat (`docs/role-slots.md`). It looks again
-  whenever a job or an assignment changes, and at least every `loan_look_seconds` (`policy/workers.toml`).
-  A job stopped while it waits goes no further. Taking all or none keeps a launch from holding one
-  repository while it waits on another.
+  names is lent in one pass. Where any of them cannot be lent, every loan the pass took is given back and the job
+  waits `starting`, its `heldFor` saying what it waits for, told to its item's orderer once, with no clock, as a
+  launch waits for its seat (`docs/role-slots.md`). Its hold is `room` where the machine has no room for the loan, the
+  sentence naming each reason with its figure, and `checkout` where a repository has no checkout to give
+  (`docs/api.md`, 「assignments and jobs」). It is written again only as what holds the loan changes, so a figure that
+  moves does not restart the wait. It looks again whenever a job or an assignment changes, and at least every
+  `loan_look_seconds` (`policy/workers.toml`). A job stopped while it waits goes no further. Taking all or none keeps
+  a launch from holding one repository while it waits on another.
 - **Each lent checkout is put on the job's branch** before it is handed over, `work/<item>`, on this machine:
   1. where it stands on a branch other than main and the job's with something open, that is committed onto
      the branch it stands on: the earlier job's work, parked;

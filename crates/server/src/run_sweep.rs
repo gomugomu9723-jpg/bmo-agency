@@ -40,7 +40,8 @@ pub async fn pass(ground: &Ground, above: &dyn Above) -> Result<usize, Refusal> 
   let open = all(
     &ground.db,
     r#"SELECT "id", "agent", "work_unit", "chat_id", "started_at", "carried" FROM "runs"
-       WHERE "finished_at" IS NULL AND ("work_unit" LIKE 'job-%' OR "carried" OR "work_unit" LIKE $1)
+       WHERE "finished_at" IS NULL
+         AND ("work_unit" LIKE 'job-%' OR "carried" OR "work_unit" LIKE $1)
        ORDER BY "id""#,
     vec![format!("{}:%", crate::translate::KEY).into()],
   )

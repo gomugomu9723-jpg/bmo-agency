@@ -6,30 +6,12 @@
 
 use serde_json::{Value, json};
 
+use crate::support::requests::{call, get};
 use crate::support::scratch::Scratch;
 use crate::support::standing;
 
-async fn get(port: u16, token: &str, path: &str) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .get(format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
-}
-
 async fn send(method: reqwest::Method, port: u16, token: &str, path: &str, body: Value) -> (u16, Value) {
-  let answer = reqwest::Client::new()
-    .request(method, format!("http://127.0.0.1:{port}{path}"))
-    .bearer_auth(token)
-    .json(&body)
-    .send()
-    .await
-    .unwrap();
-
-  (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
+  call(method, port, token, path, Some(body)).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -276,6 +258,63 @@ async fn a_running_server_answers_a_supervisor_s_road_and_call_names_and_refuses
   .await;
 
   assert_eq!(untagged["nameTag"], Value::Null, "{untagged}");
+
+  let languages = ["messageLanguage", "voiceLanguage", "briefingLanguage"];
+
+  for field in languages {
+    assert_eq!(untagged[field], Value::Null, "no output language until one is saved: {untagged}");
+  }
+
+  let (status, saved) = send(
+    reqwest::Method::PATCH,
+    port,
+    token,
+    "/supervisors/chat-agent/settings",
+    json!({ "messageLanguage": "ja", "voiceLanguage": "en", "briefingLanguage": "ko" }),
+  )
+  .await;
+
+  assert_eq!(status, 200, "{saved}");
+  assert_eq!(saved["outputLanguages"]["voiceLanguage"], json!(["ko", "en"]), "{saved}");
+
+  let (_, spoken) = get(port, token, "/supervisors/chat-agent").await;
+
+  assert_eq!(
+    languages.map(|field| spoken[field].clone()),
+    [json!("ja"), json!("en"), json!("ko")],
+    "{spoken}"
+  );
+  assert_eq!(untagged["liveOn"], false, "the live talk is off until it is switched on: {untagged}");
+  assert_eq!(
+    (&untagged["liveHearing"], &untagged["liveVoice"]),
+    (&Value::Null, &Value::Null),
+    "{untagged}"
+  );
+  assert_eq!(
+    (&untagged["liveSilenceMs"], &untagged["livePatienceMs"]),
+    (&json!(300), &json!(1200)),
+    "{untagged}"
+  );
+
+  let (status, page) = send(
+    reqwest::Method::PATCH,
+    port,
+    token,
+    "/supervisors/chat-agent/settings",
+    json!({ "liveVoice": 7 }),
+  )
+  .await;
+
+  assert_eq!(status, 200, "{page}");
+  assert_eq!(page["settings"]["liveVoice"], 7, "{page}");
+  assert_eq!(page["settings"]["livePatienceMs"], Value::Null, "{page}");
+  assert_eq!(
+    page["liveWaits"],
+    json!({
+      "liveSilenceMs": { "min": 300, "max": 3000, "default": 300 },
+      "livePatienceMs": { "min": 600, "max": 10000, "default": 1200 },
+    })
+  );
 
   // Its accounts on chat services: stood, listed, changed, refused out of shape and removed.
   let (status, stood) = send(
@@ -578,7 +617,13 @@ async fn the_road_in_use_goes_first_without_changing_the_rank_and_follows_every_
       .as_array()
       .unwrap()
       .iter()
-      .map(|road| road["model"].as_str().unwrap().to_owned())
+      .map(|road| {
+        for key in ["account", "subagentModel"] {
+          assert!(road.as_object().unwrap().contains_key(key), "{key} is answered even when empty: {road}");
+        }
+
+        road["model"].as_str().unwrap().to_owned()
+      })
       .collect()
   };
   let written = async |method: reqwest::Method, path: &str, body: Value| {

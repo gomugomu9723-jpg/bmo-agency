@@ -1,7 +1,9 @@
 //! The pieces role and the supervisors' limits (docs/supervisors.md, 「What a send is given」, 「Its
 //! settings」), and the generation settings their sends are asked with (「Its generation settings」).
 
-use serde::Deserialize;
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 use crate::model_catalogue::NumberBounds;
 
@@ -28,6 +30,44 @@ pub struct SupervisorRules {
   pub added_icon: String,
   /// Whether a supervisor's sends are given their reference where its settings never held the switch.
   pub reference_on: bool,
+  /// The wait after a line judged finished.
+  pub live_silence_ms: LiveWait,
+  /// The wait after a line judged unfinished.
+  pub live_patience_ms: LiveWait,
+  /// The thinking level a live talk's answering program goes out with.
+  pub live_effort: String,
+  /// Whether that program thinks before it answers.
+  pub live_thinking: bool,
+  /// By output language setting, the languages it may be set to.
+  pub output_languages: BTreeMap<String, Vec<String>>,
+  /// What a supervisor of one room never holds.
+  pub bound: BoundRules,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoundRules {
+  pub withheld_capabilities: Vec<String>,
+  /// Full entry names, one ending in `*` naming every entry that begins with what stands before it.
+  pub withheld_entries: Vec<String>,
+}
+
+impl BoundRules {
+  pub fn withholds(&self, entry: &str) -> bool {
+    self.withheld_entries.iter().any(|named| match named.strip_suffix('*') {
+      Some(start) => entry.starts_with(start),
+      None => entry == named,
+    })
+  }
+}
+
+/// The bounds of one of a live talk's waits and what it is where the settings hold none, in milliseconds.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveWait {
+  pub min: i64,
+  pub max: i64,
+  pub default: i64,
 }
 
 crate::part!(pub SUPERVISORS: SupervisorRules = "supervisors.toml");

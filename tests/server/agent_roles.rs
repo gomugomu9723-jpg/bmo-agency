@@ -3,6 +3,7 @@
 
 use agency_server::agent_roles::{bundles_of, named, prompt_of, provider_prompt, provider_prompts};
 
+use crate::support::agents::role_agent;
 use crate::support::scratch::Scratch;
 
 #[tokio::test]
@@ -26,8 +27,8 @@ async fn a_roles_row_is_read_whole_and_a_role_the_store_does_not_hold_gives_noth
   assert_eq!(making.line, "worker");
   assert_eq!(making.order.entry("deepseek").and_then(|entry| entry.effort.as_deref()), Some("low"));
   assert_eq!(making.fold_ratio, 0.5);
-  assert_eq!(bundles_of(scratch.db(), "making").await.unwrap(), ["web.read"]);
-  assert_eq!(prompt_of(scratch.db(), "making").await.unwrap().as_deref(), Some("Make it."));
+  assert_eq!(bundles_of(scratch.db(), "making", None).await.unwrap(), ["web.read"]);
+  assert_eq!(prompt_of(scratch.db(), "making", None).await.unwrap().as_deref(), Some("Make it."));
   scratch
     .run(
       r#"INSERT INTO "role_provider_prompts" ("role", "provider", "prompt", "updated_at")
@@ -43,48 +44,16 @@ async fn a_roles_row_is_read_whole_and_a_role_the_store_does_not_hold_gives_noth
   assert_eq!(provider_prompts(scratch.db(), "making").await.unwrap().len(), 1);
 
   assert!(named(scratch.db(), "nobody").await.unwrap().is_none());
-  assert!(bundles_of(scratch.db(), "nobody").await.unwrap().is_empty());
+  assert!(bundles_of(scratch.db(), "nobody", None).await.unwrap().is_empty());
 }
 
 // An agent of a role on Claude Code, on a model, with an advisor.
 fn advised(name: &str, model: &str, advisor: &str) -> agency_server::role_agents::RoleAgent {
   agency_server::role_agents::RoleAgent {
-    account: None,
-    name: name.to_owned(),
-    label: None,
-    role: "translating".to_owned(),
-    owner_account: None,
-    owner_unit: None,
-    home_node: None,
     provider: Some("claude-code".to_owned()),
     model: Some(model.to_owned()),
-    effort: None,
-    thinking: None,
-    thinking_budget: None,
-    answer_tokens: None,
     advisor: Some(advisor.to_owned()),
-    enabled: true,
-    keeps_cache: false,
-    place: Some("todo".to_owned()),
-    rest: false,
-    project_use: true,
-    declared: false,
-    editable: true,
-    fixed: Vec::new(),
-    locked: false,
-    withdrawn: false,
-    mcp_off: Vec::new(),
-    declared_from: None,
-    declared_by: None,
-    copied_from: None,
-    sessions: Default::default(),
-    fold_ratio: None,
-    prompt: None,
-    bundles: None,
-    skills: None,
-    added_at: 0,
-    follows_asker: None,
-    fallbacks: Vec::new(),
+    ..role_agent(name, "translating")
   }
 }
 
@@ -124,38 +93,6 @@ async fn a_run_that_holds_no_seat_goes_out_as_the_agent_its_road_was_taken_from(
   let busy = role.seated(agents, &["tr-a".to_owned()]);
 
   assert_eq!(taken(&busy, "claude-sonnet-5"), Some(("tr-b".to_owned(), "fable".to_owned())));
-}
-
-// A seat at rest takes no new run, so its road comes after every working seat's, a busy one's among them: a run
-// reading the role's roads first goes out on a road a working seat stands on (docs/role-agents.md, 「A seat at
-// rest」).
-#[tokio::test]
-async fn a_resting_agents_road_comes_after_every_working_agents() {
-  let scratch = Scratch::new().await;
-
-  scratch
-    .run(
-      r#"INSERT INTO "roles" ("name", "label", "bundles", "max_concurrent", "position", "created_at",
-           "updated_at", "line", "provider_order", "fold_ratio")
-         VALUES ('translating', 'Translating', '[]', 1, 0, 1, 1, 'translate', '[]', 0.5)"#,
-      vec![],
-    )
-    .await;
-
-  let role = named(scratch.db(), "translating").await.unwrap().unwrap();
-  let mut resting = advised("tr-rest", "claude-opus-5-5", "fable");
-
-  resting.rest = true;
-
-  let seated =
-    role.seated(vec![resting, advised("tr-work", "claude-sonnet-5", "opus")], &["tr-work".to_owned()]);
-  let models: Vec<&str> = seated.order.entries.iter().map(|entry| entry.model.as_str()).collect();
-
-  assert_eq!(
-    models,
-    ["claude-sonnet-5", "claude-opus-5-5"],
-    "the busy working agent's road leads, and the free resting agent's comes last"
-  );
 }
 
 // Every agent's first road stands before any agent's second, the free working agent's before the busy one's and the
@@ -320,6 +257,7 @@ fn no_launch_takes_a_declaration() {
     locked: false,
     withdrawn: false,
     mcp_off: Vec::new(),
+    provider_prompts: Default::default(),
     declared_from: None,
     copied_from: None,
     ..seat.clone()
@@ -358,6 +296,8 @@ fn a_seat_takes_a_run_naming_no_agent_only_from_its_own_place() {
     owner_account: Some(60),
     place: place.map(str::to_owned),
     rest: false,
+    peak_rest: false,
+    peak_work_until: None,
     ..advised(name, "example-q38fn", "none")
   };
   let global = Launcher {
@@ -397,11 +337,25 @@ fn a_seat_takes_a_run_naming_no_agent_only_from_its_own_place() {
     there.untaken_for("coder", "example-q38fn", &global).as_deref(),
     Some("of the place project-7, which takes no run of todo")
   );
-  assert!(global.seat(nowhere).is_ok(), "a run that names its seat takes one of no place");
-  assert!(global.seat(there).is_ok(), "and one of another place, naming being what takes it");
+  assert!(global.seat(nowhere.clone()).is_ok(), "a run that names its seat takes one of no place");
+  assert!(project.seat(nowhere).is_ok(), "a project's run too");
+  assert!(project.seat(there.clone()).is_ok(), "and a run takes a named seat of its own place");
+
+  for (launcher, seat, why) in [
+    (&global, there, "of the place project-7, which takes no run of todo"),
+    (&project, here.clone(), "of the place todo, which takes no run of project-7"),
+  ] {
+    let refused = launcher.seat(seat).err().and_then(|unseated| unseated.refusal("Job#1"));
+    let (code, sentence) = refused.expect("naming takes no seat of another place");
+
+    assert_eq!(code, "seat-refused");
+    assert!(sentence.ends_with(why), "{sentence}");
+  }
 
   let resting = agency_server::role_agents::RoleAgent {
     rest: true,
+    peak_rest: false,
+    peak_work_until: None,
     ..here.clone()
   };
 

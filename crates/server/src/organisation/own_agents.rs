@@ -4,15 +4,16 @@
 //! organisation; a supplied agent is put back as it was supplied whatever the chain says.
 
 use axum::http::StatusCode;
+use bmo_agency_client::{OwnOrigin, OwnOrigins};
 use policy::organisation::ORGANISATION;
 use serde_json::{Value, json};
 
 use super::composition::{self, Road};
 use crate::agent_roles::{self, AgentRole};
 use crate::chain::{self, Subject};
-use crate::control::Refused;
+use crate::control::{Refused, declarations};
 use crate::places::Ground;
-use crate::role_agents::{self, RoleAgent};
+use crate::role_agents::{self, Group, RoleAgent};
 
 /// Whether a person may make one kind of change, and the link that said so where one did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +68,33 @@ pub async fn may_change_extensions(ground: &Ground, person: i64) -> Result<Permi
   permission(ground, &ORGANISATION.own_agents.extensions.key, person).await
 }
 
+/// The chain's leave for a person's change of an agent of their own, for each thing the body's fields touch
+/// (docs/role-agents.md, 「A person's own agents」): its prompts and bundles are a change of a role for themselves,
+/// its skills and MCP tools a change of its extensions, its road and whom it follows a choice of road.
+pub async fn change_allowed(ground: &Ground, person: i64, body: &Value) -> Result<(), Refused> {
+  let named = |fields: &[&str]| fields.iter().any(|field| body.get(field).is_some());
+
+  if named(&["prompt", "providerPrompts", "bundles"]) {
+    super::own_roles::may_change(ground, person)
+      .await?
+      .required("own-roles-withheld", "write their agents' prompts and bundles")?;
+  }
+
+  if named(&["skills", "mcpOff"]) {
+    may_change_extensions(ground, person)
+      .await?
+      .required("agent-extensions-withheld", "change the skills and MCP servers their agents are handed")?;
+  }
+
+  if super::declared::touched(body).contains(&Group::Roads) {
+    may_choose_road(ground, person)
+      .await?
+      .required("road-choice-withheld", "choose a road")?;
+  }
+
+  Ok(())
+}
+
 /// One seat of the set supplied to a person.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Supplied {
@@ -102,20 +130,37 @@ pub struct RoleSupply {
   pub role: AgentRole,
   pub off: bool,
   pub off_from: Option<String>,
+  /// Whether the person switched the role off themselves, which withdraws no seat the declarations supply.
+  pub own_off: bool,
   pub supplied: Vec<Supplied>,
   /// The declaration whose settings an agent the person adds of the role carries: the first that stands for them,
   /// else the platform's.
   pub template: Option<RoleAgent>,
 }
 
-/// Every role as it stands for the person, with the seats supplied of it, as the declarations standing for them give.
+impl RoleSupply {
+  /// Whether the role stands off for the person, by their organisation or by themselves.
+  pub fn is_off(&self) -> bool {
+    self.off || self.own_off
+  }
+
+  /// The link that turned it off, the person's own where no declaration did.
+  pub fn turned_off_by(&self, person: i64) -> Option<String> {
+    self.off_from.clone().or_else(|| self.own_off.then(|| format!("person:{person}")))
+  }
+}
+
+/// The platform's roles and the person's own, each as it stands for them, with the seats supplied of it, as the
+/// declarations standing for them give.
 pub async fn supply(ground: &Ground, person: i64) -> Result<Vec<RoleSupply>, Refused> {
   let declarations = role_agents::declarations(&ground.db).await?;
   let path = super::declared::path_of(ground, person).await?;
   let standing = super::declared::standing(&declarations, &path);
   let mut out = Vec::new();
 
-  for role in agent_roles::every(&ground.db).await? {
+  let roles = agent_roles::every(&ground.db).await?;
+
+  for role in roles.into_iter().filter(|role| role.owner_account.is_none_or(|owner| owner == person)) {
     let said = standing.get(&role.name);
     let off = said.is_some_and(super::declared::Declared::off);
     // Only a declaration that locks its role supplies a seat: an unlocked declaration is the role's initial setting,
@@ -146,6 +191,7 @@ pub async fn supply(ground: &Ground, person: i64) -> Result<Vec<RoleSupply>, Ref
     out.push(RoleSupply {
       off,
       off_from: said.filter(|_| off).map(|said| said.from.clone()),
+      own_off: role.layer(Some(person)).is_some_and(|layer| layer.off),
       supplied,
       template,
       role,
@@ -168,9 +214,56 @@ pub async fn held(ground: &Ground, person: i64) -> Result<Vec<RoleAgent>, Refuse
   )
 }
 
-/// Whether an agent stands as it was supplied: on, and on the road supplied.
+/// Whether an agent stands as it was supplied: every group of it as its declaration's.
 pub fn as_supplied(agent: &RoleAgent, supplied: &Supplied) -> bool {
-  agent.enabled && road_of(agent) == supplied.road
+  let mut laid = agent.clone();
+
+  declarations::lay(&mut laid, &supplied.declaration, &Group::ALL);
+  laid == *agent
+}
+
+/// Where each setting of a person's agent comes from, `organisation` the declaration it is compared with: its own
+/// where it is given of one, else the role's template. A setting with a role's value follows the role where the
+/// agent holds none; one without stands at its default where it is as an added agent starts.
+pub fn origins(agent: &RoleAgent, organisation: Option<&RoleAgent>) -> OwnOrigins {
+  let start = composition::fresh(&agent.role, None);
+  let laid = |empty: bool, supplied: bool| match (empty, supplied) {
+    (true, _) => OwnOrigin::Role,
+    (false, true) => OwnOrigin::Supplied,
+    (false, false) => OwnOrigin::Own,
+  };
+  let kept = |default: bool, supplied: bool| match (default, supplied) {
+    (true, _) => OwnOrigin::Default,
+    (false, true) => OwnOrigin::Supplied,
+    (false, false) => OwnOrigin::Own,
+  };
+  let same = |equal: &dyn Fn(&RoleAgent) -> bool| organisation.is_some_and(equal);
+
+  OwnOrigins {
+    prompt: laid(agent.prompt.is_none(), same(&|row| row.prompt == agent.prompt)),
+    provider_prompts: agent
+      .provider_prompts
+      .iter()
+      .map(|(provider, text)| {
+        let supplied = same(&|row| row.provider_prompts.get(provider) == Some(text));
+
+        (provider.clone(), laid(false, supplied))
+      })
+      .collect(),
+    bundles: laid(agent.bundles.is_none(), same(&|row| row.bundles == agent.bundles)),
+    skills: laid(agent.skills.is_none(), same(&|row| row.skills == agent.skills)),
+    follows_asker: laid(
+      agent.follows_asker.is_none(),
+      same(&|row| row.follows_asker == agent.follows_asker),
+    ),
+    mcp_off: kept(agent.mcp_off == start.mcp_off, same(&|row| row.mcp_off == agent.mcp_off)),
+    sessions: kept(agent.sessions == start.sessions, same(&|row| row.sessions == agent.sessions)),
+    keeps_cache: kept(
+      agent.keeps_cache == start.keeps_cache,
+      same(&|row| row.keeps_cache == agent.keeps_cache),
+    ),
+    fold_ratio: kept(agent.fold_ratio == start.fold_ratio, same(&|row| row.fold_ratio == agent.fold_ratio)),
+  }
 }
 
 /// A seat made for the person: the template's settings where its role has one, on `road` where one is named.
@@ -192,14 +285,9 @@ pub async fn seat(
   laid(ground, given(agent), road).await
 }
 
-/// A supplied seat made for the person of its declaration: the declaration's settings, on `road` where one is
-/// named, naming the declaration it was given of.
-pub async fn seat_of(
-  ground: &Ground,
-  supplied: &Supplied,
-  person: i64,
-  road: Option<&Road>,
-) -> Result<RoleAgent, Refused> {
+/// A supplied seat made for the person of its declaration: the declaration's settings, its roads whole, naming the
+/// declaration it was given of.
+pub async fn seat_of(ground: &Ground, supplied: &Supplied, person: i64) -> Result<RoleAgent, Refused> {
   let mut agent = supplied.declaration.clone();
 
   agent.name = supplied.name.clone();
@@ -208,7 +296,7 @@ pub async fn seat_of(
   agent.added_at = crate::now_ms();
   agent.declared_from = Some(supplied.declaration.name.clone());
 
-  laid(ground, given(agent), road).await
+  crate::control::role_agents::judged(ground, given(agent), &json!({})).await
 }
 
 // A declaration's settings made into a person's seat: no longer a declaration, filed under no unit, holding the
@@ -223,11 +311,13 @@ fn given(mut agent: RoleAgent) -> RoleAgent {
   // (docs/role-agents.md, 「The place a seat belongs to」, 「A seat at rest」).
   agent.place = Some(crate::queue::GLOBAL_PLACE.to_owned());
   agent.rest = true;
+  agent.peak_rest = false;
+  agent.peak_work_until = None;
   agent
 }
 
 /// An agent laid on `road` — none clearing its road so it follows its asker — judged, the effort, thinking, answer
-/// ceiling and advisor of another road dropped.
+/// ceiling, advisor and subagent model of another road dropped.
 pub async fn laid(ground: &Ground, agent: RoleAgent, road: Option<&Road>) -> Result<RoleAgent, Refused> {
   let body = match road {
     Some(road) => json!({
@@ -237,8 +327,9 @@ pub async fn laid(ground: &Ground, agent: RoleAgent, road: Option<&Road>) -> Res
       "thinking": null,
       "answerTokens": null,
       "advisor": null,
+      "subagentModel": null,
     }),
-    None => json!({ "provider": null, "model": null, "advisor": null }),
+    None => json!({ "provider": null, "model": null, "advisor": null, "subagentModel": null }),
   };
 
   crate::control::role_agents::judged(ground, agent, &body).await
