@@ -1037,15 +1037,15 @@ fn codex_carries_its_own_sends_through_its_rollout_rather_than_a_member_of_the_g
 #[tokio::test]
 async fn a_rooms_model_on_another_provider_is_stepped_from_the_rooms_own_entry() {
   let home = tempfile::tempdir().unwrap();
-  let scratch = store_on("claude-code", &[("claude-code", true), ("codex", true)]).await;
+  let scratch = store_on("claude-code", &[("claude-code", true), ("deepseek", true)]).await;
   let ground = ground_on(scratch.db().clone(), home.path(), &[]);
   let run = ChatRun {
     place: place_key("chat-agent", "7"),
     ..chat_run(home.path())
   };
   let road = agency_server::road::Road {
-    provider: "codex".into(),
-    model: "gpt-5.6-sol".into(),
+    provider: "deepseek".into(),
+    model: "deepseek-v9".into(),
     account: None,
   };
 
@@ -1053,7 +1053,7 @@ async fn a_rooms_model_on_another_provider_is_stepped_from_the_rooms_own_entry()
     scratch.db(),
     "chat-agent",
     7,
-    &[("provider", "codex".into()), ("model", "gpt-5.6-sol".into())],
+    &[("provider", "deepseek".into()), ("model", "deepseek-v9".into())],
   )
   .await;
 
@@ -1062,5 +1062,5 @@ async fn a_rooms_model_on_another_provider_is_stepped_from_the_rooms_own_entry()
     panic!("the test holds no model on that road")
   };
 
-  assert!(why.contains("gpt-5.6-sol"), "{why}");
+  assert!(why.contains("deepseek-v9"), "{why}");
 }
