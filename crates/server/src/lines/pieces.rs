@@ -211,7 +211,7 @@ pub(crate) async fn walked_login_for(
     for road in &roads {
       let offered = match road {
         Some(account) => {
-          { claude_accounts::walk_named(judging, provider, std::slice::from_ref(account), None).await }
+          { claude_accounts::walk_named_on(judging, provider, std::slice::from_ref(account), None).await }
             .map(|named| named.into_iter().filter(|login| usable.contains(&login.id)).collect())
         }
         None => claude_accounts::walk_for_provider(judging, provider, carrying, None).await,
@@ -273,7 +273,7 @@ pub async fn turn_login(
   }
 
   let judging = claude_accounts::Judging::of(ground);
-  let open = claude_accounts::walk_named(judging, provider, named, Some(model))
+  let open = claude_accounts::walk_named_on(judging, provider, named, Some(model))
     .await
     .map_err(|refused| fault(refused.error))?;
 

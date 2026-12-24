@@ -1358,18 +1358,42 @@ pub async fn named_accounts(
   )
 }
 
-/// The accounts a road names that answer `model` now, in its order (docs/cache-fallback.md, 「The account
-/// judgement」).
+/// The accounts a road names that answer `model` now, in its order, whatever provider each is registered under
+/// (docs/cache-fallback.md, 「The account judgement」).
 pub async fn walk_named(
+  judging: Judging<'_>,
+  ids: &[String],
+  model: Option<&str>,
+) -> Result<Vec<Account>, Refused> {
+  let held = accounts(judging.db).await?;
+  let named = ids
+    .iter()
+    .filter_map(|id| held.iter().find(|one| one.id == *id && one.enabled).cloned())
+    .collect();
+
+  open_of(judging, named, model).await
+}
+
+/// The accounts a road on `provider` names that answer `model` now, in its order (docs/cache-fallback.md, 「A
+/// provider that holds logins」).
+pub async fn walk_named_on(
   judging: Judging<'_>,
   provider: &str,
   ids: &[String],
   model: Option<&str>,
 ) -> Result<Vec<Account>, Refused> {
+  open_of(judging, named_accounts(judging.db, provider, ids).await?, model).await
+}
+
+async fn open_of(
+  judging: Judging<'_>,
+  named: Vec<Account>,
+  model: Option<&str>,
+) -> Result<Vec<Account>, Refused> {
   let now = now_ms();
   let mut open = Vec::new();
 
-  for account in named_accounts(judging.db, provider, ids).await? {
+  for account in named {
     if open_now(judging, &account, model, now).await? {
       open.push(judged(account, judging.data_root, now));
     }

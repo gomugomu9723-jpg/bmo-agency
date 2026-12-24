@@ -24,7 +24,7 @@ use super::failure::{AccountFailure, Failure, names_model};
 use super::renewal::{Renewing, renewed};
 use crate::control::claude_accounts::{
   self, Account, Carrying, Judging, carried_for_user, full_window_until, named_accounts, next_reset,
-  reopens_at, usable_named, walk_for_provider, walk_named,
+  reopens_at, usable_named, walk_for_provider, walk_named_on,
 };
 use crate::keepalive::logins;
 use crate::now_ms;
@@ -111,7 +111,7 @@ pub async fn on_accounts<T, A: Attempt<T>>(
     Default::default()
   };
   let mut walk = if named {
-    walk_named(walking.judging(), CLAUDE_CODE_ROAD, walking.accounts, Some(walking.model))
+    walk_named_on(walking.judging(), CLAUDE_CODE_ROAD, walking.accounts, Some(walking.model))
       .await
       .map_err(refused)?
   } else {
