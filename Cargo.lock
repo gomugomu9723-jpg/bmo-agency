@@ -595,11 +595,13 @@ name = "bmo-gate-client"
 version = "0.0.0"
 dependencies = [
  "bmo-app-transport",
+ "futures-util",
  "gate-codes",
  "reqwest",
  "schemars",
  "serde",
  "serde_json",
+ "sse-stream",
  "thiserror 2.0.21",
  "url",
 ]
