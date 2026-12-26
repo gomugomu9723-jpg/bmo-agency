@@ -638,7 +638,7 @@ fn home_pointer(stood: &Stood, account: i64, name: &str) -> Option<Value> {
   serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
 }
 
-const TRACKER_MANIFEST: &str = "[tool]\nname = \"tracker\"\nprotocol = 1\nrun = [\"/.bmo/node-link\", \"mcp\"]\n\n[[entry]]\nnamespace = \"my\"\nname = \"list_issues\"\ndescription = \"Lists the issues.\"\ninput = \"schemas/list_issues.json\"\ncapabilities = [\"my.own\"]\n\n[permissions]\nnetwork = [\"mcp.example.com\"]\nsecrets = [\"tracker_token\"]\n";
+const TRACKER_MANIFEST: &str = "[tool]\nname = \"tracker\"\nprotocol = 1\nrun = [\"/.bmo/node-link\", \"mcp\"]\n\n[[entry]]\nnamespace = \"my\"\nname = \"list_issues\"\ndescription = \"Lists the issues.\"\ninput = \"list_issues.json\"\ncapabilities = [\"my.own\"]\n\n[permissions]\nnetwork = [\"mcp.example.com\"]\nsecrets = [\"tracker_token\"]\n";
 
 fn skill_files(name: &str, said: &str) -> BTreeMap<String, String> {
   BTreeMap::from([

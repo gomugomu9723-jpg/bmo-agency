@@ -31,7 +31,7 @@ fn serve_mcp_runner(socket: &Path, asks: RunnerAsks) {
         json!({ "t": "received" })
       } else if asked["place"].get("secrets").is_some() {
         json!({ "t": "placed", "version": "v1", "files": {
-          "tool.toml": TRACKER_MANIFEST, "schemas/list_issues.json": "{\"type\": \"object\"}"
+          "tool.toml": TRACKER_MANIFEST, "list_issues.json": "{\"type\": \"object\"}"
         } })
       } else if asked.get("place").is_some() {
         json!({ "t": "wants", "network": ["mcp.example.com"], "secrets": ["tracker_token"] })

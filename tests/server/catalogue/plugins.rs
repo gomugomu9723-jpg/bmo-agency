@@ -51,7 +51,7 @@ fn serve_keeping_runner(socket: &Path) {
         let placed = if files.get("mcp.toml").is_some() {
           let manifest = TRACKER_MANIFEST.split("\n[permissions]").next().unwrap().replace("tracker", name);
 
-          json!({ "tool.toml": manifest, "schemas/list_issues.json": "{\"type\": \"object\"}" })
+          json!({ "tool.toml": manifest, "list_issues.json": "{\"type\": \"object\"}" })
         } else {
           files.clone()
         };
