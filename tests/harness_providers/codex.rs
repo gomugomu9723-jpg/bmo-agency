@@ -11,12 +11,18 @@ use harness_providers::{Headline, Machine, PlaceCache, Provider, Window};
 fn machine_with(dir: &Path, catalogue: &str, login: bool) -> Machine {
   let program = dir.join("codex");
 
-  // Written with the shell's own `printf`, since the machine's PATH is this directory alone.
-  std::fs::write(
-    &program,
-    format!("#!/bin/sh\n[ \"$*\" = \"debug models --bundled\" ] || exit 2\nprintf '%s' '{catalogue}'\n"),
-  )
-  .unwrap();
+  // Written with the shell's own `printf`, since the machine's PATH is this directory alone. A child writes
+  // it, so no write handle of this process leaks into a program another test thread forks and the run that
+  // follows is never refused as a busy text file.
+  let written = std::process::Command::new("/bin/sh")
+    .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh"])
+    .arg(format!(
+      "#!/bin/sh\n[ \"$*\" = \"debug models --bundled\" ] || exit 2\nprintf '%s' '{catalogue}'\n"
+    ))
+    .arg(&program)
+    .status()
+    .unwrap();
+  assert!(written.success());
   std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
 
   if login {
