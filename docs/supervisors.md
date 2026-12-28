@@ -344,8 +344,9 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   those a placed tool states for the `administrator` line, `agents.manage`, which a role's agents are managed under (`docs/tools.md`, 「The role agent
   tools」), `nodes.manage`, which the nodes an account stands on are managed under (`docs/tools.md`, 「The
   person-node tools」), `accounts.manage`, which the people's accounts and the organisation are worked under
-  (bmo-web's `docs/verbs.md`), and `repositories.remove`, which a repository is removed under
-  (`docs/repositories.md`, 「Removing a repository」), stand in the record of a supervisor of an account the relations answer
+  (bmo-web's `docs/verbs.md`), `repositories.remove`, which a repository is removed under
+  (`docs/repositories.md`, 「Removing a repository」), and `usage.read`, which the jobs' token usage is read under
+  (`docs/tools.md`, 「The usage tools」), stand in the record of a supervisor of an account the relations answer
   `admin` on the platform (`docs/account-isolation.md`, 「Relations」), and in no other person's supervisor's (`docs/person-nodes.md`, 「Who reaches a node」).
 - **Some shell verbs stay closed to a supervisor's session,** which holds no control token. `bmo run say` speaks
   into any run with no rule per target; a supervisor reaches its jobs through `agency/rewrite_item`,

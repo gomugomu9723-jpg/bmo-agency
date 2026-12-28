@@ -241,6 +241,13 @@ fn the_manifest_declares_each_entry_as_the_tool_answers_it_and_each_schema_is_it
   let entries = manifest["entry"].as_array().unwrap();
 
   assert_eq!(entries.len(), ENTRIES.len());
+  assert!(
+    policy::person_nodes::PERSON_NODES
+      .administrator_capabilities
+      .iter()
+      .any(|held| held == CAPABILITY),
+    "the owner's supervisors' records hold the capability the entries declare"
+  );
 
   for (declared, entry) in entries.iter().zip(ENTRIES) {
     assert_eq!(declared["namespace"].as_str(), Some(NAMESPACE));

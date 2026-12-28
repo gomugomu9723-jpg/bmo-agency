@@ -5,8 +5,8 @@ The tools agency itself provides to the tool host: each a folder of its own unde
 to a run of the worker role, ask for a secret by the name its reader reads, put the personal app such a run made for a person, let one BMO hand a line to
 another person's BMO and open a chat into that person's room, and let the
 platform's supervisor ask for a DeepSeek top-up, hand a supervisor whose program stands on a node its filing,
-stopping and reviewing of work, and let the owner's supervisors list, show, add, change and remove a role's agents
-and the node records of an account.
+stopping and reviewing of work, let the owner's supervisors list, show, add, change and remove a role's agents
+and the node records of an account, and let them read the tokens the jobs spent.
 A tool that belongs to no one service is a repository of its own, not a folder
 here.
 
@@ -52,9 +52,9 @@ here.
   relations answer `admin` on the platform (`docs/account-isolation.md`, 「Relations」), and none on
   any other record: not another account's supervisor's, a role agent's, a seat's run's or
   a job's (`docs/person-nodes.md`, 「Who reaches a node」). The capabilities that operate the platform, `deploy`,
-  those the `administrator` line states, `agents.manage`, `nodes.manage`, `accounts.manage` and `repositories.remove`, go on the same records alone, with the namespace the role
-  agent tools and the person-node tools stand under, `agency`, beside the line's (「The role agent tools」 and 「The
-  person-node tools」 below). A supervisor whose program stands on a node is written the namespaces, capabilities
+  those the `administrator` line states, `agents.manage`, `nodes.manage`, `accounts.manage`, `repositories.remove` and `usage.read`, go on the same records alone, with the namespace the role
+  agent tools, the usage tools and the person-node tools stand under, `agency`, beside the line's (「The role agent tools」, 「The usage
+  tools」 and 「The person-node tools」 below). A supervisor whose program stands on a node is written the namespaces, capabilities
   and shown entries that carry the work of its line's servers there (`docs/person-nodes.md`, 「A supervisor's tools
   on a node」), and one standing at home the namespaces and capabilities of the tool host's entries its own servers
   do not carry (`docs/supervisors.md`, 「What each capability stands for」). Agency's own values stand under the
@@ -368,6 +368,24 @@ here.
 - **Its answer is the route's answer;** a removal, which the route answers with no body, answers the name removed. A
   refusal is a failed call carrying the route's status, code, sentence and the field it names where it names one,
   and the step past it.
+
+## The usage tools
+
+- **`tools/usage`** declares `agency/job_usage` and `agency/usage` to a session holding `usage.read`, both read-only:
+  the tokens each job spent, and their totals over a span, so a supervisor can estimate what the work costs.
+- **Only the owner's supervisors call them.** `usage.read` is one of the capabilities that operate the platform,
+  written into the record of a supervisor of an account the relations answer `admin` on the platform alone. Each call
+  acts as the deployment with the control token, so it reads every account's jobs; the tool refuses a record held by
+  nobody, or one without the capability, before agency is asked.
+- **`agency/job_usage` asks `GET /jobs`,** narrowed by room and item and paged by a job's id, and keeps of each job
+  what names it and `tokenCount` and `usage`, its spend apart as input, output, cache read and cache write; the
+  report, prompt, instruction and roads are left out. It adds the page's total, each kind summed over the jobs that
+  reported it and null where none did.
+- **`agency/usage` asks `GET /usage`** with the route's own `groupBy` words and the span as epoch milliseconds, read
+  from a UTC day (from its start, or to its last millisecond) or an RFC 3339 time with its offset, thirty days to now
+  where none is named. A date that reads as neither, or a backward span, is refused before agency is asked. It
+  answers the route's groups with their total beside them.
+- **A refusal** is a failed call carrying the route's status, code and sentence, and the step past it.
 
 ## The person-node tools
 

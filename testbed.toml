@@ -104,6 +104,7 @@ binaries = [
   "skill-put-tool",
   "secret-request-tool",
   "agents-tool",
+  "usage-tool",
   "person-nodes-tool",
   "relay-tool",
   "live-waits-tool",
@@ -295,6 +296,17 @@ rm -rf tools/agents/.placed
 mkdir -p tools/agents/.placed
 cp bin/agents-tool tools/agents/tool.toml tools/agents/role_agent_list.json tools/agents/role_agent_show.json tools/agents/role_agent_add.json tools/agents/role_agent_set.json tools/agents/role_agent_remove.json tools/agents/provider_list.json tools/agents/provider_add.json tools/agents/provider_set.json tools/agents/provider_remove.json tools/agents/manual.md tools/agents/.placed/
 bmo-pocket put tools/agents/.placed --placed --service agency --allow agents.manage
+'''
+
+[[deploy.step]]
+id = "place-usage"
+phase = "before-flip"
+command = '''
+set -eu
+rm -rf tools/usage/.placed
+mkdir -p tools/usage/.placed
+cp bin/usage-tool tools/usage/tool.toml tools/usage/job_usage.json tools/usage/usage.json tools/usage/manual.md tools/usage/.placed/
+bmo-pocket put tools/usage/.placed --placed --service agency --allow usage.read
 '''
 
 [[deploy.step]]

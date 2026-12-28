@@ -14,7 +14,14 @@ fn the_worker_line_leaves_its_tools_but_its_own_capabilities_to_its_agents_role(
   );
   assert_eq!(
     policy::person_nodes::PERSON_NODES.administrator_capabilities,
-    ["deploy", "agents.manage", "nodes.manage", "accounts.manage", "repositories.remove"]
+    [
+      "deploy",
+      "agents.manage",
+      "nodes.manage",
+      "accounts.manage",
+      "repositories.remove",
+      "usage.read"
+    ]
   );
   assert_eq!(policy::person_nodes::PERSON_NODES.administrator_namespaces, ["agency"]);
   assert_eq!(RUN_LINES.namespaces("chat"), ["bmo", "gate", "testbed"]);

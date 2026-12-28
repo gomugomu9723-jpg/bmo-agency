@@ -44,3 +44,6 @@ reporting any kind apart, and what they spent), `contextTokens` and `costUsd`, n
 `unsplitJobs`, `unsplitTokens` and `costUsd`.
 
 The tokens a job spent on average on a model is that group's `tokens` divided by its `jobs`.
+
+`costUsd` is the spend priced at each model's list API price. It is not what a subscription actually charges: work
+that went out on a subscription login costs its plan's fee, however many tokens it spent.

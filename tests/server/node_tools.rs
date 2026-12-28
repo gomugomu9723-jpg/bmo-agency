@@ -1,9 +1,9 @@
 //! A supervisor's tools on a node and the capabilities that operate the platform (docs/person-nodes.md, 「A
 //! supervisor's tools on a node」 and 「Who reaches a node」): a person's supervisor, whose program stands on a node,
 //! is handed the tool host's namespaces carrying the work of the servers that run with this machine's addresses and
-//! secrets, and holds none of `deploy`, `research.owner`, `agents.manage`, `nodes.manage`, `accounts.manage` and
-//! `repositories.remove`; the administrator's supervisors and the deployment's own keep their servers and hold all
-//! six, their records naming the role agent tools' namespace. Beside the servers a supervisor runs at home stands
+//! secrets, and holds none of `deploy`, `research.owner`, `agents.manage`, `nodes.manage`, `accounts.manage`,
+//! `repositories.remove` and `usage.read`; the administrator's supervisors and the deployment's own keep their servers
+//! and hold all seven, their records naming the role agent tools' namespace. Beside the servers a supervisor runs at home stands
 //! the tool host's `web` namespace, the one carrying entries its own servers do not
 //! (docs/supervisors.md, 「What each capability stands for」).
 
@@ -131,6 +131,7 @@ async fn a_member_s_record_reaches_the_hosted_tools_and_holds_no_capability_that
     "nodes.manage",
     "accounts.manage",
     "repositories.remove",
+    "usage.read",
   ] {
     assert!(!capabilities.contains(&operating.to_owned()), "{operating}: {member}");
   }
@@ -157,6 +158,7 @@ async fn a_member_s_record_reaches_the_hosted_tools_and_holds_no_capability_that
       "nodes.manage",
       "accounts.manage",
       "repositories.remove",
+      "usage.read",
     ] {
       assert!(capabilities.contains(&operating.to_owned()), "{agent} {operating}: {record}");
     }

@@ -938,7 +938,7 @@ them unless it is held off, and the listing of 「Attaching skills and MCP serve
     agency's person-node tools ask (`docs/tools.md`, 「The person-node tools」), `accounts.manage`, which the web
     console's account tool asks for the people's accounts and the organisation (bmo-web's `docs/verbs.md`), and
     `repositories.remove`, which agency's repository removal asks of a run's session (`docs/repositories.md`,
-    「Removing a repository」;
+    「Removing a repository」), and `usage.read`, which agency's usage tools ask (`docs/tools.md`, 「The usage tools」;
     `policy/person-nodes.toml`, `administrator_capabilities`). The same records name the tool host's namespace those tools stand under,
     `agency`, beside the line's (`administrator_namespaces`); a program at home keeps agency's own server under
     that name. No line gives them, so a person's supervisor, a role agent, a seat's run and a job hold none of
