@@ -12,6 +12,7 @@ prices the sum of them all at the caller's model.
 Nothing here may fail a request: a cost that cannot be told is said in one line and dropped.
 """
 
+import json
 import os
 
 import httpx
@@ -19,10 +20,7 @@ import litellm
 
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.llms.anthropic.chat.transformation import AnthropicConfig
-from litellm.proxy.pass_through_endpoints.llm_provider_handlers.anthropic_passthrough_logging_handler import (
-    AnthropicPassthroughLoggingHandler,
-)
-from litellm.proxy.pass_through_endpoints.streaming_handler import PassThroughStreamingHandler
+from litellm.llms.custom_httpx.sse_lines import split_sse_lines
 
 # The headers a request is told by: its payer, as the front names it, its run and its program's session.
 PAYER_HEADER = "x-bmo-payer"
@@ -98,8 +96,13 @@ def takes_advice(request: dict) -> bool:
 
 def streamed_iterations(chunks: list):
     """The iterations the last usage of a Messages stream names, or None."""
-    for line in reversed(PassThroughStreamingHandler._convert_raw_bytes_to_str_lines(chunks)):
-        event = AnthropicPassthroughLoggingHandler._extract_sse_data(line)
+    for line in reversed(split_sse_lines(b"".join(chunks).decode("utf-8", errors="replace"))):
+        if not line.startswith("data:"):
+            continue
+        try:
+            event = json.loads(line[len("data:") :])
+        except ValueError:
+            continue
         if isinstance(event, dict) and event.get("type") == "message_delta":
             return (event.get("usage") or {}).get("iterations")
     return None
