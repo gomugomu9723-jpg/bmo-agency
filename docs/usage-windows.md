@@ -7,7 +7,7 @@ account is paid by the request and has none, so it holds no window slot and no w
 is its balance, kept beside the windows (「Balances」 below). The account judgement, the road judgement's
 reading of what a provider has left, the fallback's view and the quota source all read them from here
 (`docs/cache-fallback.md`, 「The account judgement」, `docs/provider-order.md`, 「Quota: what a provider has
-left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate, whose cache-lifetime judgement is
+left」, `docs/api.md`, 「Accounts」). The keeping is the `usage-windows` crate, whose cache-lifetime judgement is
 `docs/sessions.md`'s.
 
 ## A window and its slot
@@ -22,11 +22,13 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
 - **A reading replaces its slot's whole set** in one transaction: every window the slot held goes, and
   the windows read are written with the moment they were seen. A window an answer did not state is
   gone from the slot rather than kept from an older reading.
-- **Within one window a reading never lowers what is kept:** a window the reading states, kept short of
-  full, its reset still ahead and the reading's no more than an hour later, keeps the higher of the two
-  fractions. A full window, one whose reset has passed, one with no reset named, one whose reading names a
-  reset more than an hour later and one seen at or before the account's unread mark are written as read.
-  Writers of one slot take turns.
+- **Within one window a higher figure holds over a lower reading for four minutes:** where a window the
+  reading states is kept short of full, its reset still ahead and the reading's no more than an hour later,
+  the higher fraction stays until four minutes have passed since it was last read, and the first lower
+  reading after that is written, so a use a reset ticket took back shows. A reading less than 1.5 points
+  under the kept fraction reads it again. A full window, one whose reset has passed, one with no reset
+  named, one whose reading names a reset more than an hour later and one seen at or before the account's
+  unread mark are written as read. Writers of one slot take turns.
 - **The windows stand in the store** (`docs/store.md`), so a restart reads the last reading of every
   slot rather than nothing.
 
@@ -39,6 +41,15 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   login cannot be named on a provider that holds logins, and has one registered, is not written at all;
   where it has none registered, the reading stands under the empty account as it did before one was added. A send that read no
   windows leaves the slot as it was.
+- **A send on an account that runs by its token for the work nodes is read while it goes**
+  (`docs/cache-fallback.md`, 「A directory account carries on by its token」): the status readings of the
+  place its program answers to are looked at every minute and once as the send ends, a send agency took up
+  after a restart before it is handed back, and one its limit ended waits for the reading that follows its
+  end. A reading is kept under the account where its cost or windows moved and nothing newer is kept, with
+  the moment the program made it.
+- **A reading kept from a send is said at once,** as `usage.changed` with its provider
+  (`docs/api.md`, 「Events」), so a consumer that shows the windows reads them again without waiting for a
+  clock. Nothing is said where nothing was kept.
 - **A program on a node names its own login over the home bridge.** Its status line runs here through the
   bridge, which carries the program's configuration home as `BMO_NODE_CLAUDE_CONFIG_DIR`, read as this
   machine's, beside the node it names; the reading counts only to a login of that node, so a person's login
@@ -47,12 +58,14 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   each reader declares its own provider, how often it passes and how long its reading stands. A pass
   never runs beside itself.
 - **The two sources, and the sessions running at once on one login, disagree by the age of their
-  readings;** the rule that a reading never lowers a window (「A window and its slot」) settles them.
+  readings;** a late lower figure and a real drop are told apart by how long the higher one has gone
+  unread (「A window and its slot」).
 
 ## The Claude account reader
 
 - **Every registered directory and token account is asked on each pass,** on or off, with its own
-  login, and an endpoint account never is: a GET of the
+  login, save an ended login a token for the work nodes backs, marked or past its end, which only a person
+  signing in again brings back; an endpoint account never is. Each is asked by a GET of the
   provider's account-usage endpoint (`https://api.anthropic.com/oauth/usage`) carrying that account's
   access token as a bearer token. A request waits for its answer: it ends when the endpoint answers,
   refuses the connection or breaks it, and the connection's keep-alive probes tell an endpoint that has
@@ -109,12 +122,12 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
     refused stays marked until its file holds a token the endpoint takes. A login waiting for a person
     or past its end (`docs/cache-fallback.md`, 「A login that is about to end」) is not run on either: only
     signing in again brings it back. A renewal run its login refuses marks the account as waiting for a
-    person and tells the owner once, as a send's refusal does.
+    person and tells the owner once where no token for the work nodes backs it, as a send's refusal does.
   - **A directory account carrying on by its token for the work nodes is read from its sends.** The usage
     endpoint refuses that token for its scope, so the reader asks with the login alone: inside the span
     before its end, while the login still stands, the reader goes on reading and renewing it, and once the
-    login has ended or is marked the reader cannot ask for it. The windows each send's answer carries are
-    then its readings (`docs/cache-fallback.md`, 「A directory account carries on by its token」).
+    login has ended or is marked the account is not asked. Its sends' status readings are then its
+    readings (「Where readings come from」).
   - **One renewal of an account at a time, at a pace.** None is asked while one runs, none before a pass
     after it has ended, and, while the account still cannot be read, none sooner than five minutes after
     the last was asked. The pass does not wait for the run, so every other account is read on time. The
@@ -225,7 +238,9 @@ left」, `docs/api.md`, 「Accounts」). The keeping is the `cache-siren` crate,
   expired or refused, 「The Claude account reader」) or its mark of waiting for a person
   (`docs/cache-fallback.md`, 「A login that is about to end」): neither login answers the reader, so what
   was read before is no current window of the account. A window seen after both stands, and the next
-  reading after the login answers again brings the account's own windows back. The account judgement
+  reading after the login answers again brings the account's own windows back. An account carrying on by
+  its token hides nothing: its login is not expected to answer, so its last windows are reported, each with
+  the moment it was seen. The account judgement
   still reads every kept window as 「What reads the windows」 says, so an account can rest until a reset
   the list no longer shows; its `restUntil` says until when.
 - **A login changed under an account takes its windows with it.** Pointing an account at another home,

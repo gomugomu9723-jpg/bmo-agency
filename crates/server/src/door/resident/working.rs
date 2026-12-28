@@ -130,6 +130,79 @@ async fn stopped_over<W: Watch>(
   if overran { Ending::Overran { screen } } else { Ending::Stopped { screen } }
 }
 
+// A send that stood still for its span, interrupted and ended as stalled.
+async fn stalled_over<W: Watch>(
+  door: &mut Door<'_, W>,
+  pane: &str,
+  why: String,
+  ending: &mut End,
+) -> Ending {
+  let said = format!("{}: {why}", door.send.name);
+
+  println!("{said}");
+  door.watch.note(&said).await;
+  door.interrupt(pane, &door.send.interrupt).await;
+  *ending = End::Cancelled;
+
+  let shown = door.screen(pane).await;
+  let screen = door.kept_screen(&said, shown).await;
+
+  if door.notices == Notices::Apart {
+    door.end_background().await;
+  }
+
+  Ending::Stalled { screen, why }
+}
+
+// Whether a send stands still past its span at this look, `working` where its program works, waits on its own
+// background work, or could not be looked at.
+fn stands_still(
+  standstill: &mut Option<Standstill>,
+  clock: &crate::door::stall::StallClock,
+  tools: Option<&crate::door::tool_clock::Watch>,
+  resting: Option<&RestClock>,
+  records: &[Value],
+  now: &Look,
+) -> Option<String> {
+  let working = matches!(now, Look::Silent(_)) || now.is("working") || background_going(records);
+  let moved_at = tools
+    .and_then(crate::door::tool_clock::Watch::moved_at)
+    .max(resting.and_then(RestClock::moved_at));
+
+  standstill.as_mut()?.ended(clock, moved_at, now_ms(), working)
+}
+
+// Whether a send whose closing line never came has its answer all the same: no call of it is open, nothing of
+// it still goes, and its model's last line is words alone.
+fn answer_in_hand(records: &[Value], from: usize) -> bool {
+  let lines = records.get(from..).unwrap_or_default();
+  let last = lines
+    .iter()
+    .rev()
+    .find(|line| line["type"] == "assistant" && line["isSidechain"] != true);
+  let words = last.and_then(|line| line["message"]["content"].as_array()).is_some_and(|blocks| {
+    blocks.iter().any(|block| block["type"] == "text")
+      && blocks.iter().all(|block| block["type"] != "tool_use")
+  });
+
+  words && crate::door::tool_clock::tool_uses(records, from).is_empty() && !background_going(lines)
+}
+
+// The record and the processes of its open calls read for the stall clock, in a wait that holds no call to the
+// call clock.
+fn read_progress<W: Watch>(
+  door: &mut Door<'_, W>,
+  tools: &mut Option<crate::door::tool_clock::Watch>,
+  from: usize,
+) {
+  let program = door.program.as_ref().map(|program| program.pid);
+
+  if let Some(watching) = tools.as_mut() {
+    watching.subagent_records(door.tail.path(), now_ms());
+    watching.read(door.lines(), from, program, now_ms());
+  }
+}
+
 pub(super) async fn watch_run<W: Watch>(
   door: &mut Door<'_, W>,
   pane: &str,
@@ -148,6 +221,8 @@ pub(super) async fn watch_run<W: Watch>(
   let stop_bound_ms = tool_policy.as_ref().map(|clock| clock.stop_bound_ms);
   let in_process_grace_ms = tool_policy.as_ref().map_or(i64::MAX, |clock| clock.in_process_grace_ms);
   let stall_clock = door.watch.stall_clock();
+  // Followed through every wait of a send its caller ends for standing still.
+  let mut standstill = door.watch.ends_stalled().then(Standstill::default);
   // The alike-call run the job's last send left, so a loop counted over one send is not begun again.
   let carried = door.watch.carried_calls().await;
   // The same numbers, kept for the commands the round may come to rest on after this send's own calls are all
@@ -306,7 +381,7 @@ pub(super) async fn watch_run<W: Watch>(
         door.pushing(true);
         door.type_marked(pane, from, from, &lead, &send.prompt, send.timings.poll).await
       } else {
-        prompt_with_lead(door.herdr, pane, &lead, &send.prompt).await
+        door.put_words(pane, from, from, &lead, &send.prompt).await
       }
     } else {
       // A pane of the send's own runs nothing else, so its first line needs no name of the run.
@@ -478,14 +553,13 @@ pub(super) async fn watch_run<W: Watch>(
           door.watch.note(&said).await;
         } else if takes_words_mid_send(&send.provider) {
           let words = send.spoken(&DOOR_WORDS.notes.compacted, &DOOR_WORDS.chat.compacted);
-          let said =
-            match prompt_with_lead(door.herdr, pane, Put::Notice.lead(send.on_chat()), &words).await {
-              Ok(_) => format!("{}: its session was compacted, its words put into the send", send.name),
-              Err(fault) => format!(
-                "{}: the compaction words did not go in: {}: {}",
-                send.name, fault.code, fault.message
-              ),
-            };
+          let said = match door.type_notice(pane, Put::Notice.lead(send.on_chat()), &words).await {
+            Ok(_) => format!("{}: its session was compacted, its words put into the send", send.name),
+            Err(fault) => format!(
+              "{}: the compaction words did not go in: {}: {}",
+              send.name, fault.code, fault.message
+            ),
+          };
 
           println!("{said}");
           door.watch.note(&said).await;
@@ -501,13 +575,9 @@ pub(super) async fn watch_run<W: Watch>(
       // the record as they went in.
       while let Some(cut) = watching.take_in_process_cut() {
         if takes_words_mid_send(&send.provider) {
-          let said = match prompt_with_lead(
-            door.herdr,
-            pane,
-            Put::Notice.lead(send.on_chat()),
-            &send.wrapped(&cut.words),
-          )
-          .await
+          let said = match door
+            .type_notice(pane, Put::Notice.lead(send.on_chat()), &send.wrapped(&cut.words))
+            .await
           {
             Ok(_) => format!(
               "{}: the call {} was cut, its words put into the send: {}",
@@ -557,23 +627,17 @@ pub(super) async fn watch_run<W: Watch>(
         if let Some(words) = answered.words
           && takes_words_mid_send(&send.provider)
         {
-          let said = match prompt_with_lead(
-            door.herdr,
-            pane,
-            Put::Notice.lead(send.on_chat()),
-            &send.wrapped(&words),
-          )
-          .await
-          {
-            Ok(_) => format!(
-              "{}: the call {} was cut on its ask, its words put into the send: {words}",
-              send.name, silent.tool
-            ),
-            Err(fault) => format!(
-              "{}: the cut words of the call {} did not go in: {}: {}",
-              send.name, silent.tool, fault.code, fault.message
-            ),
-          };
+          let said =
+            match door.type_notice(pane, Put::Notice.lead(send.on_chat()), &send.wrapped(&words)).await {
+              Ok(_) => format!(
+                "{}: the call {} was cut on its ask, its words put into the send: {words}",
+                send.name, silent.tool
+              ),
+              Err(fault) => format!(
+                "{}: the cut words of the call {} did not go in: {}: {}",
+                send.name, silent.tool, fault.code, fault.message
+              ),
+            };
 
           println!("{said}");
           door.watch.note(&said).await;
@@ -593,17 +657,13 @@ pub(super) async fn watch_run<W: Watch>(
       while let Some(done) = watching.take_finished() {
         if let Some(looping) = door.watch.run_finished(&done).await {
           let said = match takes_words_mid_send(&send.provider) {
-            true => {
-              match prompt_with_lead(door.herdr, pane, Put::Notice.lead(send.on_chat()), &looping.words)
-                .await
-              {
-                Ok(_) => format!("{}: {}, its words put into the send", send.name, looping.note),
-                Err(fault) => format!(
-                  "{}: the words on its looping check did not go in: {}: {}",
-                  send.name, fault.code, fault.message
-                ),
-              }
-            }
+            true => match door.type_notice(pane, Put::Notice.lead(send.on_chat()), &looping.words).await {
+              Ok(_) => format!("{}: {}, its words put into the send", send.name, looping.note),
+              Err(fault) => format!(
+                "{}: the words on its looping check did not go in: {}: {}",
+                send.name, fault.code, fault.message
+              ),
+            },
             false => format!("{}: {}", send.name, looping.note),
           };
 
@@ -643,13 +703,9 @@ pub(super) async fn watch_run<W: Watch>(
             },
             &[("count", &count.to_string())],
           );
-          let said = match prompt_with_lead(
-            door.herdr,
-            pane,
-            Put::Notice.lead(send.on_chat()),
-            &send.wrapped(&words),
-          )
-          .await
+          let said = match door
+            .type_notice(pane, Put::Notice.lead(send.on_chat()), &send.wrapped(&words))
+            .await
           {
             Ok(_) => format!("{}: {count} alike tool calls in a row told in its send: {words}", send.name),
             Err(fault) => format!(
@@ -729,13 +785,13 @@ pub(super) async fn watch_run<W: Watch>(
             return Err(why);
           }
 
-          let _ = prompt_with_lead(
-            door.herdr,
-            pane,
-            Put::Joined.lead(send.on_chat()),
-            &send.spoken(&policy::run_stop::RUN_STOP.instruction, &DOOR_WORDS.chat.stop),
-          )
-          .await;
+          let _ = door
+            .type_notice(
+              pane,
+              Put::Joined.lead(send.on_chat()),
+              &send.spoken(&policy::run_stop::RUN_STOP.instruction, &DOOR_WORDS.chat.stop),
+            )
+            .await;
           tokio::time::sleep(every).await;
           continue;
         }
@@ -874,7 +930,7 @@ pub(super) async fn watch_run<W: Watch>(
     }
 
     // herdr said nothing either way: the record is read on and herdr asked again, however long the
-    // silence lasts; it ends nothing.
+    // silence lasts; by itself it ends nothing.
     if let Look::Silent(cause) = &now {
       if silent_since.is_none() {
         door
@@ -882,6 +938,22 @@ pub(super) async fn watch_run<W: Watch>(
           .note(&fill_marks(&DOOR_WORDS.notes.herdr_silent, &[("cause", &cause.to_string())]))
           .await;
         silent_since = Some(now_ms());
+      }
+
+      // A herdr that stays silent keeps no send that stands still for ever.
+      if standstill.is_some() {
+        read_progress(door, &mut tools, from);
+
+        let records = door.lines().get(from..).unwrap_or_default();
+
+        if let Some(why) = stands_still(&mut standstill, &stall_clock, tools.as_ref(), None, records, &now)
+        {
+          if closed {
+            break;
+          }
+
+          return Ok(stalled_over(door, pane, why, ending).await);
+        }
       }
 
       tokio::time::sleep(every).await;
@@ -956,6 +1028,24 @@ pub(super) async fn watch_run<W: Watch>(
 
     door.questions.look(door.herdr, pane, &now, door.watch).await;
 
+    if standstill.is_some() {
+      // A program no process is named for is read off its record alone.
+      if door.program.is_none() {
+        read_progress(door, &mut tools, from);
+      }
+
+      let records = door.lines().get(from..).unwrap_or_default();
+
+      if let Some(why) = stands_still(&mut standstill, &stall_clock, tools.as_ref(), None, records, &now) {
+        // A send whose record closed keeps its answer, whatever herdr reads its pane as.
+        if closed {
+          break;
+        }
+
+        return Ok(stalled_over(door, pane, why, ending).await);
+      }
+    }
+
     if let Some(typed) = queued {
       let records = door.lines();
       let waiting = sends_owed(records.get(typed..).unwrap_or_default(), Notices::Apart).queued > 0;
@@ -1023,8 +1113,7 @@ pub(super) async fn watch_run<W: Watch>(
       } else {
         owed
       };
-      let told =
-        prompt_with_lead(door.herdr, pane, Put::Joined.lead(send.on_chat()), &send.wrapped(&owed)).await;
+      let told = door.type_notice(pane, Put::Joined.lead(send.on_chat()), &send.wrapped(&owed)).await;
 
       door.questions.paid();
 
@@ -1114,6 +1203,22 @@ pub(super) async fn watch_run<W: Watch>(
       {
         lost_after_rest = Some((lost, now.word().to_owned()));
         break;
+      }
+
+      if standstill.is_some() {
+        read_progress(door, &mut tools, from);
+
+        let records = door.lines().get(from..).unwrap_or_default();
+
+        if let Some(why) = stands_still(&mut standstill, &stall_clock, tools.as_ref(), None, records, &now)
+        {
+          // An answer already written is never thrown away with its missing closing line.
+          if answer_in_hand(door.lines(), answer_from) {
+            break;
+          }
+
+          return Ok(stalled_over(door, pane, why, ending).await);
+        }
       }
 
       // A program a word cut into can read at rest for a look before it works on.
@@ -1315,6 +1420,23 @@ pub(super) async fn watch_run<W: Watch>(
         rest_finished(door, pane, &send.name, from, resting).await;
       }
 
+      if standstill.is_some() {
+        read_progress(door, &mut tools, from);
+
+        let records = door.lines().get(from..).unwrap_or_default();
+
+        if let Some(why) =
+          stands_still(&mut standstill, &stall_clock, tools.as_ref(), resting.as_ref(), records, &now)
+        {
+          // A round with nothing of it still going has its answer; one still owing work has only an interim.
+          if (at_end && !going && !coming) || answer_in_hand(door.lines(), answer_from) {
+            break;
+          }
+
+          return Ok(stalled_over(door, pane, why, ending).await);
+        }
+      }
+
       // A subagent or workflow the round launched writes into a record of its own while it goes, and a shell it
       // left running in the background writes nothing at all, so the program's resting over an unchanged record
       // says nothing of either: its notice is still to come and wakes the program in this round. A notice that
@@ -1344,7 +1466,7 @@ pub(super) async fn watch_run<W: Watch>(
         RestStep::Wake => {
           let woke = wake_line(&owed, ended);
           let wake = door.send.spoken(&TOOL_CLOCK.round.wake_words, &TOOL_CLOCK.chat.wake_words);
-          let went_in = match door.push_word(pane, from, Put::Joined, &wake, None).await {
+          let went_in = match door.push_word(pane, from, Put::Joined, &wake, None, None).await {
             Ok(_) => {
               let said = format!("{}: {woke}", send.name);
 

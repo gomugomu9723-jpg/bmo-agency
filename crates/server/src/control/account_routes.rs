@@ -17,8 +17,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use store::one;
 
-use cache_siren::Slot;
-use cache_siren::claude::MODE as CLAUDE_CODE_MODE;
+use usage_windows::Slot;
+use usage_windows::claude::MODE as CLAUDE_CODE_MODE;
 
 use super::claude_accounts::{Judging, accounts, login_homes};
 use super::fallback::{account_balance, account_headlines};
@@ -139,7 +139,7 @@ impl Route for AccountHeld {
     };
 
     for account in held.into_iter().filter(|one| shown(one)) {
-      let (session, week) = account_headlines(judging.windows, &account).await?;
+      let (session, week) = account_headlines(judging.windows, &account, judging.data_root).await?;
       let balance = account_balance(judging.windows, &account).await?;
       let held = match wanted {
         Some(user) => account.owner_account == Some(user) && account.enabled,

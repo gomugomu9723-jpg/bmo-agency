@@ -245,6 +245,7 @@ pub struct SupervisorsWords {
   pub live_silence: String,
   pub live_patience: String,
   pub live_waits: String,
+  pub live_review: String,
   pub output_language: String,
   pub tools: String,
   pub pieces: String,
@@ -451,7 +452,7 @@ pub struct ControlWords {
   pub cards: CardWords,
 }
 
-/// The cards the arbiter's master grants a run (docs/own-llm.md, 「An engine the arbiter stands」).
+/// The cards the card master grants a run (docs/own-llm.md, 「An engine the card master stands」).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardWords {

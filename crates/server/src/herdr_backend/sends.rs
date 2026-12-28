@@ -137,7 +137,11 @@ impl HerdrSessions {
     context: &SendContext,
     shown: OutputWatch<'_>,
   ) -> Result<Came, Fault> {
-    let InRoom { chat_id, own } = room;
+    let InRoom {
+      chat_id,
+      own,
+      spoken,
+    } = room;
     let ground = self.ground();
     let db = ground.db.clone();
     let failed = |why: String| Ok(Came::Failed(why, None));
@@ -180,7 +184,7 @@ impl HerdrSessions {
       agent: agent.to_owned(),
       kind: AgentKind::Supervisor,
       run: run.to_owned(),
-      chat_id: Some(chat_id),
+      chat_id: Some(spoken),
       job_id: None,
     });
 
@@ -299,6 +303,7 @@ impl HerdrSessions {
         provider,
         &model,
         &session,
+        spoken,
         &system,
         &prompt,
         &generation,
@@ -341,6 +346,7 @@ impl HerdrSessions {
           provider,
           &model,
           &session,
+          spoken,
           &system,
           &aside::carried(run, &prompt),
           &generation,
@@ -361,14 +367,14 @@ impl HerdrSessions {
       Err(no) => {
         let _ = sessions::mark_spent(&db, agent, chat_id, Spent::default()).await;
 
-        let road = RoadWalked::unanswered(chat_id, run, provider.name(), &model, started);
+        let road = RoadWalked::unanswered(spoken, run, provider.name(), &model, started);
 
         return Ok(self.send_failed(&mut log, road, no).await);
       }
     };
 
     ground.events.publish(RoadWalked::of(
-      chat_id,
+      spoken,
       run,
       &reply.mode,
       &reply.model,
@@ -440,6 +446,8 @@ impl HerdrSessions {
     provider: &'static dyn harness_providers::Provider,
     model: &str,
     session: &RoomSession,
+    // The room the send is spoken in, which the program is told as its run's.
+    spoken: i64,
     system: &str,
     prompt: &str,
     generation: &IndexMap<String, Value>,
@@ -464,8 +472,8 @@ impl HerdrSessions {
     // A send that resumes no session opens one under an id chosen here, so its card is asked under the work
     // key the session's later sends ask under and they go back to the node that holds its prefix.
     let opens = uuid::Uuid::new_v4().to_string();
-    // A registration whose engine the arbiter stands is asked a card first, held for the send and given
-    // back at its end (docs/own-llm.md, 「An engine the arbiter stands」).
+    // A registration whose engine the card master stands is asked a card first, held for the send and given
+    // back at its end (docs/own-llm.md, 「An engine the card master stands」).
     let card = crate::cards::hold_for_model(
       ground,
       provider.name(),
@@ -486,7 +494,7 @@ impl HerdrSessions {
           agent: &speaker.name,
           place,
           session: session_id,
-          chat_id: session.chat_id,
+          chat_id: spoken,
           provider: provider.name(),
           model,
           system,
@@ -1202,11 +1210,32 @@ impl HerdrSessions {
     shown: OutputWatch<'_>,
   ) -> Result<Reply, NoAnswer> {
     let ground = self.ground();
-    let composed = compose_send(ground, &ground.machine(), launch, prompt, log, answers, began)
+    let run = chat_run(ground, &ground.machine(), launch, prompt, false)
       .await
       .map_err(|refused| NoAnswer::Failed(refused.detail))?;
 
-    log.launched(&ground.db, Some(&composed.system_path), prompt, &[]).await;
+    self.run_composed(log, agent, &run, answers, began, shown).await
+  }
+
+  // One chat-line send of a run already composed.
+  pub(super) async fn run_composed(
+    &self,
+    log: &mut RunLog,
+    agent: &str,
+    run: &ChatRun,
+    answers: &[i64],
+    began: i64,
+    shown: OutputWatch<'_>,
+  ) -> Result<Reply, NoAnswer> {
+    let ground = self.ground();
+
+    run.note_persona(ground, log).await;
+
+    let composed = compose_prepared(ground, &ground.machine(), run, &run.prompt, log.run(), answers, began)
+      .await
+      .map_err(|refused| NoAnswer::Failed(refused.detail))?;
+
+    log.launched(&ground.db, Some(&composed.system_path), &run.prompt, &[]).await;
 
     run_send(
       ground,
@@ -1214,7 +1243,7 @@ impl HerdrSessions {
       crate::lines::chat::LINE,
       CHAT_PROVIDER,
       &composed,
-      launch.resume.as_deref(),
+      run.resume.as_deref(),
       log,
       false,
       None,
@@ -1261,9 +1290,13 @@ impl HerdrSessions {
       crate::watches::links::mark_place_on(&ground.roots.place(&place), Some(node), &composed.cwd)
         .map_err(refused)?;
 
-      if let Err(why) =
-        crate::watches::links::write_node_spec(&ground.db, ground.peers.node.as_ref(), &ground.roots, node)
-          .await
+      if let Err(why) = crate::watches::links::write_node_spec(
+        &ground.db,
+        ground.peers.machines.as_ref(),
+        &ground.roots,
+        node,
+      )
+      .await
       {
         eprintln!("{place}: {node}'s link spec was not written again: {why}");
       }

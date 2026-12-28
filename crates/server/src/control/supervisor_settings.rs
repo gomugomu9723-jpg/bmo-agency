@@ -9,6 +9,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use bmo_agency_client::LiveRoad;
 use harness_machine::supervisor_prompt::{self, Base, Composition, Roots, Supervisor};
+use policy::chat_line::TalkDuty;
 use policy::control_words::CONTROL_WORDS;
 use policy::fill_marks;
 use policy::roles::ROLES;
@@ -26,8 +27,10 @@ use super::sessions::{agent_row, ask_agent_resets, asked_by, carry_out_waiting, 
 use super::{Call, Refused, Route, answer};
 use crate::conversational::{Settings as Conversation, Shape, prompt_folder};
 use crate::hooks::Hooks;
+use crate::lines::plugged::Lines;
 use crate::now_ms;
 use crate::places::RoomTitle;
+use crate::supervisor_run::own_rooms::is_live_place;
 use crate::text::{grouped, length};
 use store::{all, one, run};
 
@@ -36,7 +39,7 @@ const SEPARATE: &str = "separate";
 const WORKING: &str = "working";
 
 /// The settings fields a save may change, by the names a save marks as saved.
-const FIELDS: [&str; 16] = [
+const FIELDS: [&str; 17] = [
   "referenceOn",
   "brainOn",
   "loopRecallOn",
@@ -50,6 +53,7 @@ const FIELDS: [&str; 16] = [
   "liveVoice",
   "liveSilenceMs",
   "livePatienceMs",
+  "liveReview",
   "messageLanguage",
   "voiceLanguage",
   "briefingLanguage",
@@ -60,7 +64,7 @@ const FIELDS: [&str; 16] = [
 const STARTING_FIELDS: [&str; 4] = ["referenceOn", "brainOn", "loopRecallOn", "toolsAllowed"];
 
 /// Every field a save's body may name: the supervisor, who saves, its settings, its pin and its thinking.
-const BODY_FIELDS: [&str; 21] = [
+const BODY_FIELDS: [&str; 22] = [
   "agent",
   "by",
   "referenceOn",
@@ -76,6 +80,7 @@ const BODY_FIELDS: [&str; 21] = [
   "liveVoice",
   "liveSilenceMs",
   "livePatienceMs",
+  "liveReview",
   "messageLanguage",
   "voiceLanguage",
   "briefingLanguage",
@@ -112,12 +117,14 @@ pub struct Settings {
   // The waits as the row holds them; `silence_ms` and `patience_ms` fill in the defaults.
   live_silence_ms: Option<i64>,
   live_patience_ms: Option<i64>,
+  /// Whether it reviews a live talk once the talk has ended.
+  pub live_review: bool,
   /// The languages its messages, voice messages and briefings are held to, none for no one language
   /// (docs/supervisors.md, 「Its settings」).
   pub message_language: Option<String>,
   pub voice_language: Option<String>,
   pub briefing_language: Option<String>,
-  pub(super) persona: Option<String>,
+  pub(crate) persona: Option<String>,
   generation: Map<String, Value>,
   // The names of every setting a save or the seed has ever written on the row.
   saved: Vec<String>,
@@ -149,6 +156,7 @@ impl Settings {
         live_voice: None,
         live_silence_ms: None,
         live_patience_ms: None,
+        live_review: false,
         message_language: None,
         voice_language: None,
         briefing_language: None,
@@ -183,6 +191,7 @@ impl Settings {
       live_voice: row.try_get("", "live_voice")?,
       live_silence_ms: row.try_get("", "live_silence_ms")?,
       live_patience_ms: row.try_get("", "live_patience_ms")?,
+      live_review: row.try_get::<Option<i64>>("", "live_review")?.is_some_and(|on| on != 0),
       message_language: text("message_language")?,
       voice_language: text("voice_language")?,
       briefing_language: text("briefing_language")?,
@@ -212,6 +221,7 @@ impl Settings {
       "liveVoice": self.live_voice,
       "liveSilenceMs": self.live_silence_ms,
       "livePatienceMs": self.live_patience_ms,
+      "liveReview": self.live_review,
       "messageLanguage": self.message_language,
       "voiceLanguage": self.voice_language,
       "briefingLanguage": self.briefing_language,
@@ -251,12 +261,29 @@ impl Settings {
     &self.generation
   }
 
-  /// What composing the prompt reads of the settings, with the owner's user numbers as the caller read
-  /// them.
-  pub fn composition(&self, owner: Option<Vec<i64>>) -> Composition {
+  /// The part the session standing at `place` takes in the live talk.
+  pub fn talk_duty(&self, place: &str) -> TalkDuty {
+    if is_live_place(place) {
+      TalkDuty::Apart
+    } else if self.answers_live() == WORKING {
+      TalkDuty::Working
+    } else {
+      TalkDuty::Beside
+    }
+  }
+
+  /// What composing the prompt of the session at `place` reads of the settings, with the owner's user numbers
+  /// as the caller read them.
+  pub fn composition(
+    &self,
+    place: &str,
+    owner: Option<Vec<i64>>,
+    chosen_persona: Option<String>,
+  ) -> Composition {
     Composition {
-      persona: self.persona.clone(),
+      persona: chosen_persona.or_else(|| self.persona.clone()),
       owner,
+      talk: self.talk_duty(place),
     }
   }
 }
@@ -418,11 +445,13 @@ async fn system<C: ConnectionTrait>(
     return Ok(String::new());
   };
 
+  let persona = crate::supervisor_choices::persona(db, supervisor.name, owner).await?;
+
   Ok(
     supervisor_prompt::system(
       roots,
       supervisor,
-      &settings.composition(deployment_owner),
+      &settings.composition(supervisor.name, deployment_owner, persona),
       base.as_ref(),
       harnessed,
       &layers,
@@ -684,6 +713,7 @@ async fn checked<C: ConnectionTrait>(
   row: &QueryResult,
   body: &Value,
   agent: &str,
+  lines: &Lines,
 ) -> Result<Checked, Fault> {
   let mut change = Change::default();
 
@@ -778,6 +808,14 @@ async fn checked<C: ConnectionTrait>(
     }
   }
 
+  if let Some(review) = body.get("liveReview") {
+    if !review.is_boolean() {
+      return refused("liveReview", CONTROL_WORDS.supervisors.live_review.as_str());
+    }
+
+    change.set("liveReview", review.clone());
+  }
+
   for (field, offered) in &SUPERVISORS.output_languages {
     if let Some(language) = body.get(field) {
       if !language.is_null()
@@ -799,7 +837,7 @@ async fn checked<C: ConnectionTrait>(
   }
 
   if let Some(tools) = body.get("toolsAllowed") {
-    let offered = crate::supervisor_limits::offered();
+    let offered = crate::supervisor_limits::offered(lines);
     let named = |tools: &Vec<Value>| {
       tools
         .iter()
@@ -1009,8 +1047,8 @@ async fn write(
       "INSERT INTO supervisor_settings (agent, reference_on, brain_on, tools_allowed, pieces, own_pieces, persona,
        generation, saved_settings, updated_at, updated_by, loop_recall_on, live_on,
        live_hearing, live_voice, live_silence_ms, live_patience_ms, message_language, voice_language,
-       briefing_language, live_answer, live_road, live_exchange)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+       briefing_language, live_answer, live_road, live_exchange, live_review)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
        ON CONFLICT (agent) DO UPDATE SET reference_on = excluded.reference_on, brain_on = excluded.brain_on,
        loop_recall_on = excluded.loop_recall_on, live_on = excluded.live_on,
        live_hearing = excluded.live_hearing, live_voice = excluded.live_voice,
@@ -1018,6 +1056,7 @@ async fn write(
        message_language = excluded.message_language, voice_language = excluded.voice_language,
        briefing_language = excluded.briefing_language, live_answer = excluded.live_answer,
        live_road = excluded.live_road, live_exchange = excluded.live_exchange,
+       live_review = excluded.live_review,
        tools_allowed = excluded.tools_allowed, pieces = excluded.pieces,
        own_pieces = excluded.own_pieces, persona = excluded.persona, generation = excluded.generation,
        saved_settings = excluded.saved_settings, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
@@ -1053,6 +1092,7 @@ async fn write(
         }
         .into(),
         next("liveExchange").as_bool().map(i64::from).into(),
+        i64::from(next("liveReview") == Value::Bool(true)).into(),
       ],
     )
     .await?;
@@ -1092,9 +1132,9 @@ pub async fn shown(
 /// A save of one supervisor's settings, read as a route's body is read and written whole or refused, by a
 /// verb outside a route: whether agency is to carry out the resets it asked, or the sentence of what
 /// stopped it.
-pub async fn saved(db: &DatabaseConnection, body: &Value, by: &str) -> Result<bool, String> {
+pub async fn saved(db: &DatabaseConnection, lines: &Lines, body: &Value, by: &str) -> Result<bool, String> {
   let written = db.begin().await.map_err(|why| why.to_string())?;
-  let made = written_in(&written, body, by).await.map_err(said)?;
+  let made = written_in(&written, lines, body, by).await.map_err(said)?;
 
   written.commit().await.map_err(|why| why.to_string())?;
 
@@ -1105,12 +1145,13 @@ pub async fn saved(db: &DatabaseConnection, body: &Value, by: &str) -> Result<bo
 /// transaction.
 pub(super) async fn written_in(
   written: &DatabaseTransaction,
+  lines: &Lines,
   body: &Value,
   by: &str,
 ) -> Result<Saved, Fault> {
   let agent = body.get("agent").and_then(Value::as_str).unwrap_or_default();
   let row = supervisor_row(written, agent).await?;
-  let checked = checked(written, &row, body, agent).await?;
+  let checked = checked(written, &row, body, agent, lines).await?;
 
   write(written, &row, agent, checked, by).await
 }
@@ -1164,7 +1205,8 @@ impl Route for SupervisorSettingsChange {
     let written = db.begin().await?;
     let made = async {
       let row = supervisor_row(&written, &agent).await?;
-      let saved = checked(&written, &row, &body, &agent).await?;
+      let lines = crate::lines::plugged::current(ground).await;
+      let saved = checked(&written, &row, &body, &agent, &lines).await?;
 
       if let Some(road) = saved.change.get("liveRoad").filter(|road| !road.is_null()) {
         let owner = crate::supervisors::Supervisor::of(&row)?.owner_account;

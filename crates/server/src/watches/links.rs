@@ -14,7 +14,7 @@ use harness_machine::model_use::with_user_bus;
 use harness_providers::Machine;
 use harness_providers::claude_code::ClaudeCode;
 use node_link::frame::Pull;
-use node_link::spec::{Forward, Jake, Landing, Local, Push, Spec};
+use node_link::spec::{Forward, Hub, Landing, Local, Push, Spec};
 use policy::account_isolation::ACCOUNT_ISOLATION;
 use policy::person_nodes::PERSON_NODES;
 use policy::providers::claude_code::CLAUDE_CODE;
@@ -27,7 +27,8 @@ use store::{all, one};
 use crate::Refusal;
 use crate::control::claude_accounts::accounts;
 use crate::deployed::read_json;
-use crate::peers::node::{HubReach, NodeService};
+use crate::peers::machines::{HubReach, Machines};
+use crate::verbs::work_node_hub::NO_VARIABLES;
 
 /// The place files that go to the node: what the launcher writes and the program on the node reads.
 const PUSHED_PLACE_FILES: [&str; 4] = ["program.json", "settings.json", "run.json", "handed"];
@@ -123,8 +124,8 @@ pub fn deployed_commit(deploy_link: &Path) -> Option<String> {
 /// The server's environment file under the data root, as its unit names it.
 const SERVER_ENV_FILE: &str = "agency.env";
 
-/// The mode the jake hub's executable carries one byte stream to an agent's port in.
-const JAKE_CONNECT: &str = "connect";
+/// The mode the hub's executable carries one byte stream to an agent's port in.
+const HUB_CONNECT: &str = "connect";
 
 /// How long a link may go without a word from the node before it is taken as not heard.
 const HEARD_WITHIN_MS: i64 = 20_000;
@@ -190,9 +191,9 @@ pub struct Roots {
   pub gateway_port: Option<u16>,
   /// The gateway's key file, which a pushed program on a gateway road names for its key helper.
   pub gateway_key: PathBuf,
-  /// The jake hub's executable, whose connect mode carries a link to a person's PC, where the deployment
-  /// names one (docs/person-nodes.md, 「The link over jake」).
-  pub jake_hub: Option<PathBuf>,
+  /// The hub's executable, whose connect mode carries a link to a person's PC, where the deployment
+  /// names one (docs/person-nodes.md, 「The link over the hub」).
+  pub machine_hub: Option<PathBuf>,
   /// The CLI's own configuration directory, where an account keeps its records unless it names a
   /// directory of its own.
   pub config_dir: PathBuf,
@@ -219,7 +220,7 @@ impl Roots {
         .unwrap_or(MCP_HOST_PORT),
       gateway_port: loopback_port(&harness_machine::gateway::url(machine.var("BMO_LLM_GATEWAY_URL"))),
       gateway_key: harness_providers::registered::Registered::key_file(machine),
-      jake_hub: machine.var(crate::config::JAKE_HUB).map(PathBuf::from),
+      machine_hub: machine.var(crate::config::MACHINE_HUB).map(PathBuf::from),
       config_dir: machine.var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
       path: machine.var("PATH").unwrap_or("/usr/bin:/bin").to_owned(),
       home: home.to_path_buf(),
@@ -268,7 +269,7 @@ impl Roots {
 
 /// Where a node's link spec stands under the data root `data`.
 pub fn spec_file(data: &Path, node: &str) -> PathBuf {
-  data.join("nodes").join(node).join("link.json")
+  data.join("nodes").join(node).join("link-spec.json")
 }
 
 /// What starts and stops a link's unit, which a test stands in for.
@@ -595,7 +596,7 @@ fn join(base: &str, part: &str) -> String {
 /// The spec of a node's link as the store and the node service stand now, or why the node has none.
 pub async fn spec(
   db: &DatabaseConnection,
-  nodes: &dyn NodeService,
+  nodes: &dyn Machines,
   roots: &Roots,
   node: &str,
 ) -> Result<Result<Spec, String>, Refusal> {
@@ -607,7 +608,7 @@ pub async fn spec(
   let isolation = crate::account_isolation::Isolation::of_node(node);
 
   if isolation.is_none()
-    && let Err(refused) = crate::verbs::work_node::judge_reach(&roots.data, node).await
+    && let Err(refused) = crate::verbs::work_node::judge_reach(&roots.data, nodes, node).await
   {
     return Ok(Err(refused.to_string()));
   }
@@ -616,12 +617,12 @@ pub async fn spec(
     Some(_) => None,
     None => nodes.ssh_login(node).await?,
   };
-  let jake = match (&ssh, &isolation) {
+  let hub = match (&ssh, &isolation) {
     (Some(_), _) | (None, Some(_)) => None,
     (None, None) => match nodes.hub_reach(node).await? {
       None => return Ok(Err(format!("{node} has no SSH route and no hub"))),
-      Some(reach) => match jake_of(roots, node, reach) {
-        Ok(jake) => Some(jake),
+      Some(reach) => match hub_of(roots, node, reach) {
+        Ok(hub) => Some(hub),
         Err(why) => return Ok(Err(why)),
       },
     },
@@ -751,7 +752,7 @@ pub async fn spec(
   // share it, since no account's tool is yet kept from another's there (docs/person-nodes.md, 「Personal tools on a
   // PC」).
   let runner_owner = match owners.as_slice() {
-    [owner] if jake.is_some() && !crate::person_nodes::co_owns(db, owner, node).await? => {
+    [owner] if hub.is_some() && !crate::person_nodes::co_owns(db, owner, node).await? => {
       Some(owner.clone())
     }
     _ => None,
@@ -830,10 +831,10 @@ pub async fn spec(
     folders_shared_with: isolation.as_ref().map(|_| unsafe { libc::getuid() }),
     bridge_verbs,
     rewrite,
-    runner: jake.is_some().then(|| roots.runner_socket(node)),
+    runner: hub.is_some().then(|| roots.runner_socket(node)),
     runner_owner,
     reach,
-    jake,
+    hub,
     local,
   }))
 }
@@ -845,12 +846,15 @@ pub fn ports_of(roots: &Roots) -> Vec<u16> {
 }
 
 // How the link reaches a person's PC through its hub, or why it cannot yet.
-fn jake_of(roots: &Roots, node: &str, reach: HubReach) -> Result<Jake, String> {
-  let Some(program) = &roots.jake_hub else {
+fn hub_of(roots: &Roots, node: &str, reach: HubReach) -> Result<Hub, String> {
+  let Some(program) = &roots.machine_hub else {
     return Err(format!(
       "{node} is reached through a hub, and the deployment names no hub program in {}",
-      crate::config::JAKE_HUB
+      crate::config::MACHINE_HUB
     ));
+  };
+  let Some(variables) = reach.variables else {
+    return Err(format!("{node}: {NO_VARIABLES}"));
   };
   let ports = &PERSON_NODES;
   let hub_env = match reach.token_file.strip_prefix("~/") {
@@ -858,12 +862,13 @@ fn jake_of(roots: &Roots, node: &str, reach: HubReach) -> Result<Jake, String> {
     None => PathBuf::from(&reach.token_file),
   };
 
-  Ok(Jake {
+  Ok(Hub {
     agent: reach.agent,
-    connect: vec![program.display().to_string(), JAKE_CONNECT.to_owned()],
+    connect: vec![program.display().to_string(), HUB_CONNECT.to_owned()],
     hub_env,
     mirror_port: ports.mirror_port,
     herdr_port: ports.herdr_port,
+    variables,
   })
 }
 
@@ -912,7 +917,7 @@ pub fn mark_place_on(place: &Path, node: Option<&str>, cwd: &str) -> Result<(), 
 }
 
 /// Each port the far end on a person's PC could not listen on, with why, as the link last wrote its state here
-/// while connected; none where it wrote none or is down (docs/person-nodes.md, 「The link over jake」).
+/// while connected; none where it wrote none or is down (docs/person-nodes.md, 「The link over the hub」).
 pub fn link_refused(data_root: &Path, node: &str) -> Vec<(u16, String)> {
   let Some(state) = read_json(&data_root.join("nodes").join(node).join("link-state.json")) else {
     return Vec::new();
@@ -951,7 +956,7 @@ pub fn link_heard(data_root: &Path, node: &str) -> bool {
 /// without waiting for the next pass.
 pub async fn write_node_spec(
   db: &DatabaseConnection,
-  nodes: &dyn NodeService,
+  nodes: &dyn Machines,
   roots: &Roots,
   node: &str,
 ) -> Result<(), String> {
@@ -999,7 +1004,7 @@ async fn moved_off(roots: &Roots, agent: &str) {
 /// on, or unmarked where it came back.
 pub async fn settle(
   db: &DatabaseConnection,
-  nodes: &dyn NodeService,
+  nodes: &dyn Machines,
   units: &impl LinkUnits,
   roots: &Roots,
 ) -> Result<Settled, String> {
@@ -1063,7 +1068,7 @@ pub async fn settle(
   }
 
   // A person's PC, a node an account's record names, holds no workplace of the server's: its programs reach it
-  // through jake as a resource, so it is neither stood up nor checked here (docs/person-nodes.md, 「A person's PC」).
+  // through the hub as a resource, so it is neither stood up nor checked here (docs/person-nodes.md, 「A person's PC」).
   let pcs: BTreeSet<String> = crate::person_nodes::every(db)
     .await
     .map_err(refused)?

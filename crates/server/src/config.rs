@@ -1,6 +1,6 @@
 //! The deployment's configuration: the names its agent and its owner go by (docs/policy.md, 「The
 //! deployment's names」), where each service agency calls is reached (docs/api.md, 「Calls agency
-//! makes」), the arbiter's master among them, the brain repository the agents' brain folders stand in (docs/agent-ownership.md, 「Long-term
+//! makes」), the card master among them, the brain repository the agents' brain folders stand in (docs/agent-ownership.md, 「Long-term
 //! memory」), the file
 //! the persona's placeholder values are kept in (docs/api.md, 「Calls agency makes」), and the trees its
 //! release is read from (docs/agent-control.md, 「The job's release」). Each is read through the variables
@@ -8,11 +8,10 @@
 
 use std::path::{Path, PathBuf};
 
-use harness_machine::card_master::MasterAddress;
 use harness_providers::Machine;
 use policy::deployment::{DEPLOYMENT_NAMES, Deployment};
 
-use crate::peers::{PeerAddress, brain, gate, node};
+use crate::peers::{PeerAddress, brain, gate};
 
 /// The configuration a process runs under.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,9 +28,9 @@ pub struct Config {
 /// The variable naming the brain repository.
 pub const BRAIN_ROOT: &str = "AGENCY_BRAIN_ROOT";
 
-/// The variable naming the jake hub's executable, whose connect mode carries a link to a person's PC
-/// (docs/person-nodes.md, 「The link over jake」).
-pub const JAKE_HUB: &str = "AGENCY_JAKE_HUB";
+/// The variable naming the hub's executable, whose connect mode carries a link to a person's PC
+/// (docs/person-nodes.md, 「The link over the hub」).
+pub const MACHINE_HUB: &str = "AGENCY_MACHINE_HUB";
 
 /// The variable naming the file the persona's placeholder values are kept in.
 pub const PERSONA_VALUES: &str = "AGENCY_PERSONA_VALUES";
@@ -99,12 +98,8 @@ impl Trees {
 /// Where each service agency calls is reached, or none where the deployment names no address for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PeerAddresses {
-  pub node: Option<PeerAddress>,
   pub brain: Option<PeerAddress>,
   pub gate: Option<gate::GateAddress>,
-  /// The arbiter's master, which grants the cards a registration naming a card service runs on
-  /// (docs/own-llm.md, 「An engine the arbiter stands」).
-  pub arbiter: Option<MasterAddress>,
 }
 
 impl Config {
@@ -114,10 +109,8 @@ impl Config {
     Ok(Self {
       names: DEPLOYMENT_NAMES.read(&variable),
       peers: PeerAddresses {
-        node: PeerAddress::read(&node::ADDRESS, &variable)?,
         brain: PeerAddress::read(&brain::ADDRESS, &variable)?,
         gate: gate::GateAddress::read(&variable)?,
-        arbiter: MasterAddress::read(&variable)?,
       },
       brain: variable(BRAIN_ROOT)
         .map(|value| value.trim().to_owned())
@@ -132,16 +125,14 @@ impl Config {
   }
 
   /// The same configuration with agency's own key, `service:agency`, as the credential of each service of the migrated
-  /// set it calls (the node service, the brain, the gate, the arbiter's master) in place of the token the deployment
+  /// set it calls (the brain and the gate) in place of the token the deployment
   /// names, which each of them is asked again under where it refuses the key (the `credential` crate); none leaves
   /// the tokens as they stand.
   pub fn under_key(mut self, key: Option<&str>) -> Self {
     let Some(key) = key.map(str::to_owned) else { return self };
 
-    self.peers.node = self.peers.node.map(|peer| peer.under_key(&key));
     self.peers.brain = self.peers.brain.map(|peer| peer.under_key(&key));
     self.peers.gate = self.peers.gate.map(|gate| gate.under_key(&key));
-    self.peers.arbiter = self.peers.arbiter.map(|master| master.under_key(&key));
 
     self
   }

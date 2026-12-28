@@ -13,13 +13,14 @@ use crate::support::grounds::seeded_with;
 use crate::support::rows;
 use crate::support::scratch::Scratch;
 
-const ENTRIES: [(&str, &str); 6] = [
+const ENTRIES: [(&str, &str); 7] = [
   ("agency", "file_item"),
   ("bmo", "queue_list"),
   ("bmo", "relay"),
   ("bmo", "room"),
   ("bmo", "say"),
   ("bmo", "todo_show"),
+  ("unit", "reach_out"),
 ];
 
 // A tool host standing in on `socket` that lists the entries above where it `lists` them, and keeps every record
@@ -57,10 +58,14 @@ fn tool_host(socket: &Path, lists: bool) -> Arc<Mutex<Vec<Value>>> {
       .route(
         "/namespaces",
         get(|| async {
-          let items: Vec<Value> = ["agency", "bmo"]
-            .iter()
-            .map(|name| json!({ "name": name, "facts": {}, "toolCount": 1 }))
-            .collect();
+          let items: Vec<Value> = [
+            ("agency", json!({})),
+            ("bmo", json!({})),
+            ("unit", json!({ "beyond_room": [{ "name": "reach_out" }] })),
+          ]
+          .into_iter()
+          .map(|(name, facts)| json!({ "name": name, "facts": facts, "toolCount": 1 }))
+          .collect();
 
           axum::Json(json!({ "items": items, "more": false }))
         }),
@@ -130,7 +135,7 @@ async fn issue(ground: &Ground, agent: &str) -> Result<Option<String>, agency_se
 async fn it_has_no_shell_and_no_file_tool_whatever_its_limit_names() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
-  let _ground = ground(&scratch, home.path(), true).await;
+  let (ground, _) = ground(&scratch, home.path(), true).await;
   let shut = |limits: &Limits| {
     let kept = limits.kept().expect("a supervisor of one room is always limited");
     let denied = limits.denied("");
@@ -143,12 +148,12 @@ async fn it_has_no_shell_and_no_file_tool_whatever_its_limit_names() {
     assert!(limits.narrowed(vec!["deploy".to_owned(), "program.shell".to_owned()]).is_empty());
   };
 
-  shut(&Limits::of(scratch.db(), "bound").await.unwrap());
+  shut(&Limits::of(&ground, "bound").await.unwrap());
 
   limit(&scratch, "bound", json!(["jobs.file", "program.shell", "program.files"])).await;
-  shut(&Limits::of(scratch.db(), "bound").await.unwrap());
+  shut(&Limits::of(&ground, "bound").await.unwrap());
 
-  let free = Limits::of(scratch.db(), "free").await.unwrap();
+  let free = Limits::of(&ground, "free").await.unwrap();
 
   assert_eq!(free.kept(), None, "a supervisor of any room is held to no limit it was not given");
 }

@@ -102,8 +102,14 @@ mod m20280126_000001_old_rest_hours_gone;
 mod m20280127_000001_room_session_settings;
 mod m20280128_000001_new_commit_check;
 mod m20280128_000002_room_bound_supervisors;
+mod m20280129_000001_live_talk_settings_rooms;
+mod m20280129_000002_agent_place_use;
+mod m20280130_000001_window_figure_at;
+mod m20280131_000001_supervisor_choices;
+mod m20280201_000001_supervisor_live_review;
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use bmo_app_store::adopt;
+use sea_orm::DatabaseConnection;
 use sea_orm_migration::prelude::*;
 
 /// The table the store's migrations keep the record of what ran in.
@@ -273,6 +279,14 @@ pub const JOB_LINE_STAGE: &str = m20271228_000001_job_line_stage::NAME;
 pub const AGENT_COPIED_FROM: &str = m20271229_000001_agent_copied_from::NAME;
 /// The migration that keeps, on an agent, whether it is used in projects.
 pub const AGENT_PROJECT_USE: &str = m20280104_000001_agent_project_use::NAME;
+/// The migration that names that switch after the place.
+pub const AGENT_PLACE_USE: &str = m20280129_000002_agent_place_use::NAME;
+/// The migration that keeps, on a usage window, when its figure was last read again.
+pub const WINDOW_FIGURE_AT: &str = m20280130_000001_window_figure_at::NAME;
+/// The migration that holds the persona and the voice chosen for a supervisor.
+pub const SUPERVISOR_CHOICES: &str = m20280131_000001_supervisor_choices::NAME;
+/// The migration that keeps a supervisor's live talk review switch.
+pub const SUPERVISOR_LIVE_REVIEW: &str = m20280201_000001_supervisor_live_review::NAME;
 
 /// The migration that takes the store's removed tables, columns and names away.
 pub const TURN_GONE: &str = m20280105_000001_turn_gone::NAME;
@@ -327,6 +341,8 @@ pub const ROOM_SESSION_SETTINGS: &str = m20280127_000001_room_session_settings::
 pub const NEW_COMMIT_CHECK: &str = m20280128_000001_new_commit_check::NAME;
 /// The migration that keeps the one room a supervisor answers.
 pub const ROOM_BOUND_SUPERVISORS: &str = m20280128_000002_room_bound_supervisors::NAME;
+/// The migration that keeps the room whose settings a live talk reads.
+pub const LIVE_TALK_SETTINGS_ROOMS: &str = m20280129_000001_live_talk_settings_rooms::NAME;
 /// The migration that keeps a supervisor's step recall switch.
 pub const SUPERVISOR_LOOP_RECALL: &str = m20271230_000001_supervisor_loop_recall::NAME;
 /// The migration that marks a registration a reranker.
@@ -346,9 +362,10 @@ pub const SUPERVISOR_RESEARCH_ROAD: &str = m20271209_000001_supervisor_research_
 
 /// Every table the store's migrations make, beside the record of what ran: what reads every table of the
 /// store reads these and no other service's beside them (docs/store.md, 「Its tables」).
-pub const OWN_TABLES: [&str; 90] = [
+pub const OWN_TABLES: [&str; 92] = [
   "supervisors",
   "room_session_settings",
+  "live_talk_settings_rooms",
   "roles",
   "role_layers",
   "role_seeded",
@@ -405,6 +422,7 @@ pub const OWN_TABLES: [&str; 90] = [
   "supervisor_accounts",
   "supervisor_sleep",
   "supervisor_memory_shares",
+  "supervisor_choices",
   "settings",
   "assignments",
   "jobs",
@@ -658,6 +676,11 @@ impl MigratorTrait for Migrator {
       Box::new(m20280127_000001_room_session_settings::Migration),
       Box::new(m20280128_000001_new_commit_check::Migration),
       Box::new(m20280128_000002_room_bound_supervisors::Migration),
+      Box::new(m20280129_000001_live_talk_settings_rooms::Migration),
+      Box::new(m20280129_000002_agent_place_use::Migration),
+      Box::new(m20280130_000001_window_figure_at::Migration),
+      Box::new(m20280131_000001_supervisor_choices::Migration),
+      Box::new(m20280201_000001_supervisor_live_review::Migration),
     ]
   }
 
@@ -671,7 +694,7 @@ impl MigratorTrait for Migrator {
 /// 1.0.0, and nothing else, has that record rewritten to name the baseline alone, touching no table and no
 /// row; one whose record names only part of them is refused.
 pub async fn up(db: &DatabaseConnection) -> Result<bool, DbErr> {
-  adopt(db).await?;
+  adopt(db, MIGRATIONS_TABLE, &BEFORE, BASELINE).await?;
 
   let laid = Migrator::get_pending_migrations(db)
     .await?
@@ -681,53 +704,4 @@ pub async fn up(db: &DatabaseConnection) -> Result<bool, DbErr> {
   Migrator::up(db, None).await?;
 
   Ok(laid)
-}
-
-async fn adopt(db: &DatabaseConnection) -> Result<(), DbErr> {
-  let tx = db.begin().await?;
-  let statement = |sql: String, values: Vec<sea_orm::Value>| {
-    Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
-  };
-  let recorded = tx
-    .query_one(statement(
-      format!("SELECT to_regclass('{MIGRATIONS_TABLE}') IS NOT NULL AS held"),
-      vec![],
-    ))
-    .await?
-    .map(|row| row.try_get::<bool>("", "held"))
-    .transpose()?
-    .unwrap_or(false);
-  if !recorded {
-    return Ok(());
-  }
-  tx.execute_unprepared(&format!(r#"LOCK TABLE "{MIGRATIONS_TABLE}" IN EXCLUSIVE MODE"#))
-    .await?;
-  let held = tx
-    .query_all(statement(
-      format!(r#"SELECT "version" FROM "{MIGRATIONS_TABLE}" ORDER BY "version""#),
-      vec![],
-    ))
-    .await?
-    .into_iter()
-    .map(|row| row.try_get::<String>("", "version"))
-    .collect::<Result<Vec<_>, _>>()?;
-  if held.is_empty() || !held.iter().all(|version| BEFORE.contains(&version.as_str())) {
-    return Ok(());
-  }
-  if held.len() != BEFORE.len() {
-    let reached = held.last().map_or("", String::as_str);
-    return Err(DbErr::Migration(format!(
-      "the database holds the migrations of a release before 1.0.0 only through {reached}; that release's \
-       last migration runs first"
-    )));
-  }
-  tx.execute_unprepared(&format!(r#"DELETE FROM "{MIGRATIONS_TABLE}""#)).await?;
-  tx.execute(statement(
-    format!(
-      r#"INSERT INTO "{MIGRATIONS_TABLE}" ("version", "applied_at") VALUES ($1, EXTRACT(EPOCH FROM now())::bigint)"#
-    ),
-    vec![BASELINE.into()],
-  ))
-  .await?;
-  tx.commit().await
 }

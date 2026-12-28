@@ -45,6 +45,7 @@ mod personal_app_routes;
 pub mod personal_models;
 mod personal_skill_routes;
 pub mod personal_supply;
+mod personal_voice_routes;
 mod platform_item_routes;
 pub mod pool;
 mod pool_routes;
@@ -646,7 +647,7 @@ fn demand(body: &Value, field: &str) -> Result<Option<i64>, Refused> {
       .as_i64()
       .filter(|id| *id > 0)
       .map(Some)
-      .ok_or_else(|| bad(format!("{field} is the id of a demand the arbiter's master granted"))),
+      .ok_or_else(|| bad(format!("{field} is the id of a demand the card master granted"))),
   }
 }
 

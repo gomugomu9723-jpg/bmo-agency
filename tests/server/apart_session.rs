@@ -28,6 +28,7 @@ use agent_session::{
 use harness_providers::Machine;
 use serde_json::{Value, json};
 
+use crate::support::plugged::{line_host, server_files};
 use crate::support::scratch::Scratch;
 
 fn machine(home: &std::path::Path) -> Machine {
@@ -37,6 +38,24 @@ fn machine(home: &std::path::Path) -> Machine {
     [
       ("HOME".to_owned(), at(home.to_path_buf())),
       ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+    ],
+    home.join("data"),
+  )
+}
+
+// A machine whose tool host answers every line's part and whose data root holds the services' server files.
+fn plugged_machine(home: &std::path::Path) -> Machine {
+  let socket = home.join("mcp-host.sock");
+
+  server_files(&home.join("data"));
+  line_host(&socket);
+
+  Machine::with_env(
+    [
+      ("HOME".to_owned(), home.to_string_lossy().into_owned()),
+      ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+      ("BMO_MCP_HOST_SOCKET".to_owned(), socket.to_string_lossy().into_owned()),
+      ("BMO_MCP_HOST_ISSUER_TOKEN".to_owned(), "issuer".to_owned()),
     ],
     home.join("data"),
   )
@@ -969,7 +988,7 @@ async fn a_live_talk_s_program_alone_is_listed_speak_by_name() {
     let record = issued.lock().unwrap().pop().expect("a record was issued");
     let shown = record["shown"].as_array().unwrap();
 
-    for entry in ["bmo/speak", "bmo/talk_report"] {
+    for entry in ["bmo/speak", "bmo/talk_report", "bmo/held_line"] {
       assert_eq!(shown.contains(&json!(entry)), listed, "{entry} in {place}: {record}");
     }
   }
@@ -1306,7 +1325,7 @@ async fn a_worker_role_s_send_on_a_gateway_road_holds_the_worker_line_s_tools_an
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
-  let machine = machine(home.path());
+  let machine = plugged_machine(home.path());
 
   store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
 
@@ -1490,7 +1509,7 @@ async fn a_voyager_s_send_on_a_gateway_road_holds_the_web_bundles_and_the_eye_an
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
-  let machine = machine(home.path());
+  let machine = plugged_machine(home.path());
 
   store::seed::settle(scratch.db(), &deployment(&machine)).await.unwrap();
 

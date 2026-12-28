@@ -470,6 +470,8 @@ async fn deliver(
     // A pane that left the words unsubmitted is no road's failure: the next road would put the same words
     // before a program of its own, on a session of its own, for a dialog somebody left open.
     Err(NoAnswer::Unsubmitted(why)) => Err(NoAnswer::Unsubmitted(why)),
+    // Nor one that stood still: its caller is told so and asks again itself.
+    Err(NoAnswer::Stalled(why)) => Err(NoAnswer::Stalled(why)),
     // Nor is a request the road refused for its shape: the next road would be sent the same request
     // (docs/provider-order.md, 「A road that fails」).
     Err(NoAnswer::Errored { error, kind }) if request_refused(&error, kind.as_deref()) => {
@@ -666,8 +668,8 @@ async fn registered_road(
       &opening
     }
   };
-  // A registration whose engine the arbiter stands is asked a card first, which the send holds until its
-  // end; its send goes out on the card granted (docs/own-llm.md, 「An engine the arbiter stands」).
+  // A registration whose engine the card master stands is asked a card first, which the send holds until its
+  // end; its send goes out on the card granted (docs/own-llm.md, 「An engine the card master stands」).
   let card = match registry::registration(&ground.db, &step.model).await.map_err(|why| failed(why.error))? {
     Some(held) => {
       match cards::hold_logged(

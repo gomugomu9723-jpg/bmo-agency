@@ -67,12 +67,12 @@ pub struct SupervisorSend<'a> {
   /// The harness session the send goes on in, and the place it stands on; none opens a new one.
   pub resume: Option<(&'a str, Option<&'a str>)>,
   /// The session a send that resumes none opens, where its caller chose it before the send, so the card it holds
-  /// was asked under the same work key as the session's later sends (docs/own-llm.md, 「An engine the arbiter
-  /// stands」); none opens one of a new id.
+  /// was asked under the same work key as the session's later sends (docs/own-llm.md, 「An engine the card
+  /// master stands」); none opens one of a new id.
   pub opens: Option<&'a str>,
   /// The card the send holds, on a registration naming a card service: the send is placed on its node whatever
   /// its session last stood on, and sized to the window its instance opened (docs/own-llm.md, 「An engine the
-  /// arbiter stands」, 「The context window」).
+  /// card master stands」, 「The context window」).
   pub card: Option<&'a crate::cards::Held>,
   pub run: &'a str,
   /// The messages the send answers.
@@ -415,7 +415,7 @@ pub async fn compose(
   std::fs::create_dir_all(&folder).map_err(|why| fault(format!("{}: {why}", folder.display())))?;
 
   let cwd = folder.to_string_lossy().into_owned();
-  let limits = crate::supervisor_limits::Limits::of(&ground.db, send.agent).await?;
+  let limits = crate::supervisor_limits::Limits::of(ground, send.agent).await?;
   let mcp =
     super::chat::mcp_config(ground, &trees, send.agent, send.place, &limits, &super::chat::acting(&own))?;
   // The send's own variables, which the place holds for the run while the program keeps none of them.

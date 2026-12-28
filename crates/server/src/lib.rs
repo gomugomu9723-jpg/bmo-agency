@@ -98,6 +98,7 @@ pub mod outbox;
 pub mod peers;
 pub mod person_nodes;
 pub mod personal_apps;
+pub mod personal_voices;
 pub mod places;
 pub mod platform_items;
 pub mod platform_reads;
@@ -129,6 +130,7 @@ pub mod skills;
 pub mod sleep;
 pub mod stand_in;
 pub mod streaming;
+pub mod supervisor_choices;
 pub mod supervisor_homes;
 pub mod supervisor_limits;
 pub mod supervisors;
@@ -152,7 +154,6 @@ pub mod watches {
   pub mod pull_requests;
   pub mod recall;
 }
-pub mod wording;
 pub mod worker_english;
 pub mod worker_session;
 

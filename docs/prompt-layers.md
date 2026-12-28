@@ -55,10 +55,9 @@ What each prompt shape composes inside its role is `docs/agent-documents.md` (th
 - **Any other agent is given its own node's rulebook in their place,** `prompts/rules/own-node.md`: its session is
   kept on this machine and its work done on its own node (`docs/account-isolation.md`, 「The scope」); what it says
   of a machine — its network, its disks and files, its processes, its hardware — it reads on its node and says of its
-  node, never of the machine its session is kept on; its owner's own PC, and the OneDrive synced onto it, it reaches
-  through `bmo/node_exec` named by the owner's account, telling the person how to link the PC from the console where
-  no node is linked; asked for a Jake node's install command, it hands on the lines `bmo/node_install_command`
-  answers for its owner's account; and a question about any other machine is not its to take.
+  node, never of the machine its session is kept on; its owner's own PC, and the OneDrive synced onto it, its shell
+  never reads, and it reaches or connects that PC as a recalled memory tells, saying it cannot where none does; and
+  a question about any other machine is not its to take.
   The window shape names it in `policy/chat-line.toml` (`[system] account`), the pieces shape in
   `policy/supervisors.toml` (`pieces_account`), and the worker line carries it on a run seated on an agent of any
   account or of a unit.
@@ -158,8 +157,9 @@ What each prompt shape composes inside its role is `docs/agent-documents.md` (th
 
 ## The installed pieces
 
-- **A plugin installed from the store can leave instructions with a person,** one of each persona or system prompt
-  it holds. A piece stands in this store while their copy of the plugin stands, and is composed after the person's own words in their instruction layer, in the
+- **A plugin installed from the store can leave instructions with a person,** one of each system prompt it holds (a
+  persona is worn by a supervisor it is chosen for instead, `docs/supervisors.md`, 「A chosen persona and voice」).
+  A piece stands in this store while their copy of the plugin stands, and is composed after the person's own words in their instruction layer, in the
   order of the items' keys. A head's turning such an item on for a unit installs it for the members under that link,
   so their pieces stand in each of their own layers.
 - **Nothing of a person's own writing is changed by it.** The text they set for themselves is composed as it stands,

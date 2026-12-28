@@ -20,6 +20,7 @@ use store::run;
 
 use super::agent_sampling;
 use super::claude_accounts::Judging;
+use super::role_agents::{queue_told, queue_told_on};
 use super::sessions::asked_by;
 use super::supervisor_removal::{Left, remove};
 use super::supervisor_reset::{reset_whole, rooms_named, to_its_end};
@@ -34,6 +35,7 @@ use crate::places::Ground;
 use crate::places::locks::{agent_lock_path, held};
 use crate::queue::settings;
 use crate::road::{self, Road};
+use crate::supervisor_choices;
 use crate::supervisors::{self, ResearchRoad, Supervisor};
 
 /// The most characters a supervisor's name tag holds.
@@ -97,6 +99,7 @@ pub async fn view(ground: &Ground, supervisor: &Supervisor) -> Result<Value, Ref
   let accounts = super::supervisor_accounts::accounts_of(db, &supervisor.name).await?;
   let road = supervisor.road.as_ref();
   let settings = Settings::of(db, &supervisor.name).await?;
+  let chosen_voice = supervisor_choices::voice(db, &supervisor.name, supervisor.owner_account).await?;
 
   let mut view = json!({
     "name": supervisor.name,
@@ -125,7 +128,8 @@ pub async fn view(ground: &Ground, supervisor: &Supervisor) -> Result<Value, Ref
     "cardRank": supervisor.card_rank,
     "researchRoad": supervisor.research_road,
     "gates": gates_view(db, &supervisor.name).await?,
-    "voice": supervisor.voice,
+    "voice": chosen_voice.as_ref().or(supervisor.voice.as_ref()),
+    "ownVoice": supervisor.voice,
     "liveOn": settings.live_on,
     "messageLanguage": settings.message_language,
     "voiceLanguage": settings.voice_language,
@@ -144,6 +148,7 @@ pub async fn view(ground: &Ground, supervisor: &Supervisor) -> Result<Value, Ref
   view["liveAnswer"] = json!(settings.answers_live());
   view["liveRoad"] = json!(settings.live_road);
   view["liveExchange"] = json!(settings.live_exchange());
+  view["liveReview"] = json!(settings.live_review);
 
   Ok(view)
 }
@@ -218,6 +223,77 @@ impl Route for SupervisorRead {
 }
 
 crate::moved!(SupervisorRead);
+
+// The supervisor of a route's path where the caller reaches its row; one they do not is answered as none stood.
+async fn reached(ground: &Ground, name: &str, acting: Acting) -> Result<Supervisor, Refused> {
+  let supervisor = supervisors::named(&ground.db, name).await?.ok_or_else(|| not_found(name))?;
+  let chain = crate::organisation::resources::chain(ground);
+
+  if !crate::organisation::resources::Reach::new(ground, &chain, acting)
+    .reaches_row(supervisor.owner_account, None)
+    .await?
+  {
+    return Err(not_found(name));
+  }
+
+  Ok(supervisor)
+}
+
+/// `GET /supervisors/{supervisorName}/choices`: the personas and voices to choose from for it, and what is chosen.
+/// Its owner's installed voices are settled at the speech service behind the answer.
+pub struct SupervisorChoicesRead;
+
+impl Route for SupervisorChoicesRead {
+  const METHOD: Method = Method::GET;
+  const PATH: &'static str = "/supervisors/{supervisorName}/choices";
+
+  async fn answer(&self, call: Call) -> Result<Response, Refused> {
+    let name = call.param("supervisorName").unwrap_or_default().to_owned();
+    let acting = Acting::of(&call).await?;
+    let supervisor = reached(call.ground(), &name, acting).await?;
+    let choices = supervisor_choices::choices(call.ground(), &supervisor).await?;
+
+    if let Some(owner) = supervisor.owner_account {
+      let ground = call.shared_ground();
+
+      tokio::spawn(async move { crate::catalogue::settle_voices(&ground, &owner.to_string()).await });
+    }
+
+    Ok(answer(StatusCode::OK, json!(choices)))
+  }
+}
+
+crate::moved!(SupervisorChoicesRead);
+
+/// `PUT /supervisors/{supervisorName}/choices`: a persona or a voice chosen for it, or its own again.
+pub struct SupervisorChoicesChoose;
+
+impl Route for SupervisorChoicesChoose {
+  const METHOD: Method = Method::PUT;
+  const PATH: &'static str = "/supervisors/{supervisorName}/choices";
+
+  async fn answer(&self, mut call: Call) -> Result<Response, Refused> {
+    let name = call.param("supervisorName").unwrap_or_default().to_owned();
+    let body = call.body().await?;
+    let acting = Acting::of(&call).await?;
+    let supervisor = reached(call.ground(), &name, acting).await?;
+    let asked = |field: &'static str| match body.get(field) {
+      None => Ok(None),
+      Some(Value::Null) => Ok(Some(None)),
+      Some(Value::String(item)) => Ok(Some(Some(item.as_str()))),
+      Some(_) => Err(bad(field, "A choice is an item's name, or null for its own.")),
+    };
+
+    supervisor_choices::change(call.ground(), &supervisor, asked("persona")?, asked("voice")?).await?;
+    queue_told(&call);
+
+    let choices = supervisor_choices::choices(call.ground(), &supervisor).await?;
+
+    Ok(answer(StatusCode::OK, json!(choices)))
+  }
+}
+
+crate::moved!(SupervisorChoicesChoose);
 
 /// `GET /supervisors/{supervisorName}/reset-point`: a supervisor's reset point alone, read from the store the
 /// reset writes it to.
@@ -673,6 +749,7 @@ impl Route for SupervisorCreate {
       },
     )
     .await?;
+    queue_told(&call);
 
     let supervisor = supervisors::named(call.store(), &name).await?.ok_or_else(|| not_found(&name))?;
     let brain = born(call.ground().peers.brain.as_ref(), &supervisor, &label).await;
@@ -1195,6 +1272,7 @@ impl Route for SupervisorDelete {
     // rows go; the reset cuts off a send still holding it.
     let reset = reset_whole(&call, &name, rooms, &asked_by(&Value::Null), forget_brain);
     let left = Left::of(&call, &name);
+    let ground = call.shared_ground();
 
     to_its_end(async move {
       reset.await?;
@@ -1206,6 +1284,7 @@ impl Route for SupervisorDelete {
       }
 
       written.commit().await?;
+      queue_told_on(ground);
       left.taken(&name, forget_brain).await;
       eprintln!("agency: the registration of the supervisor {name} was ended");
 

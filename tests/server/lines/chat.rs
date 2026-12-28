@@ -14,11 +14,12 @@ use agency_server::supervisor_run::own_rooms::Lane;
 use agent_host::place::ResidentCommand;
 use agent_session::Scope;
 use harness_providers::Machine;
-use policy::chat_line::CHAT_LINE;
+use policy::chat_line::{CHAT_LINE, TalkDuty};
 use policy::job_notices::JOB_NOTICES;
 
 use super::token::{PARAGRAPH, tool_host};
 use crate::support::bearers::{KEY, put_key};
+use crate::support::plugged::{every_service, line_host, server_files};
 use crate::support::rows::supervisor;
 use crate::support::scratch::Scratch;
 
@@ -127,20 +128,20 @@ fn the_tool_hosts_paragraph_stands_right_after_the_brains_discipline_and_the_per
     &trees,
     &ChatDocuments::default(),
     Some("the persona"),
-    Some("the brain's discipline"),
-    Some(PARAGRAPH),
+    [Some("the brain's discipline"), Some(PARAGRAPH)],
     None,
     None,
+    TalkDuty::Beside,
   )
   .unwrap();
   let without = chat_system(
     &trees,
     &ChatDocuments::default(),
     Some("the persona"),
-    Some("the brain's discipline"),
+    [Some("the brain's discipline"), None],
     None,
     None,
-    None,
+    TalkDuty::Beside,
   )
   .unwrap();
 
@@ -261,7 +262,7 @@ async fn a_chat_launch_carries_the_tool_hosts_paragraph_where_the_host_answers()
 
 // The chat's system prompt as this checkout composes it, with no persona and no paragraph of the brain's or
 // the tool host's.
-fn composed() -> String {
+fn composed(talk: TalkDuty) -> String {
   let home = tempfile::tempdir().unwrap();
   let trees = Trees {
     code: tree(),
@@ -271,7 +272,7 @@ fn composed() -> String {
     home: home.path().to_path_buf(),
   };
 
-  chat_system(&trees, &ChatDocuments::default(), None, None, None, None, None).unwrap()
+  chat_system(&trees, &ChatDocuments::default(), None, [None, None], None, None, talk).unwrap()
 }
 
 // The session files and rewrites an artifact, so the rulebook of a stored document stands with the writing
@@ -279,7 +280,7 @@ fn composed() -> String {
 // (docs/agent-documents.md, 「A supervisor of the window shape」).
 #[test]
 fn the_chat_role_carries_the_stored_document_rulebook_with_its_diagrams_standing_up() {
-  let system = composed();
+  let system = composed(TalkDuty::Beside);
   let head = "RULEBOOK prompts/rules/document-writing.md:\n";
   let at = system
     .find(head)
@@ -307,7 +308,7 @@ fn the_chat_role_carries_the_stored_document_rulebook_with_its_diagrams_standing
 
 #[test]
 fn no_document_of_the_chat_fixes_the_language_it_answers_in() {
-  let system = composed();
+  let system = composed(TalkDuty::Beside);
   let fixed = regex::Regex::new(
     r"(?i)\b(reply|answer|respond|refuse[ds]?|tell[^.\n]{0,40}) in (one short )?(your own )?Korean\b|short Korean (sentence|line)|your own Korean",
   )
@@ -430,7 +431,7 @@ fn a_saved_secret_is_used_by_its_name_before_anybody_is_asked() {
     "`cut -s -d= -f1`",
     "Hand the consumer the file's path",
     "never write it into the repository, a commit, a note, a report",
-    "`bmo/node_exec`'s own argument for saved secrets",
+    "is handed it by name, through that tool's own argument",
     "nor typing or signing in for what a saved secret covers.**",
     "a secret no saved one fits, named by the file and keys its consumer reads and what for",
     "a password or an account of theirs that no saved secret",
@@ -440,7 +441,7 @@ fn a_saved_secret_is_used_by_its_name_before_anybody_is_asked() {
 
   // The supervisor's secret request answers a saved secret by its name before it writes any request link,
   // and its manual says nobody signs in by hand for what a saved one covers.
-  for said in ["saved", "node_exec", "rotate"] {
+  for said in ["saved", "rotate"] {
     assert!(manual.contains(said), "{said}: {manual}");
   }
 }
@@ -625,7 +626,6 @@ async fn the_chat_s_servers_file_items_for_its_agent_and_the_job_plugin_serves_n
       ("BMO_JOB_PLUGIN".to_owned(), "/opt/bmo-job".to_owned()),
       ("BMO_JOB_URL".to_owned(), "http://[::1]:1".to_owned()),
       ("BMO_AGENCY_URL".to_owned(), "http://[::1]:2".to_owned()),
-      ("BMO_EXPLORER_PLUGIN".to_owned(), "/opt/bmo-explorer".to_owned()),
       ("BMO_DATA_DIR".to_owned(), at(&home.path().join("data"))),
       ("AGENCY_CONTROL_TOKEN".to_owned(), "control-token-value".to_owned()),
       ("BMO_JOB_TOKEN".to_owned(), "job-token-value".to_owned()),
@@ -636,8 +636,8 @@ async fn the_chat_s_servers_file_items_for_its_agent_and_the_job_plugin_serves_n
   let service =
     Service::new(scratch.db().clone(), Config::read(|name| variables.get(name).cloned()).unwrap());
   let ground = Ground::new(&service, &machine, None);
-  let path =
-    mcp_config(&ground, &Trees::of(&ground), "chat-agent", "chat-agent", &Limits::open(), &[]).unwrap();
+  let open = Limits::open().over(every_service());
+  let path = mcp_config(&ground, &Trees::of(&ground), "chat-agent", "chat-agent", &open, &[]).unwrap();
   let text = std::fs::read_to_string(&path).unwrap();
 
   // No token stands in the configuration by value: each server is handed the file it stands in, and the job
@@ -657,8 +657,7 @@ async fn the_chat_s_servers_file_items_for_its_agent_and_the_job_plugin_serves_n
   let explorer = args("explorer");
 
   assert!(path.ends_with("chat.chat-agent.mcp.json"), "{}", path.display());
-  let root = at(&home.path().join("data"));
-  assert_eq!(explorer, vec!["mcp".to_owned(), "--data-root".to_owned(), root]);
+  assert_eq!(explorer, ["mcp", "--data-root", "/data"]);
   assert_eq!(config["mcpServers"]["explorer"]["command"].as_str(), Some("/opt/bmo-explorer"));
   assert!(job.windows(2).any(|pair| pair == ["--without", "job_item_create"]), "{job:?}");
   assert!(agency.windows(2).any(|pair| pair == ["--agent", "chat-agent"]), "{agency:?}");
@@ -681,15 +680,9 @@ async fn the_chat_s_servers_file_items_for_its_agent_and_the_job_plugin_serves_n
   // Another supervisor's configuration carries the same servers, agency's own plugin among them, under its
   // own name, and the job plugin approves as the account its row names.
   let owner = [("BMO_OWNER_ACCOUNT".to_owned(), "1".to_owned())];
-  let supervisor = mcp_config(
-    &ground,
-    &Trees::of(&ground),
-    "supervisor-agent",
-    "supervisor-agent",
-    &Limits::open(),
-    &owner,
-  )
-  .unwrap();
+  let supervisor =
+    mcp_config(&ground, &Trees::of(&ground), "supervisor-agent", "supervisor-agent", &open, &owner)
+      .unwrap();
   let config: serde_json::Value =
     serde_json::from_str(&std::fs::read_to_string(&supervisor).unwrap()).unwrap();
   let agency = config["mcpServers"]["agency"]["args"].as_array().unwrap();
@@ -710,7 +703,7 @@ async fn the_chat_s_servers_file_items_for_its_agent_and_the_job_plugin_serves_n
 
   // A supervisor whose tool limit leaves filing jobs out holds neither the job service's server nor agency's own,
   // and keeps every server the limit does not close.
-  let limits = Limits::new(true, true, Some(vec!["web.pages".to_owned()]));
+  let limits = Limits::new(true, true, Some(vec!["web.pages".to_owned()])).over(every_service());
   let limited =
     mcp_config(&ground, &Trees::of(&ground), "limited-agent", "limited-agent", &limits, &[]).unwrap();
   let config: serde_json::Value =
@@ -795,8 +788,15 @@ async fn the_job_server_a_supervisor_s_config_names_starts_and_answers_on_the_pl
   let service =
     Service::new(scratch.db().clone(), Config::read(|name| variables.get(name).cloned()).unwrap());
   let ground = Ground::new(&service, &machine, None);
-  let path =
-    mcp_config(&ground, &Trees::of(&ground), "chat-agent", "chat-agent", &Limits::open(), &[]).unwrap();
+  let path = mcp_config(
+    &ground,
+    &Trees::of(&ground),
+    "chat-agent",
+    "chat-agent",
+    &Limits::open().over(every_service()),
+    &[],
+  )
+  .unwrap();
   let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
   let job = &config["mcpServers"]["job"];
   let words = |value: &serde_json::Value| -> Vec<String> {
@@ -872,11 +872,9 @@ fn launch_machine(home: &Path) -> Machine {
 
   let at = |path: &Path| path.to_string_lossy().into_owned();
   let data = home.join("data");
-  let artifact_token = home.join("artifact.token");
   let key = data.join("env/llm-gateway.key");
   let members = data.join("llm-gateway/members.json");
 
-  std::fs::write(&artifact_token, "artifact-token-value").unwrap();
   std::fs::create_dir_all(key.parent().unwrap()).unwrap();
   std::fs::write(&key, "sk-gateway\n").unwrap();
   std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -899,8 +897,15 @@ fn launch_machine(home: &Path) -> Machine {
   )
   .unwrap();
 
+  let socket = home.join("mcp-host.sock");
+
+  line_host(&socket);
+  server_files(&data);
+
   Machine::with_env(
     [
+      ("BMO_MCP_HOST_SOCKET".to_owned(), at(&socket)),
+      ("BMO_MCP_HOST_ISSUER_TOKEN".to_owned(), "issuer".to_owned()),
       ("HOME".to_owned(), at(home)),
       ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
       ("BMO_DEPLOY_DIR".to_owned(), at(&tree())),
@@ -908,11 +913,7 @@ fn launch_machine(home: &Path) -> Machine {
       ("BMO_JOB_PLUGIN".to_owned(), "/opt/bmo-job".to_owned()),
       ("BMO_JOB_URL".to_owned(), "http://[::1]:1".to_owned()),
       ("BMO_AGENCY_URL".to_owned(), "http://[::1]:2".to_owned()),
-      ("BMO_EXPLORER_PLUGIN".to_owned(), "/opt/bmo-explorer".to_owned()),
       ("BMO_DATA_DIR".to_owned(), at(&data)),
-      ("BMO_ARTIFACT_URL".to_owned(), "http://127.0.0.1:3".to_owned()),
-      ("BMO_ARTIFACT_TOKEN_FILE".to_owned(), at(&artifact_token)),
-      ("BMO_ARTIFACT_PLUGIN".to_owned(), "/opt/bmo-artifact".to_owned()),
     ],
     data,
   )
@@ -1176,11 +1177,16 @@ async fn a_live_talk_s_launch_alone_thinks_less() {
   assert!(!ordinary.env.contains_key("MAX_THINKING_TOKENS"));
 
   // Its system prompt names the talk's tools, so they are called as tools.
-  for (run, named) in [(&live, true), (&ordinary, false)] {
+  for (run, named, duty) in [(&live, true, TalkDuty::Apart), (&ordinary, false, TalkDuty::Beside)] {
     let system = std::fs::read_to_string(&run.system_path).unwrap();
+    let own = CHAT_LINE.system.talk_files(duty).last().unwrap();
+    let rules = std::fs::read_to_string(tree().join("prompts/agents/chat").join(own)).unwrap();
+
+    assert!(system.contains(rules.trim()), "{duty:?}");
 
     assert_eq!(system.contains("mcp__bmo__speak"), named);
     assert_eq!(system.contains("mcp__bmo__talk_report"), named);
+    assert_eq!(system.contains("mcp__bmo__held_line"), named);
   }
 
   // The same on the supervisor's own road, which names no model to the launch.
@@ -1195,6 +1201,47 @@ async fn a_live_talk_s_launch_alone_thinks_less() {
   let own = chat_run(&ground, &machine, &road, "hello", false).await.unwrap();
 
   assert_eq!((own.effort.as_str(), own.thinking), ("low", false));
+}
+
+// Who answers the live talk picks the working session's talk rules; the talk's own program keeps its own.
+#[tokio::test]
+async fn a_saved_live_answer_moves_the_working_session_s_prompt_alone() {
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+
+  home_chat_agent(&scratch).await;
+
+  let machine = launch_machine(home.path());
+  let variables: HashMap<String, String> = HashMap::new();
+  let service =
+    Service::new(scratch.db().clone(), Config::read(|name| variables.get(name).cloned()).unwrap());
+  let ground = Ground::new(&service, &machine, None);
+  let cwd = home.path().to_string_lossy().into_owned();
+  let hashes = async || {
+    let talk = ChatLaunch {
+      place: "live--5_chat-agent",
+      ..chat_launch(&cwd)
+    };
+    let working = chat_run(&ground, &machine, &chat_launch(&cwd), "hello", false).await.unwrap();
+    let live = chat_run(&ground, &machine, &talk, "hello", false).await.unwrap();
+
+    (working.system_hash, live.system_hash)
+  };
+  let before = hashes().await;
+
+  agency_server::control::supervisor_settings::saved(
+    scratch.db(),
+    &every_service(),
+    &serde_json::json!({ "agent": "chat-agent", "liveAnswer": "working" }),
+    "tester",
+  )
+  .await
+  .unwrap();
+
+  let after = hashes().await;
+
+  assert_ne!(before.0, after.0, "the working session's rules follow who answers");
+  assert_eq!(before.1, after.1, "the talk's own program keeps its rules");
 }
 
 /// The items of the list a flag names, none where the words name no such flag.
@@ -1213,6 +1260,7 @@ fn configured(args: &[String]) -> serde_json::Value {
 async fn limited_to(scratch: &Scratch, capabilities: &[String]) {
   agency_server::control::supervisor_settings::saved(
     scratch.db(),
+    &every_service(),
     &serde_json::json!({ "agent": "chat-agent", "toolsAllowed": capabilities }),
     "tester",
   )
@@ -1233,7 +1281,7 @@ async fn a_supervisor_s_program_bypasses_permissions_and_holds_every_chat_server
 
   let launched = launched_supervisor(&scratch, home.path()).await;
   let denied = denied();
-  let mut servers: Vec<String> = policy::run_lines::RUN_LINES.namespaces(LINE).to_vec();
+  let mut servers: Vec<String> = every_service().namespaces(LINE);
 
   // Beside them the tool host's `web` namespace stands at home, carrying entries the explorer server does not
   // (docs/supervisors.md, 「What each capability stands for」).
@@ -1270,7 +1318,7 @@ async fn a_limit_leaving_out(capability: &str) {
 
   home_chat_agent(&scratch).await;
 
-  let offered = agency_server::supervisor_limits::offered();
+  let offered = agency_server::supervisor_limits::offered(&every_service());
 
   assert!(offered.iter().any(|one| one == capability), "{capability}: {offered:?}");
 
@@ -1279,7 +1327,7 @@ async fn a_limit_leaving_out(capability: &str) {
   limited_to(&scratch, &named).await;
 
   let launched = launched_supervisor(&scratch, home.path()).await;
-  let held = policy::run_lines::RUN_LINES.held(LINE);
+  let held = every_service().held(LINE);
 
   for (road, args) in &launched.words {
     let kept = listed(args, "--tools");
@@ -1288,7 +1336,7 @@ async fn a_limit_leaving_out(capability: &str) {
 
     assert!(kept.contains(&"ToolSearch") && kept.contains(&"Skill"), "{road}: {args:?}");
 
-    for entry in held {
+    for entry in &held {
       let stays = entry.capability != capability;
 
       for tool in &entry.tools {
@@ -1453,8 +1501,15 @@ async fn the_chat_s_agency_plugin_is_named_through_the_deploy_link_and_never_a_r
   let service =
     Service::new(scratch.db().clone(), Config::read(|name| variables.get(name).cloned()).unwrap());
   let ground = Ground::new(&service, &machine, None);
-  let path =
-    mcp_config(&ground, &Trees::of(&ground), "chat-agent", "chat-agent", &Limits::open(), &[]).unwrap();
+  let path = mcp_config(
+    &ground,
+    &Trees::of(&ground),
+    "chat-agent",
+    "chat-agent",
+    &Limits::open().over(every_service()),
+    &[],
+  )
+  .unwrap();
   let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
   let command = config["mcpServers"]["agency"]["command"].as_str().unwrap_or_else(|| panic!("{config}"));
 
@@ -1686,8 +1741,8 @@ fn the_owner_follows_the_page_and_the_reference_stands_last() {
   );
   assert!(owner.contains("4242, 5252") && !owner.contains("{owner}"), "{owner}");
   assert!(
-    told.contains(&format!("{}\n\n{owner}\n\n", page.trim())),
-    "the owner stands right after the page"
+    told.contains(&format!("{}\n\n{owner}\n\n# Live talk\n", page.trim())),
+    "the owner stands right after the page, the live talk's rules after him"
   );
   assert!(told.find("the brain's discipline").unwrap() < told.find("## Reference").unwrap());
   assert!(told.trim_end().ends_with("what the brain keeps"), "the reference stands last: {told}");
@@ -1751,8 +1806,35 @@ fn every_tag_a_line_opens_on_is_told_by_the_page() {
 #[test]
 fn the_page_and_the_whole_prompt_stay_within_their_size() {
   let page = std::fs::read_to_string(tree().join("prompts/agents/chat/system.md")).unwrap();
-  let system = composed();
 
   assert!(page.len() <= 22_000, "the page is {} bytes", page.len());
-  assert!(system.len() <= 39_000, "the prompt is {} bytes", system.len());
+
+  for talk in [TalkDuty::Apart, TalkDuty::Working, TalkDuty::Beside] {
+    let system = composed(talk);
+
+    assert!(system.len() <= 40_000, "{talk:?}: the prompt is {} bytes", system.len());
+  }
+}
+
+#[test]
+fn each_talk_duty_composes_the_shared_talk_rules_once_and_its_own_alone() {
+  let read = |file: &String| {
+    std::fs::read_to_string(tree().join("prompts/agents/chat").join(file))
+      .unwrap()
+      .trim()
+      .to_owned()
+  };
+  let duties = [TalkDuty::Apart, TalkDuty::Working, TalkDuty::Beside];
+
+  for duty in duties {
+    let system = composed(duty);
+
+    for other in duties {
+      for file in CHAT_LINE.system.talk_files(other) {
+        let held = usize::from(CHAT_LINE.system.talk_files(duty).contains(file));
+
+        assert_eq!(system.matches(&read(file)).count(), held, "{duty:?}: {file}");
+      }
+    }
+  }
 }

@@ -1,11 +1,7 @@
-//! The repository's layout rules: no directory is named after its parent, and the root holds no build
-//! tool's manifest beside Cargo's.
+//! The repository's layout rule the testbed's `layout` check does not make: the root holds no build tool's
+//! manifest beside Cargo's.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
-/// Directories that are built, fetched or kept by tools rather than written.
-const NOT_WRITTEN: &[&str] = &[".git", "target", "node_modules", ".claude"];
+use std::path::PathBuf;
 
 /// Manifests and lockfiles of build tools other than Cargo.
 const OTHER_MANIFESTS: &[&str] = &[
@@ -25,30 +21,6 @@ const OTHER_MANIFESTS: &[&str] = &[
 
 fn root() -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn nested(dir: &Path, found: &mut Vec<PathBuf>) {
-  let Ok(entries) = fs::read_dir(dir) else {
-    return;
-  };
-  for entry in entries.flatten() {
-    let path = entry.path();
-    let name = entry.file_name();
-    if !path.is_dir() || NOT_WRITTEN.iter().any(|skip| name == *skip) {
-      continue;
-    }
-    if dir.file_name() == Some(name.as_os_str()) {
-      found.push(path.strip_prefix(root()).unwrap_or(&path).to_path_buf());
-    }
-    nested(&path, found);
-  }
-}
-
-#[test]
-fn no_directory_is_named_after_its_parent() {
-  let mut found = Vec::new();
-  nested(&root(), &mut found);
-  assert!(found.is_empty(), "directories named after their parent: {found:?}");
 }
 
 #[test]

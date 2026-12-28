@@ -222,7 +222,7 @@ A supervisor's core tools at home are programs its own program starts beside it 
 secrets: the job service's plugin and agency's own server, holding the job service's and agency's tokens, the
 artifact service's plugin, holding its token, and the explorer service's plugin, reading this machine's data root
 (`docs/launch-lines.md`, 「What a line's program is allowed, by road」). None of those is ever sent to a node
-(「The link over jake」), so on a node they would start with nothing to reach and nothing to present. A supervisor
+(「The link over the hub」), so on a node they would start with nothing to reach and nothing to present. A supervisor
 whose program stands on a node is handed the same work as the tool host's entries instead, served at home and
 reached the way the node already reaches the tool host: over the link, behind the session's own token.
 
@@ -238,11 +238,10 @@ reached the way the node already reaches the tool host: over the link, behind th
   | `web.pages` | `explorer` | the tool host's `web` namespace, the explorer service's `web_search` and `web_fetch` | `web.read` |
   | `documents.file` | `artifact` | the tool host's `artifact` namespace, the artifact service's own entries of its harness tools (the artifact service's `docs/api.md`) | `documents.file` |
 
-- **One of them is handed at home as well:** the tool host's `web` namespace carries entries the explorer server
-  does not, so a supervisor keeping `web.pages` holds that namespace and the `web.read` capability beside the
-  explorer server where its program runs at home, reaches those entries with `bmo use`, and is shown none of them by
-  name, the server showing its own (`docs/supervisors.md`, 「What each capability stands for」). The `agency` and
-  `artifact` namespaces stand on a node alone, where they stand in for servers that could not start there.
+- **One may be handed at home as well:** where a server file says `hosted_at_home`, the tool host's namespace and
+  capability stand beside that server on this machine too, reached with `bmo use` and shown by no name, the server
+  showing its own (`docs/supervisors.md`, 「What each capability stands for」). The rest stand on a node alone,
+  where they stand in for servers that could not start there.
 - **The names stay the program's own:** the `agency` and `artifact` namespaces stand under the names the
   servers they replace stand under at home, and their entries keep the servers' tool names, so a supervisor calls
   `file_item` or `artifact_publish` by the same name wherever its program stands.
@@ -292,7 +291,7 @@ PC; the tool host at home keeps a copy of each one's description alone and relay
   - each connection there is one call: its first line names the account, and the near end refuses it where the spec
     does not name that account as the one the PC runs personal tools for;
   - otherwise it opens a new byte stream to the far end's mirror port, as it dials a connection home (「The link over
-    jake」), names the passage on it with a `run` frame for that account, and joins the two;
+    the hub」), names the passage on it with a `run` frame for that account, and joins the two;
   - the far end starts a runner of its own binary for that account in a process group of its own and joins the
     stream to it;
   - the caller's connection closing ends the stream, the stream ending ends the runner's whole group, and the runner
@@ -480,7 +479,7 @@ A person shares a plugin of items they made with people of their own company: it
 catalogue at home (the tool host's `docs/catalogue.md`), and each receiver holds a copy of their own. Nothing of it
 reaches another company.
 
-- **An item is one of six kinds,** which the catalogue reads off its source as it is shared (the tool host's
+- **An item is one of seven kinds,** which the catalogue reads off its source as it is shared (the tool host's
   `docs/catalogue.md`, 「Kinds」), and every rule of this section holds for each unless it says otherwise:
   - **an app**, a personal app (「Personal apps」): each receiver's PC builds and runs a copy of its own, whose data
     stays on that PC;
@@ -488,17 +487,19 @@ reaches another company.
     sharing, installing, moving, dropping or adopting one;
   - **an MCP server** (「MCP servers」): a personal app of its own shape, shared, received, placed and put as an
     app is;
-  - **a persona**: a piece of an agent's character, which nothing builds or runs. An installed one is stood in the
-    brains of the account's agents as one row of their persona, under the same holder as its memory pack, and taken
-    away when the copy goes;
+  - **a persona**: a piece of an agent's character, which nothing builds or runs. An installed one is held for
+    the account as a piece, worn by a supervisor of theirs only once it is chosen for it (`docs/supervisors.md`,
+    「A chosen persona and voice」), and taken away when the copy goes;
   - **a system prompt**: an instruction an agent is given, which nothing builds or runs. An installed one is held for
     the account as a piece of their prompt and composed into their instruction layer while the copy stands
     (`docs/prompt-layers.md`, 「The installed pieces」);
+  - **a voice**: what an agent speaks in, its `voice.toml` naming the files the speech service fetches from their
+    maker's repository (「Own voices and personas」); no file of it is in the catalogue;
   - **a memory pack**: the lessons alone, an item of `memory.toml` with nothing beside it. Installing it places
     nothing anywhere; its lessons stand in the brains of whoever holds a copy, as any item's pack does.
 - **Nothing of a content item is placed on a PC or in a folder:** it asks for no network and no secret, needs no
-  runner, and is kept whatever their PC is. What stands of it stands in a brain or in a prompt, and only while the
-  copy stands.
+  runner, and is kept whatever their PC is. What stands of it stands in a brain, in a prompt or, for a voice, at
+  the speech service, and only while the copy stands.
 - **An item's text is in the maker's language, and in others where somebody wrote them** (the tool host's
   `docs/catalogue.md`, 「Text in several languages」): a share names the maker's language as the share request
   names it, else `en`, and nothing translates at share and nothing fills an item shared before. The maker, the
@@ -604,6 +605,24 @@ reaches another company.
 - **A promotion** — a request to make the app a platform app — is asked by its owner, its maker or a head of the
   maker's unit, and listed for the administrator.
 
+### Own voices and personas
+
+- **A voice of one's own is added by address.** `reference.wav`, and an adapter beside it where there is one, are
+  named by their `github.com` `/blob/<ref>/<path>` addresses in one public repository, the ref pinned to its commit,
+  with a title, the language spoken, what the clip says, where the sound comes from and its license
+  (`docs/api.md`, 「personal-voices」). No file passes through agency: the speech service fetches them.
+- **The speech service keeps it,** under the person's account, by the name `o-` and a digest of the account and the
+  voice's name; agency stores none of it, and the name a person gave stands in the `item` of what was asked.
+  Removing it removes every choice of it.
+- **A persona is shared as words handed in,** which the console takes from a supervisor's own
+  (`GET /personal-personas/{ownerAccount}`: a window-shaped one's brain layer, a pieces-shaped one's settings or
+  prompt folder, never an installed persona chosen over it). Words still holding a `{{…}}` placeholder are refused
+  by name, since the receiver has no value for it.
+- **A voice is shared as its `voice.toml`** written from what the speech service keeps of a `ready` voice of the
+  person's own: repository, commit, each file's path, digest and length, and the reading. An installed voice is not
+  the person's to share.
+- **A persona or voice given no description is described by its title,** a persona with neither by its name.
+
 ### Installing from a repository
 
 - **The store installs what a person names by its GitHub address,** the way the marketplace's "install from a VSIX"
@@ -611,7 +630,9 @@ reaches another company.
   `<owner>/<name>@<ref>`. Only `github.com` is read; an address carrying a user, a port, a query or another host is
   refused. The repository is cloned shallowly at the ref it names — its default branch where none is named, a commit
   fetched directly where the ref is one — and its files are read as the item's source: text files only, no `.git`,
-  within the bounds one bundle holds. A repository holding several items, ours or another tool's, is one plugin,
+  within the bounds one bundle holds. A file past the size one may hold is not downloaded and refuses the repository,
+  unless a `voice.toml` names it: a voice's files are fetched by the speech service of whoever installs it, so a
+  `voice.toml` naming no origin is given the repository and commit it was read at. A repository holding several items, ours or another tool's, is one plugin,
   named by the repository where it names none itself; what it holds that has no place here, hooks among it, is shown
   and neither installed nor run.
 - **What it is is shown before anything is kept:** the tool host reads the bundle as a share would, and the store
@@ -697,6 +718,10 @@ reaches another company.
   in none, so a supervisor registered with a brain newly made keeps its owner's copies again, and the lessons stand
   in it, the account's first among them. A unit an app is turned on for holds it through each member's copy, so no unit's brain is
   written.
+- **An account's installed voices stand at the speech service while it holds them.** Each voice item installed
+  leaves its `voice.toml` as a piece, and the speech service is held to those pieces: each is written as the voice
+  `i-` and a digest of the account and the item, and an installed voice no piece stands for is removed. An install,
+  an update, a drop, a failed install and every keeping settle it.
 - **What a reader is told:** the apps shared with them since they last looked, and the copies waiting for their
   confirmation, which the console lists as notices; and for a head, the versions waiting for their approval.
 
@@ -853,7 +878,8 @@ What the system hands an agent of its own, beside what is attached, is its built
 them unless it is held off, and the listing of 「Attaching skills and MCP servers」 shows them with whether it uses each.
 
 - **A role agent's built-in skills are its role's:** the role's own list where it names one, else every skill of the
-  plugin its runs are handed, on a line whose carries take the role's skills. Holding one off writes the agent's own
+  plugin its runs are handed and every skill offered to that plugin's bundle, on a line whose carries take the
+  role's skills. Holding one off writes the agent's own
   skill list (`docs/role-agents.md`), left empty again where it comes back to the role's.
 - **A supervisor's built-in skills are agency's own,** on a line that carries them. One held off is named in
   `supervisors.skills_off` and left out of its plugin; where that list cannot be read, every one is handed and the log
@@ -875,7 +901,7 @@ them unless it is held off, and the listing of 「Attaching skills and MCP serve
   (the node service's `docs/tools.md`), asked with `bmo use bmo/node_exec`. jake's console, the hub's exec route
   asked by hand and a script holding the hub's token are no way an agent takes. Agency's own setup, check and sync
   of a PC's workplace and the link it holds reach the hub for the deployment (「The workplace on a PC」, 「The link
-  over jake」), and run no command an agent names.
+  over the hub」), and run no command an agent names.
 - **Which records are shown the tool:** a supervisor's, by the chat line's `room.tools`, which the entry's whole
   form asks; and a job's of the `worker` and the `coder` roles, by the `node.run` bundle those roles give
   (`docs/agent-roles.md`, 「The bundles」), which the entry's manifest declares a form of its own for, every
@@ -906,8 +932,8 @@ them unless it is held off, and the listing of 「Attaching skills and MCP serve
     agency's DeepSeek top-up declares (`docs/tools.md`, 「The DeepSeek top-up」). A record holds what was true when it was issued, and a session issued
     again reads its caller afresh.
   - **the capabilities that operate the platform** go with the grant, on a record of a line that hands its runs
-    tools: `deploy`, which the testbed's deploy asks, `research.owner`, which the research unit's taking,
-    dismissing, stopping and resuming of the research queue ask, `agents.manage`, which agency's role agent tools
+    tools: `deploy`, which the testbed's deploy asks, those a placed tool states for the
+    `administrator` line (`docs/launch-lines.md`, 「What plugs into a line」), `agents.manage`, which agency's role agent tools
     ask (`docs/tools.md`, 「The role agent tools」), `nodes.manage`, which the node service's node tools and
     agency's person-node tools ask (`docs/tools.md`, 「The person-node tools」), `accounts.manage`, which the web
     console's account tool asks for the people's accounts and the organisation (bmo-web's `docs/verbs.md`), and
@@ -939,8 +965,8 @@ them unless it is held off, and the listing of 「Attaching skills and MCP serve
   shells reach a node through the tool alone.
 - **Agency reaches a hub for one node with a credential scoped to that node's agent alone,** never with the hub's
   control token: `<agent>.<mac>`, the mac the lowercase hex of HMAC-SHA256 over the agent's name keyed by the
-  hub's control key, `JAKE_CONTROL_KEY` in the hub's settings file (jake's `docs/architecture.md`, 「Configuration
-  and secrets」). The workplace's setup, check and sync present it on every request to the hub, and the link to
+  hub's control key, which the hub's settings file keeps under the variable the node service names (the hub's
+  `docs/architecture.md`, 「Configuration and secrets」). The workplace's setup, check and sync present it on every request to the hub, and the link to
   the hub's connect program for every byte stream, so the hub refuses a request naming any
   other agent with 403 `agent-out-of-reach` and its status shows that one agent alone. A slip that names the
   wrong node then reaches no other person's machine.
@@ -988,8 +1014,8 @@ them unless it is held off, and the listing of 「Attaching skills and MCP serve
 the administrator's own call, with the steps an SSH node's take (`docs/work-nodes.md`, 「The workplace on a node」),
 through the hub the node service names for the node: its control address, its settings file, and the agent's name,
 every request carrying a credential scoped to that agent (「Who reaches a node」). A node the node service keeps, over
-SSH or through its hub, is reached only where agency's key holds `editor` on `node/node:<name>`, which the node
-service's relations declare; a key that does not, and an account service that does not answer, refuse the step before
+SSH or through its hub, is reached only where agency's key holds `editor` on `<service>/node:<name>`, `<service>` being
+what fills `agency/machines` and declares that right; a key that does not, and an account service that does not answer, refuse the step before
 the node or its hub is asked; the link watch writes no link spec for such a node. Such a workplace needs a Linux
 shell, WSL on a Windows PC, with a user manager running while nobody is logged in, bubblewrap for the person's
 personal tools, and jake's agent offering the link's two ports to stream to (`policy/person-nodes.toml`).
@@ -1039,17 +1065,17 @@ personal tools, and jake's agent offering the link's two ports to stream to (`po
 - **What the hub's agent does not offer is said** with the rest of what is missing: a mirror or herdr port not among
   its stream ports, or no Linux shell.
 - **A port the far end could not listen on is said** with the rest of what is missing, by its number, what it is
-  for and why, as the link's state last holds it (「The link over jake」), so the check fails on it.
+  for and why, as the link's state last holds it (「The link over the hub」), so the check fails on it.
 - **WSL's networking is read and said on a Windows PC:** its networking mode, and in mirrored mode the range of
   ports its Linux side takes for its own connections, which Windows keeps from every program of its own. Any of the
   far end's ports inside that range is said with it, since a Linux connection's own port may hold it when the far
   end starts again.
 
-## The link over jake
+## The link over the hub
 
-The link of a person's node carries what the SSH link carries (`docs/work-nodes.md`, 「The link」), over jake:
+The link of a person's node carries what the SSH link carries (`docs/work-nodes.md`, 「The link」), over the hub:
 
-| What | Direction | How jake carries it |
+| What | Direction | How the hub carries it |
 |---|---|---|
 | the mirror | both ways | a byte stream to the far end's mirror port on the PC |
 | the node's herdr session socket | here → PC | a byte stream to the far end's herdr port, which the far end joins to the socket |
@@ -1061,7 +1087,7 @@ The link of a person's node carries what the SSH link carries (`docs/work-nodes.
 
 - **The far end stands on the PC as a service of the person's own,** started by the workplace's setup and kept
   running there: the link's serve program, listening at the PC's loopback alone, inside the Linux shell beside the
-  programs. A machine reached through the hub keeps nothing open to the world, since jake's agent dials out.
+  programs. A machine reached through the hub keeps nothing open to the world, since the hub's agent dials out.
 - **The near end makes no SSH connection:** it reaches the far end's ports through the hub's byte streams alone.
   What the mirror says is the SSH link's, frame for frame, with the frames of the road home below added.
 - **Everything a program on the PC reaches at home goes by the same road:** a byte stream the near end opens to the
@@ -1095,10 +1121,11 @@ The link of a person's node carries what the SSH link carries (`docs/work-nodes.
 - **A port the far end could not listen on is the link's state,** with why, written with the rest of the state, and
   said once in the link's log, which is agency's, each time what it could not listen on changes; a send of a program
   on the node says it waits on that port, and ends on it (`docs/work-nodes.md`, 「When a node drops」).
-- **The spec writer writes a jake spec for a node with no SSH login and a hub reach:** the agent the node service
-  names, the hub's connect program run as the hub's executable the deployment names in `AGENCY_JAKE_HUB` with its
-  `connect` mode, the hub's settings file, and the far end's two ports from agency's policy. A node whose hub program
-  is not named has no spec, and the pass says why.
+- **The spec writer writes a hub spec for a node with no SSH login and a hub reach:** the agent the node service
+  names, the hub's connect program run as the hub's executable the deployment names in `AGENCY_MACHINE_HUB` with its
+  `connect` mode, the hub's settings file, the names of the hub's variables, and the far end's two ports from agency's
+  policy. A node whose hub program is not named, or whose variables the node service does not name, has no spec, and
+  the pass says why. The spec stands in the node's `link-spec.json`.
   - **The install names the program where the hub stands on this machine** (`install.toml`, the `jake-hub` step):
     the hub's own executable under the install prefix, written into agency's settings and the server restarted on
     it. An install with no hub of its own names none, so a deployment that reaches a hub elsewhere names it itself.
@@ -1126,9 +1153,9 @@ The link of a person's node carries what the SSH link carries (`docs/work-nodes.
 
 | Part | Stands | Left |
 |---|---|---|
-| the link over jake | a link spec may name a person's PC (`jake`): the near end speaks the mirror over the hub's connect program, joins the herdr socket, and dials home each connection the far end takes for the tool host, the model gateway or the bridge, over a stream of its own to the mirror port, a connection unheard for its bound dropped and dialed again; the far end listens at the PC's loopback for the mirror, the herdr socket and the ports the near end names, and says which it could not listen on | — |
+| the link over the hub | a link spec may name a person's PC (`hub`): the near end speaks the mirror over the hub's connect program, joins the herdr socket, and dials home each connection the far end takes for the tool host, the model gateway or the bridge, over a stream of its own to the mirror port, a connection unheard for its bound dropped and dialed again; the far end listens at the PC's loopback for the mirror, the herdr socket and the ports the near end names, and says which it could not listen on | — |
 | the workplace on a PC | setup, check and sync reach a PC through its hub, each command a transient unit of the person's own watched until it ends: the deploy tree's commit uploaded and laid out there, the workplace's own runtime, the node binaries built there, the data root and the herdr session, and the far end standing as the user service `bmo-node-link` on the mirror and herdr ports; a second workplace on a PC whose far end a ready workplace holds, told by the Linux shell's machine id, refused and said; what the agent does not offer, a port the far end could not listen on and WSL's networking on a Windows PC are said; a look the PC did not answer said as such rather than as a tool missing; the PC an account's record names set up by the links pass once its hub holds it and it has no workplace, and set up again past the policy's while while it is not ready, so its link stands once a setup finds it ready | — |
-| an account's runs on its PC | agency's record of an account's node, set by the binding service or the verb; the spec writer writes a jake spec for a PC; an account's supervisors' sessions and its role agents' runs placed on its node alone, waiting while the node's link is not heard, the wait typed `node-link`, ended by a stop and bounded by the policy, and neither counted by the quiet nor lost silently across a restart | — |
+| an account's runs on its PC | agency's record of an account's node, set by the binding service or the verb; the spec writer writes a hub spec for a PC; an account's supervisors' sessions and its role agents' runs placed on its node alone, waiting while the node's link is not heard, the wait typed `node-link`, ended by a stop and bounded by the policy, and neither counted by the quiet nor lost silently across a restart | — |
 | a supervisor's tools on a node | a supervisor whose account's runs stand on a node handed the tool host's `agency`, `web` and `artifact` namespaces in place of the job, agency, explorer and artifact servers, its record holding the capabilities their entries ask, each limited as the servers are; agency's `jobs` tool filing, stopping and reviewing for the record's holder | — |
 | who reaches a node | the administrator's grant and the capabilities that operate the platform written into every record agency issues for a supervisor of an account the relations answer `admin` on the platform and into no other; the records the node tool reads a node's owners and a caller's account from, and one read of them with the grant, whether the node is shared and the reach, the grant reaching the shared nodes and an owned node only where the holder's account owns it; the units holding a node, given and delegated down by the platform and the units' heads, and designations onto a unit's node of its own people alone, on its heads' call; an account's default node; no session handed the hub's settings file's path or anything read from it, an account's sessions standing on its PC or its isolation node, and the home bridge of an account's node running the policy's verbs alone, the administrator's isolation node's as every other's; agency's setup, check, sync and link reaching a hub with a credential scoped to the node's agent, made from the hub's control key, and refused 403 `agent-out-of-reach` on any other agent | — |
 | several accounts on one node | a record's `coOwned`, a second account's record on a node refused `node-taken` unless both are co-owned; each account of a co-owned record given `<node root>/accounts/<account>`, its supervisors' folders standing there through the link spec, and its root answered by the access read, and the node service's tool starting a co-owner's command inside it; a record not co-owned keeping its folders | a program of one account kept from every other account's root, places and records on the node, which needs a process namespace, the herdr and agent host sockets out of its reach, places and CLI records of each account's own and bubblewrap set up and checked on the PC, all at once (「Several accounts on one node」) |

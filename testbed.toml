@@ -43,11 +43,12 @@ check_script = "check:types"
 dir = "tools"
 
 [check]
-quick = ["layout", "dependencies", "cargo-profile", "shared-versions", "personal-data", "language"]
+quick = ["layout", "dependencies", "cargo-profile", "shared-versions", "personal-data", "language", "plugged"]
 # The lines of this repository that hold a letter which is not English stand in the ledger, one
 # count to a file; the close holds the whole branch to it, and settling lowers it and never raises it.
 language_ledger = "language-ledger.json"
 base_libraries = [
+  "bmo-app-testing",
   "bmo-app-transport",
   "bmo-chat",
   "bmo-chat-client",
@@ -57,10 +58,27 @@ base_libraries = [
   "bmo-gate-client",
   "bmo-ui",
   "bmo-brain-client",
-  "bmo-cache-warmer-schedule",
   "bmo-job-client",
-  "bmo-node-client",
+  "bmo-app-attach",
+  "bmo-app-call",
+  "bmo-app-keepalive",
+  "bmo-app-mcp",
+  "bmo-app-record",
+  "bmo-app-store",
+  "bmo-text",
   "bmo-pocket-client",
+]
+
+# What the outside-name check sets aside: names of this repository's own, or plain words, that read like one.
+[check.plugged]
+allow = [
+  { text = "~/.local/share/bmo-node", why = "this repository's own root folder on a working machine" },
+  { text = "telegram-bot-token", why = "the name of a secret shape, as github-token is one" },
+  { text = "m20261207_000001_arbiter_model", why = "an applied database change, which a new name would apply again" },
+  { text = "m20261208_000001_arbiter_model_gone", why = "an applied database change, which a new name would apply again" },
+  { text = "bmo/voice_claim", why = "the receiver's own tool, which the live talk section names" },
+  { text = 'repositories = ["bmo-pocket", "bmo-node", "bmo-gate", "bmo-voice", "bmo-arbiter"]', why = "the live talk's deployment wait names the repositories to hold, present or not" },
+  { text = "file explorer", why = "the plain words for a file manager" },
 ]
 
 # The repository whose root holds the shared versions the manifests and the lock hold to.
@@ -88,6 +106,7 @@ binaries = [
   "agents-tool",
   "person-nodes-tool",
   "relay-tool",
+  "live-waits-tool",
   "deepseek-top-up-tool",
 ]
 
@@ -107,6 +126,11 @@ units = ["deploy/*.service"]
 # is not counted, since the next server picks it up and its caller re-attaches by its key, nor is a running
 # job, whose lease pass takes its item again (docs/sessions.md, 「A restart hands the session over」).
 quiet = "sh deploy/quiet"
+
+# What a round of agency's calls while it answers: a hold that covers agency covers these too.
+[[deploy.lean]]
+hold = "live-talk"
+repositories = ["bmo-pocket", "bmo-node", "bmo-gate", "bmo-voice", "bmo-arbiter"]
 
 # The platform mode every unit reads once as it starts (bmo-web's docs/accounts.md, 「The platform mode」), written
 # before the flip as the value the install input `platform.mode` declares by default, `console`, where the data root
@@ -169,7 +193,7 @@ id = "place-coder-skills"
 command = "sh deploy/place-skills coder"
 
 # The scout's and the verifier's plugins: the worker bundle's manifest with only the skills their work uses
-# in its skills folder, so their listings hold no skill of research, investment or restaurants.
+# in its skills folder, so their listings hold none of the rest.
 [[build.step]]
 id = "place-reading-role-skills"
 command = "sh deploy/place-skills reading"
@@ -190,6 +214,18 @@ set -eu
 mkdir -p "$HOME/.local/share/bmo/data/llm-gateway"
 if [ ! -e "$HOME/.local/share/bmo/data/llm-gateway/members.json" ]; then
   cp deploy/llm-gateway-members.json "$HOME/.local/share/bmo/data/llm-gateway/members.json"
+fi
+'''
+
+# The setting naming the hub program a person's machine is reached through, under the name the server reads.
+[[deploy.step]]
+id = "machine-hub-setting"
+phase = "before-flip"
+command = '''
+set -eu
+env="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/env/agency.env"
+if ! grep -qs '^AGENCY_MACHINE_HUB=' "$env" && [ "$(grep -cs '^AGENCY_[A-Z]*_HUB=' "$env")" = 1 ]; then
+  sed -i 's/^AGENCY_[A-Z]*_HUB=/AGENCY_MACHINE_HUB=/' "$env"
 fi
 '''
 
@@ -281,6 +317,17 @@ rm -rf tools/relay/.placed
 mkdir -p tools/relay/.placed
 cp bin/relay-tool tools/relay/tool.toml tools/relay/relay.json tools/relay/chat.json tools/relay/manual.md tools/relay/.placed/
 bmo-pocket put tools/relay/.placed --placed --service agency --allow room.tools
+'''
+
+[[deploy.step]]
+id = "place-live-waits"
+phase = "before-flip"
+command = '''
+set -eu
+rm -rf tools/live_waits/.placed
+mkdir -p tools/live_waits/.placed
+cp bin/live-waits-tool tools/live_waits/tool.toml tools/live_waits/live_waits.json tools/live_waits/manual.md tools/live_waits/.placed/
+bmo-pocket put tools/live_waits/.placed --placed --service agency --allow room.tools
 '''
 
 [[deploy.step]]

@@ -2,7 +2,9 @@
 
 Agency keeps its rows in one PostgreSQL database, the store. The `store` crate opens it, binds and runs
 statements on it, reads the model registry out of it, makes its tables and gives a fresh store its
-seeds. The other crates and the server reach the store only through it.
+seeds. The server reaches the store only through it. The read-only connection is the `store-read` crate's,
+which `store` hands on and the agent host takes alone, since a work node builds it from agency's crates and
+none of another repository's.
 
 ## Its tables
 
@@ -105,7 +107,8 @@ seeds. The other crates and the server reach the store only through it.
   - the accounts' usage windows: `usage_windows`, one row a window of a slot — its `mode`, its
     `account` (empty on a provider that holds no logins of agency's) and its `name` together naming it,
     the fraction used, when it resets in epoch seconds or none, when it was seen, its length in minutes
-    or none and its limit's name or none (`docs/usage-windows.md`); and `usage_balances`, one row a
+    or none, its limit's name or none and when its fraction was last read (`figure_at`, none on a row from
+    before it was kept, which counts as when it was seen) (`docs/usage-windows.md`); and `usage_balances`, one row a
     slot's balance — its `mode` and `account` naming it, its `amount`, its `currency`, when it was
     seen, and the request allowance read with it, used, ceiling, left and what it covers, each none where its
     provider states none (`docs/usage-windows.md`, 「Balances」);
@@ -114,7 +117,7 @@ seeds. The other crates and the server reach the store only through it.
     logins, a model, and the effort, thinking, answer ceiling, advisor and subagent model there; empty where it holds none),
     whether it is switched on, the one queue it takes work of its own from (`place`, null for a seat of no place,
     which takes only the runs that name it) and whether it rests (`rest`, docs/role-agents.md, 「A seat at rest」),
-    whether it is used in projects (`project_use`, docs/role-agents.md, 「A seat copied into a place」), for a copy the
+    whether it is used in places (`place_use`, docs/role-agents.md, 「A seat copied into a place」), for a copy the
     settings its project holds as its own (`overrides`, a JSON list or null) and whether its source is gone (`ending`), whether it is a
     declaration rather than a seat (`declared`), filed then under the unit declaring it or none for the platform's,
     whether the people given an agent of it may change that agent (`editable`), the declaration a seat was given of
@@ -220,7 +223,8 @@ seeds. The other crates and the server reach the store only through it.
     session a supervisor of the agent scope holds in a room with a program of its own (`docs/supervisors.md`, 「A
     room with a program of its own」),
     `supervisor_settings` (`docs/supervisors.md`, 「Its settings」), `room_session_settings`, what a room keeps over
-    its supervisor's settings (`docs/supervisors.md`, 「A room's own settings」), and `supervisor_sleep`, one row a supervisor's
+    its supervisor's settings (`docs/supervisors.md`, 「A room's own settings」), `live_talk_settings_rooms`, the room
+    whose settings a room's live talk reads in place of its own, and `supervisor_sleep`, one row a supervisor's
     sleep — whether it sleeps, its own hour or none, the day it last slept for and when it last tried
     (`docs/sleep.md`, 「Its setting」);
     the window a room holds open for an agent is the room's owner's, and agency keeps none;
@@ -246,10 +250,12 @@ seeds. The other crates and the server reach the store only through it.
     `waiting`, `refused` or `withdrawn`), the answer it got, the sentence of why, when it was last told, and for a
     kept answer the moment the item last changed, from which its lapse is read;
   - what the store of extensions holds beside the tool host's catalogue: `catalogue_pieces`, one row an instruction
-    piece an installed content item left with an account — the item's key, whether it is that item's persona or its
-    system prompt, the text, the version it came with and when it was stood (`docs/person-nodes.md`, 「Shared
+    piece an installed content item left with an account — the item's key, whether it is that item's persona, its
+    system prompt or its voice, the text, the version it came with and when it was stood (`docs/person-nodes.md`, 「Shared
     apps」); `catalogue_owners`, one row a shared plugin — its relation object and the account that owns it
-    (`docs/account-isolation.md`, 「Relations」); `catalogue_github`, one row an item a company's store installed from a GitHub repository — its
+    (`docs/account-isolation.md`, 「Relations」); `supervisor_choices`, one row a persona or a voice chosen for a
+    supervisor — the account that chose it, the item and for a voice its name at the speech service
+    (`docs/supervisors.md`, 「A chosen persona and voice」); `catalogue_github`, one row an item a company's store installed from a GitHub repository — its
     catalogue id, where it came from, the ref and commit it is pinned to, who installed it, when the repository was
     last looked at, what stands there now and whether that makes an update wait (`docs/person-nodes.md`,
     「Installing from a repository」); and `catalogue_registry`, one row an item a company's store installed from an

@@ -401,7 +401,10 @@ pub async fn listing(
   reach: &mut Reach<'_>,
   account: Option<i64>,
 ) -> Result<PlatformItems, Refused> {
-  let tools = crate::lines::token::every_tool(ground).await.map_err(|why| unread(HOST_UNREAD, why))?;
+  let tools = crate::lines::token::every_tool(ground)
+    .await
+    .map_err(|why| unread(HOST_UNREAD, why))?
+    .tools;
   let extensions = builtins::extensions(ground).await.map_err(|why| unread(HOST_UNREAD, why))?;
   let Holders { users, supervisors } = users(ground, reach, account).await?;
   let trees = Trees::of(ground);
@@ -437,6 +440,15 @@ pub async fn listing(
     skills.add(PlatformItem {
       description: described(&folder),
       maker: Some("agency".to_owned()),
+      users: using(&users, |user| user.release_skills.contains(&name)),
+      ..item("skill", &name, "agency")
+    });
+  }
+
+  for (name, skill) in agent_plugin::offered(&trees) {
+    skills.add(PlatformItem {
+      description: described(&skill.folder),
+      maker: Some(skill.service),
       users: using(&users, |user| user.release_skills.contains(&name)),
       ..item("skill", &name, "agency")
     });

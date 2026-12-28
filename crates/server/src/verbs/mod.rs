@@ -17,6 +17,7 @@ pub mod job_done;
 pub mod job_guard;
 pub mod live_claude;
 pub mod models;
+pub mod named_people;
 pub mod node_pane;
 pub mod overtime;
 pub mod person_node;
@@ -33,6 +34,7 @@ pub mod run_stop;
 pub mod session_key;
 pub mod step_recall;
 pub mod supervisor_reset;
+pub mod talk_guard;
 pub mod tool_brief;
 pub mod work_node;
 pub mod work_node_hub;
@@ -118,41 +120,6 @@ impl From<crate::control::Refused> for VerbError {
   fn from(refused: crate::control::Refused) -> Self {
     Self::Refused(refused.error)
   }
-}
-
-/// A number written with `places` digits after the point, rounded on the number's exact value, a half
-/// going up and away from nought, where the formatter's own rounding takes a half to the even digit.
-pub fn fixed(value: f64, places: usize) -> String {
-  // A double's exact decimal expansion never runs past this many digits after the point.
-  let exact = format!("{:.1100}", value.abs());
-  let (whole, fraction) = exact.split_once('.').unwrap_or((&exact, ""));
-  let mut digits: Vec<u8> = format!("{whole}{}", &fraction[..places]).into_bytes();
-
-  if fraction.as_bytes()[places] >= b'5' {
-    let mut at = digits.len();
-
-    loop {
-      if at == 0 {
-        digits.insert(0, b'1');
-        break;
-      }
-
-      at -= 1;
-
-      if digits[at] == b'9' {
-        digits[at] = b'0';
-      } else {
-        digits[at] += 1;
-        break;
-      }
-    }
-  }
-
-  let digits = String::from_utf8(digits).unwrap_or_default();
-  let (whole, fraction) = digits.split_at(digits.len() - places);
-  let sign = if value < 0.0 { "-" } else { "" };
-
-  if places == 0 { format!("{sign}{whole}") } else { format!("{sign}{whole}.{fraction}") }
 }
 
 /// The home this process's environment names, or the sentence naming the variable it is missing.
@@ -259,7 +226,10 @@ pub async fn service(data_root: &Path) -> Result<Service, VerbError> {
   let config = Config::read(|name| std::env::var(name).ok())
     .map_err(VerbError::Refused)?
     .under_key(tool_call::account_service::identity_key(data_root).as_deref());
-  let service = Service::new(db, config);
+  let mut service = Service::new(db, config);
+
+  service.peers.machines = crate::peers::machines::of_machine(data_root);
+  service.peers.cards = harness_machine::card_master::Cards::of_machine(data_root);
 
   PUBLISHED
     .lock()
@@ -267,35 +237,6 @@ pub async fn service(data_root: &Path) -> Result<Service, VerbError> {
     .push(service.events.subscribe_wire(None));
 
   Ok(service)
-}
-
-/// The node service a node verb asks (docs/work-nodes.md, 「The workplace on a node」): the one this process's
-/// environment names, else the one the data root's `env/agency.env` names, the file the links' units run on, so a
-/// verb run from a shell reaches the node service those units reach. None is asked where neither names one.
-pub fn node_service(
-  data_root: &Path,
-  service: &Service,
-) -> std::sync::Arc<dyn crate::peers::node::NodeService> {
-  let address = &crate::peers::node::ADDRESS;
-
-  if std::env::var(address.url).is_ok_and(|url| !url.trim().is_empty()) {
-    return service.peers.node.clone();
-  }
-
-  match crate::peers::PeerAddress::read(address, |name| deployment_setting(data_root, name)) {
-    Ok(named) => {
-      let key = tool_call::account_service::identity_key(data_root);
-
-      crate::peers::node::client(named.map(|named| match &key {
-        Some(key) => named.under_key(key),
-        None => named,
-      }))
-    }
-    Err(why) => {
-      eprintln!("agency: the node service's address in env/agency.env did not read: {why}");
-      service.peers.node.clone()
-    }
-  }
 }
 
 /// Every event this verb's process published told to the running server, which publishes each on its own

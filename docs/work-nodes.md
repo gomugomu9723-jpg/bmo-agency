@@ -49,7 +49,7 @@ side of a remote agent, the rotation, and what a dropped node does.
      against its own C library, so it builds nothing: the deploy tree's own three binaries are copied into its
      workplace, each put in place as a built one is, and no Rust toolchain is installed there for them
      (`docs/account-isolation.md`, 「Standing it up」). They are built in a workspace of their own under `<root>/build`, the crates they are
-     made of (the agent host, the store beneath it, the pane head and the node link) each at the path it
+     made of (the agent host, the store's read-only connection beneath it, the pane head and the node link) each at the path it
      holds in the repository, with the node link's node build manifest and the repository's lockfile,
      so a node builds those crates alone and nothing of the server's; the manifest's members, package
      fields and dependencies are the repository workspace's own, which a test holds it to. The testbed binary a
@@ -142,7 +142,7 @@ side of a remote agent, the rotation, and what a dropped node does.
   the repositories move — and stops for a workplace no longer ready. Agency's server keeps the links; a
   process standing on a copy of the data root keeps none. The node's SSH login is asked of the node
   service, which keeps the nodes (`docs/api.md`, 「The node service」), a person's PC, which has none, is
-  reached through the hub the service names for it (`docs/person-nodes.md`, 「The link over jake」), and an
+  reached through the hub the service names for it (`docs/person-nodes.md`, 「The link over the hub」), and an
   account's isolation node, on this machine, by the far end started in its sandbox (`docs/account-isolation.md`,
   「The link」).
 - **Its spec is the server's:** a link record of the node's under the data root, written whole
@@ -238,7 +238,7 @@ side of a remote agent, the rotation, and what a dropped node does.
   its port on the node's loopback joined to the gateway's port here, the same number at both ends, so the
   address the launch names reads the same on the node. Each transport carries it its own way: an SSH
   forward, a port a PC's far end listens on and dials home as it dials the tool host's
-  (`docs/person-nodes.md`, 「The link over jake」), and on an isolation node the network rule leaving the
+  (`docs/person-nodes.md`, 「The link over the hub」), and on an isolation node the network rule leaving the
   gateway's port on this machine's loopback open beside the tool host's (`docs/account-isolation.md`). A
   gateway whose address is not on this machine's loopback is reached from the node as it stands, and the
   link carries nothing for it.
@@ -372,8 +372,13 @@ side of a remote agent, the rotation, and what a dropped node does.
 - **The program keeps working:** it stands in the node's herdr session, which no connection holds.
 - **A send waits for the link** however long the node's herdr does not answer, as a send here waits
   for a silent herdr; the mirror catches the transcript up when the link is back, and the send reads on
-  from where it stood. It ends on the link's answer — its own end, its pane gone — or on a stop.
-- **What the program says through the home bridge while the link is down is lost.** Its hooks and its status
+  from where it stood. It ends on the link's answer — its own end, its pane gone — or on a stop; a role
+  session's send that shows no progress meanwhile is ended as stalled (`docs/agent-control.md`, 「A send no job
+  holds that stands still is ended」).
+- **A call through the home bridge waits two minutes for a bridge that takes no connection,** as while agency
+  restarts, the status line's aside, which waits for none. What the program says while the link stays down longer,
+  and a call the link drops under way, is lost: a lost hook ends 1, so the program goes on, but for the hooks that
+  guard a tool, which end 2 and refuse it. Its hooks and its status
   line are calls the bridge runs here, not files the mirror carries, and nothing sends a lost call again. So the send's end is read from its transcript, which the mirror catches up, never from a hook alone, and the status
   line's reading after the send is waited for within its bound only (`docs/agent-control.md`, 「What a resident send reads」): a send whose program ended it while its node's link was being made again ends answered, with
   no price.
@@ -400,7 +405,7 @@ side of a remote agent, the rotation, and what a dropped node does.
   three places it waits before its words go in.
 - **A program on a node whose far end could not listen on a port it reaches home through is not waited on
   either.** Such a program can never reach the tool host, the gateway or the bridge, so while the link's state
-  names a port its far end could not listen on (`docs/person-nodes.md`, 「The link over jake」), the send's
+  names a port its far end could not listen on (`docs/person-nodes.md`, 「The link over the hub」), the send's
   `waiting` names it at once, `node-program` with the node and the port, and once that has held for half a minute
   the program is ended and the send ends `unsubmitted` with the same reason, as it ends past the bound above. The
   half minute is the resident send's policy.
@@ -422,7 +427,7 @@ side of a remote agent, the rotation, and what a dropped node does.
   whose state changed, moves the block back to the bottom and closes the workspace of a node that is
   gone, and publishes `nodes-moved` where the list's shape moved since the reading before.
 - The workspace's pane runs the deploy tree's node-pane command, which shows the node as the node
-  service lists it and keeps it current: its state, and its kind, `ssh` or `jake` for a node reached
+  service lists it and keeps it current: its state, and its kind, `ssh` or `hub` for a node reached
   through a hub. The pane starts in the data root, as every pane agency stands does (`docs/agent-control.md`,
   「Where a pane stands」). The pane is handed the node service's address and token as the server holds them, beside
   the variables every pane is given, since it reads the list itself. A deployment retires the verb: once the

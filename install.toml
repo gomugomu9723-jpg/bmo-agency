@@ -133,9 +133,6 @@ BMO_GATE_URL=http://127.0.0.1:{{port.gate.server}}
 BMO_GATE_TOKEN_FILE={{data_root}}/env/gate.token
 BMO_RECEIVER_URL=http://127.0.0.1:{{port.receiver.server}}
 BMO_RECEIVER_TOKEN_FILE={{data_root}}/env/receiver.token
-BMO_ARTIFACT_URL=http://127.0.0.1:{{port.artifact.server}}
-BMO_ARTIFACT_TOKEN_FILE={{data_root}}/env/artifact.token
-BMO_EXPLORER_PLUGIN={{prefix}}/bmo-explorer/deploy/bin/bmo-explorer
 BMO_CONSOLE_ADDRESS={{input.web.public-address}}
 '''
 
@@ -235,8 +232,8 @@ settings="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/env/agency.env"
 [ -x "$hub" ] || exit 0
 written="$(mktemp)"
 trap 'rm -f "$written"' EXIT
-grep -v '^AGENCY_JAKE_HUB=' "$settings" > "$written" || true
-printf 'AGENCY_JAKE_HUB=%s\n' "$hub" >> "$written"
+grep -v '^AGENCY_MACHINE_HUB=' "$settings" > "$written" || true
+printf 'AGENCY_MACHINE_HUB=%s\n' "$hub" >> "$written"
 # Written back in place, so the file keeps the mode it was made with: it holds the service's own tokens.
 cat "$written" > "$settings"
 systemctl --user restart bmo-agency.service
@@ -246,7 +243,7 @@ set -eu
 hub="$BMO_INSTALL_PREFIX/jake-hub/deploy/bin/jake-hub"
 [ -x "$hub" ] || exit 0
 settings="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/env/agency.env"
-sed -n 's/^AGENCY_JAKE_HUB=//p' "$settings" | tail -n 1 | grep -qx "$hub"
+sed -n 's/^AGENCY_MACHINE_HUB=//p' "$settings" | tail -n 1 | grep -qx "$hub"
 '''
 
 [[verify]]

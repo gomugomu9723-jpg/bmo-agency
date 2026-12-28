@@ -78,6 +78,19 @@ fn pocket(ground: &Ground, issuer: String) -> Pocket {
   }
 }
 
+/// What the placed tools say the run line of this name takes, asked as the issuer.
+pub async fn line_part(ground: &Ground, line: &str) -> Result<bmo_pocket_client::Line, String> {
+  let socket = host_socket(ground);
+  let Some(token) = issuer_token(ground) else {
+    return Err(format!("mcp-host at {}: the issuer token is not there", socket.display()));
+  };
+
+  pocket(ground, token)
+    .line(line)
+    .await
+    .map_err(|why| format!("mcp-host at {}: {why}", socket.display()))
+}
+
 /// What a namespace's owner says of it beside its tools, as the tool host keeps it, or none where it says
 /// nothing or the host does not answer.
 pub async fn facts(ground: &Ground, namespace: &str) -> Option<Value> {
@@ -165,16 +178,18 @@ pub async fn operates_now(ground: &Ground, holder: &str, capability: &str) -> Re
     checkout: None,
   };
 
+  let lines = super::plugged::current(ground).await;
+
   if !acting_for(&ground.db, &ground.roots.data, caller, Some(&crate::relations::of(ground)))
     .await?
-    .capabilities()
+    .capabilities(&lines)
     .iter()
     .any(|held| held == capability)
   {
     return Ok(false);
   }
 
-  let limits = crate::supervisor_limits::Limits::of(&ground.db, holder).await?;
+  let limits = crate::supervisor_limits::Limits::of(ground, holder).await?;
 
   Ok(!limits.narrowed(vec![capability.to_owned()]).is_empty())
 }
@@ -242,9 +257,11 @@ async fn capabilities(
     None if supervisor => ROLES.supervisor.clone(),
     None => vec![],
   };
+  let lines = super::plugged::current(ground).await;
+  let line_capabilities = lines.capabilities(line);
   // The capabilities that operate the platform, and the namespaces their entries stand under, on a line that hands
   // its runs tools, where the supervisor is the administrator's.
-  let (operating, operating_namespaces) = match supervisor && !RUN_LINES.capabilities(line).is_empty() {
+  let (operating, operating_namespaces) = match supervisor && !line_capabilities.is_empty() {
     true => {
       let caller = Caller {
         agent: &named,
@@ -254,27 +271,27 @@ async fn capabilities(
       let relations = crate::relations::of(ground);
       let acting = acting_for(&ground.db, &ground.roots.data, caller, Some(&relations)).await?;
 
-      (acting.capabilities(), acting.namespaces())
+      (acting.capabilities(&lines), acting.namespaces())
     }
     false => (vec![], vec![]),
   };
   let mut held: Vec<String> = Vec::new();
 
-  for capability in RUN_LINES.capabilities(line).iter().chain(&bundles).chain(&operating) {
+  for capability in line_capabilities.iter().chain(&bundles).chain(&operating) {
     if !held.contains(capability) {
       held.push(capability.clone());
     }
   }
 
-  let mut namespaces: Vec<String> = RUN_LINES.namespaces(line).to_vec();
-  let mut shown: Vec<String> = RUN_LINES.shown(line).to_vec();
+  let mut namespaces = lines.namespaces(line);
+  let mut shown = lines.shown(line);
 
   // A supervisor's settings close what its brain switch and its tool limit close (docs/supervisors.md, 「Its
   // settings」), and its record holds the capabilities of the tool host's entries carrying its servers' work: those
   // standing in for the servers its configuration leaves out where the program stands on a node, and those standing
   // beside the servers it keeps where the tool host carries work they do not.
   if supervisor {
-    let limits = crate::supervisor_limits::Limits::of(&ground.db, &named).await?;
+    let limits = crate::supervisor_limits::Limits::of(ground, &named).await?;
 
     held = limits.narrowed(held);
 
@@ -316,30 +333,49 @@ pub(crate) async fn supervisor_reach(
   Ok((reach.capabilities, reach.namespaces))
 }
 
+/// What the tool host serves: every entry, and by full name those whose facts list them under `beyond_room`, as
+/// reaching past a room.
+pub(crate) struct Served {
+  pub tools: Vec<Tool>,
+  pub beyond_room: BTreeSet<String>,
+}
+
 /// Every entry the tool host serves, or why they were not read.
-pub(crate) async fn every_tool(ground: &Ground) -> Result<Vec<Tool>, String> {
+pub(crate) async fn every_tool(ground: &Ground) -> Result<Served, String> {
   let token = issuer_token(ground).ok_or("the tool host's issuer token is not there")?;
   let host = pocket(ground, token);
   let said = |why: Failure| format!("the tool host's entries were not read: {why}");
-  let mut found = Vec::new();
+  let mut served = Served {
+    tools: Vec::new(),
+    beyond_room: BTreeSet::new(),
+  };
 
   for namespace in host.every_namespace(None).await.map_err(said)? {
-    found.extend(host.every_tool(&namespace.name, None).await.map_err(said)?);
+    let listed = namespace.facts.get("beyond_room").and_then(Value::as_array).into_iter().flatten();
+
+    served.beyond_room.extend(
+      listed
+        .filter_map(|item| item["name"].as_str())
+        .map(|name| format!("{}/{name}", namespace.name)),
+    );
+    served.tools.extend(host.every_tool(&namespace.name, None).await.map_err(said)?);
   }
 
-  Ok(found)
+  Ok(served)
 }
 
 // The entries a record of a supervisor of one room reaches, by full name: every entry the tool host serves but
-// those no such supervisor reaches, and those of the MCP servers attached to it, which the issuer's listing does
-// not hold. None is issued where either cannot be read.
+// those no such supervisor reaches, by the policy's list or by their own facts, and those of the MCP servers
+// attached to it, which the issuer's listing does not hold. None is issued where either cannot be read.
 async fn room_entries(ground: &Ground, supervisor: &str) -> Result<BTreeSet<String>, Refusal> {
   let unread = |why: String| fault(format!("No record was issued for {supervisor}: {why}"));
-  let tools = every_tool(ground).await.map_err(unread)?;
-  let mut entries: BTreeSet<String> = tools
-    .into_iter()
+  let served = every_tool(ground).await.map_err(unread)?;
+  let reached = |entry: &str| !SUPERVISORS.bound.withholds(entry) && !served.beyond_room.contains(entry);
+  let mut entries: BTreeSet<String> = served
+    .tools
+    .iter()
     .map(|tool| format!("{}/{}", tool.namespace, tool.name))
-    .filter(|entry| !SUPERVISORS.bound.withholds(entry))
+    .filter(|entry| reached(entry))
     .collect();
   let holder = crate::attachments::Holder::supervisor(supervisor);
   let attached = crate::attachments::attached_to(&ground.db, &holder)
@@ -361,7 +397,7 @@ async fn room_entries(ground: &Ground, supervisor: &str) -> Result<BTreeSet<Stri
         .filter(|tool| tool["name"] == server.as_str())
         .flat_map(|tool| tool["entries"].as_array().into_iter().flatten())
         .filter_map(|entry| entry["name"].as_str())
-        .filter(|entry| !SUPERVISORS.bound.withholds(entry))
+        .filter(|entry| reached(entry))
         .map(str::to_owned),
     );
   }

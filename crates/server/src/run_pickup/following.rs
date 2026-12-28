@@ -61,6 +61,8 @@ pub(super) struct Following {
   place: Option<PathBuf>,
   place_fed: usize,
   said: Said,
+  // The windows of a send on a token account, kept as it is followed.
+  pub(super) readings: TokenReadings,
 }
 
 impl Following {
@@ -92,6 +94,7 @@ impl Following {
       place: None,
       place_fed: 0,
       said: Said::Nothing,
+      readings: TokenReadings::taken_up(place.path.clone(), flight.started_at),
     };
 
     following.arm(ground, flight, place, pane).await;
@@ -341,7 +344,7 @@ impl Following {
 
       // What the send has written so far answers the output read under its own run.
       if let Some(tail) = &self.tail {
-        shown(ground, flight, answer_since(tail.lines(), self.begins));
+        shown(ground, flight, written_since(tail.lines(), self.begins));
       }
 
       return;

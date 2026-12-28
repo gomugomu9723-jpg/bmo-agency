@@ -1,7 +1,7 @@
 //! A person's PC reached through its hub for the workplace's setup (docs/person-nodes.md, 「The workplace on a
 //! PC」), against a hub standing in on the loopback: its commands run here in a scratch home, where the user
 //! manager's `systemd-run` and `systemctl` are stand-ins that run a step at once. The stand-in judges what each
-//! request presents as jake's hub does (jake's `docs/architecture.md`, 「Configuration and secrets」): the control
+//! request presents as the hub does: the control
 //! token reaches every agent, a credential scoped to named agents reaches those alone, and a request naming an agent
 //! outside its reach is refused 403 `agent-out-of-reach`.
 
@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agency_server::peers::Asking;
-use agency_server::peers::node::{HubReach, NodeKind, NodeRow, NodeService};
+use agency_server::peers::machines::{HubReach, Machines, NodeKind, NodeRow};
 use agency_server::verbs::work_node::{WorkNodeVerb, work_node_on};
-use agency_server::verbs::work_node_hub::{HubDoor, HubHands, wsl_said};
+use agency_server::verbs::work_node_hub::{HubDoor, HubHands, NO_VARIABLES, wsl_said};
 use agency_server::verbs::work_node_setup::{FarEnd, SetupHands, SetupShell};
 use axum::Router;
 use axum::body::Bytes;
@@ -22,6 +22,7 @@ use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hmac::{Hmac, Mac};
+use node_link::spec::HubVariables;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -47,7 +48,7 @@ struct Hub {
   presented: Arc<Mutex<Vec<String>>>,
 }
 
-// A credential scoped to the names joined by commas, made with the hub's control key as jake makes it.
+// A credential scoped to the names joined by commas, made with the hub's control key as the hub makes it.
 fn scoped(names: &str) -> String {
   let mut mac = Hmac::<Sha256>::new_from_slice(CONTROL_KEY.as_bytes()).unwrap();
 
@@ -209,8 +210,7 @@ struct Stood {
   _scratch: tempfile::TempDir,
 }
 
-const SETTINGS: &str =
-  "JAKE_HUB_PORT=8790\nJAKE_CONTROL_TOKEN=stand-in-token\nJAKE_CONTROL_KEY=stand-in-control-key\n";
+const SETTINGS: &str = "STAND_IN_TOKEN=stand-in-token\nSTAND_IN_KEY=stand-in-control-key\n";
 
 async fn stand_hub() -> Stood {
   stand_hub_with(SETTINGS).await
@@ -258,6 +258,12 @@ async fn stand_hub_with(settings: &str) -> Stood {
       address,
       token_file: token_file.to_string_lossy().into_owned(),
       agent: AGENT.into(),
+      variables: Some(HubVariables {
+        key: "STAND_IN_KEY".into(),
+        credential: "STAND_IN_CREDENTIAL".into(),
+        port: "STAND_IN_PORT".into(),
+        stream_ports: "STAND_IN_STREAM_PORTS".into(),
+      }),
     },
     home,
     commands,
@@ -308,7 +314,7 @@ async fn an_absent_agent_is_refused_and_what_an_attached_one_does_not_offer_is_s
   assert_eq!(
     door(&stood).await.wanting(&ports),
     [
-      "jake: the agent pc does not offer port 47202 for herdr to stream to; its JAKE_STREAM_PORTS must list it"
+      "hub: the agent pc does not offer port 47202 for herdr to stream to; its STAND_IN_STREAM_PORTS must list it"
     ]
   );
 }
@@ -404,10 +410,23 @@ async fn a_node_is_reached_with_a_credential_scoped_to_its_agent_which_the_hub_r
 // "a hub whose settings hold no control key is not reached, and the control token is never sent in its place"
 #[tokio::test]
 async fn a_hub_whose_settings_hold_no_control_key_is_not_reached() {
-  let stood = stand_hub_with("JAKE_CONTROL_TOKEN=stand-in-token\n").await;
+  let stood = stand_hub_with("STAND_IN_TOKEN=stand-in-token\n").await;
   let refused = HubDoor::open(&stood.reach, Path::new("/")).await.err().unwrap();
 
-  assert!(refused.contains("holds no JAKE_CONTROL_KEY"), "{refused}");
+  assert!(refused.contains("holds no STAND_IN_KEY"), "{refused}");
+  assert!(stood.presented.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_hub_node_whose_variables_the_service_does_not_name_is_not_reached() {
+  let stood = stand_hub().await;
+  let unnamed = HubReach {
+    variables: None,
+    ..stood.reach.clone()
+  };
+  let refused = HubDoor::open(&unnamed, Path::new("/")).await.err().unwrap();
+
+  assert_eq!(refused, NO_VARIABLES);
   assert!(stood.presented.lock().unwrap().is_empty());
 }
 
@@ -422,10 +441,17 @@ fn a_file_s_place_on_a_windows_agent_is_the_folder_s_windows_view_and_its_name()
   assert_eq!(windows_view("C:\\folder\\", "a"), "C:\\folder\\a");
 }
 
-/// The node service standing in: one hub node, reached as the hub stand-in is.
-struct OneHubNode(HubReach);
+/// A service of machines standing in under the name given, none for an unfilled slot: one hub node, reached as
+/// the hub stand-in is.
+struct OneHubNode(HubReach, Option<&'static str>);
 
-impl NodeService for OneHubNode {
+impl Machines for OneHubNode {
+  fn service(&self) -> Asking<'_, Option<String>> {
+    let name = self.1.map(str::to_owned);
+
+    Box::pin(async move { Ok(name) })
+  }
+
   fn link_up<'a>(&'a self, _node: &'a str) -> Asking<'a, bool> {
     Box::pin(async { Ok(true) })
   }
@@ -435,7 +461,7 @@ impl NodeService for OneHubNode {
       Ok(vec![NodeRow {
         node: "desk".into(),
         label: None,
-        kind: NodeKind::Jake,
+        kind: NodeKind::Hub,
         state: "ready".into(),
         detail: None,
       }])
@@ -455,7 +481,7 @@ impl NodeService for OneHubNode {
 
 // The workplace's check of the node `desk`, as far as its refusal.
 async fn checked(scratch: &Scratch, data: &Path, stood: &Stood) -> String {
-  let nodes = OneHubNode(stood.reach.clone());
+  let nodes = OneHubNode(stood.reach.clone(), Some("fleet"));
   let verb = Some(WorkNodeVerb::Check {
     node: "desk".into(),
   });
@@ -474,14 +500,15 @@ async fn a_hub_door_is_refused_where_agency_holds_no_editor_on_the_node_and_the_
   let account = Stub::new().await;
 
   account.name_to(data.path());
-  account.allow("agency", "editor", "node/node:other");
+  account.allow("agency", "editor", "fleet/node:other");
+  account.allow("agency", "editor", "node/node:*");
 
   assert_eq!(
     checked(&scratch, data.path(), &stood).await,
-    "desk: agency holds no editor on node/node:desk"
+    "desk: agency holds no editor on fleet/node:desk"
   );
 
-  account.allow("agency", "editor", "node/node:*");
+  account.allow("agency", "editor", "fleet/node:*");
   account.answering(false);
 
   let unanswered = checked(&scratch, data.path(), &stood).await;
@@ -494,6 +521,29 @@ async fn a_hub_door_is_refused_where_agency_holds_no_editor_on_the_node_and_the_
 }
 
 #[tokio::test]
+async fn a_hub_door_is_refused_where_no_service_keeps_the_machines() {
+  let scratch = Scratch::new().await;
+  let data = tempfile::tempdir().unwrap();
+  let stood = stand_hub().await;
+  let account = Stub::new().await;
+
+  account.name_to(data.path());
+  account.allow("agency", "editor", "fleet/node:*");
+
+  let nodes = OneHubNode(stood.reach.clone(), None);
+  let verb = Some(WorkNodeVerb::Check {
+    node: "desk".into(),
+  });
+  let refused = work_node_on(scratch.db(), &nodes, data.path(), verb)
+    .await
+    .expect_err("no service keeps the machines")
+    .to_string();
+
+  assert!(refused.contains("no service keeps the machines"), "{refused}");
+  assert!(stood.presented.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_hub_door_opens_where_agency_holds_editor_on_the_node() {
   let scratch = Scratch::new().await;
   let data = tempfile::tempdir().unwrap();
@@ -501,7 +551,7 @@ async fn a_hub_door_opens_where_agency_holds_editor_on_the_node() {
   let account = Stub::new().await;
 
   account.name_to(data.path());
-  account.allow("agency", "editor", "node/node:*");
+  account.allow("agency", "editor", "fleet/node:*");
 
   // Past the door the check ends at the workplace no one set up.
   assert_eq!(checked(&scratch, data.path(), &stood).await, "desk has no workplace; set it up first");

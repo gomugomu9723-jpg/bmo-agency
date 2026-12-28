@@ -184,7 +184,7 @@ pub enum SpannedAnswerOpened {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunWaiting {
-  /// What it waits for: `card`, a card the arbiter's master has not yet granted, `node-program`, a program on
+  /// What it waits for: `card`, a card the card master has not yet granted, `node-program`, a program on
   /// a node that has stood past its notice without taking the send, or `node-link`, a person's node whose link is
   /// not heard.
   #[serde(rename = "for")]
@@ -587,6 +587,9 @@ pub struct SessionStart {
   pub scope: Value,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub room_id: Option<i64>,
+  /// The room whose settings a live talk reads in place of its own room's; a talk's start without it reads its own.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub settings_room_id: Option<i64>,
   /// The runner line a thrown-away session goes out on with the instructions its caller hands in whole.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub line: Option<String>,
@@ -625,7 +628,7 @@ pub struct SessionStart {
   /// The capabilities the session's record keeps, of those its line and its agent's role give.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tools_allowed: Option<Vec<String>>,
-  /// A granted demand of the caller's own on the arbiter's master, which each send of a thrown-away session
+  /// A granted demand of the caller's own on the card master, which each send of a thrown-away session
   /// on a registration naming a card service stands on, with no other asked.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub demand_id: Option<i64>,

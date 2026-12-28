@@ -8,18 +8,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use agent_session::{Apart, SessionId};
-use cache_siren::Keeping;
 use harness_providers::Machine;
 use herdr::Herdr;
 use policy::fill_marks;
 use policy::place_words::PLACE_WORDS;
 use sea_orm::{DatabaseConnection, QueryResult};
 use store::{all, one};
+use usage_windows::Keeping;
 
 use super::home::{HEAD_MARK, HEAD_STOPPED, Home, Launch};
 use crate::config::Config;
 use crate::events::Bus;
 use crate::hooks::Hooks;
+use crate::lines::place::Place;
 use crate::peers::Peers;
 use crate::readiness::Readiness;
 use crate::usage_windows::LoginRenewals;
@@ -45,13 +46,8 @@ pub const VERBS_BINARY: &str = "bmo-agency";
 
 /// The tokens of agency's own deployment a program it starts is handed as the file each stands in, never by
 /// value (docs/agent-control.md, 「A token is handed as the file it stands in」).
-pub const HANDED_AS_FILES: [&str; 5] = [
-  "AGENCY_CONTROL_TOKEN",
-  "AGENCY_BRAIN_TOKEN",
-  "AGENCY_NODE_TOKEN",
-  "BMO_JOB_TOKEN",
-  "BMO_JOB_CHAT_TOKEN",
-];
+pub const HANDED_AS_FILES: [&str; 4] =
+  ["AGENCY_CONTROL_TOKEN", "AGENCY_BRAIN_TOKEN", "BMO_JOB_TOKEN", "BMO_JOB_CHAT_TOKEN"];
 
 /// The variable naming the file a token stands in.
 pub fn file_variable(name: &str) -> String {
@@ -298,6 +294,8 @@ pub struct Ground {
   pub send_keys: Arc<crate::send_keys::SendKeys>,
   /// Whether the server drains on its stop (docs/sessions.md, 「A restart hands the session over」).
   pub drain: crate::drain::Drain,
+  /// What the run lines take of the placed tools, as the tool host last answered.
+  pub plugged: Arc<crate::lines::plugged::Plugged>,
   /// The session contract the server carries over these places, once it stands: a job whose picked-up send
   /// ended on its road unable to serve goes on through it (docs/sessions.md, 「A restart hands the session
   /// over」).
@@ -366,6 +364,7 @@ impl Ground {
       outputs: Arc::default(),
       send_keys: Arc::default(),
       drain: crate::drain::Drain::default(),
+      plugged: Arc::default(),
       sessions: crate::herdr_backend::SessionsStand::default(),
       road_wait: None,
       status_after: None,
@@ -634,8 +633,7 @@ impl Ground {
     };
     let Some(node) = node.map(str::to_owned) else { return Ok(Some(home)) };
 
-    home.herdr = Herdr::there(self.roots.data.join("nodes").join(&node).join("herdr.sock"))
-      .within(node_herdr_ceiling());
+    home.herdr = self.node_herdr(&node);
 
     let workplace = one(
       &self.db,
@@ -674,6 +672,21 @@ impl Ground {
     };
 
     Ok(Some(home))
+  }
+
+  fn node_herdr(&self, node: &str) -> Herdr {
+    Herdr::there(self.roots.data.join("nodes").join(node).join("herdr.sock")).within(node_herdr_ceiling())
+  }
+
+  /// The herdr a place's panes stand in: its node's for a place on a node, else this machine's; none where this
+  /// machine names no herdr.
+  pub fn herdr_at(&self, place: &Place) -> Option<Herdr> {
+    let own = self.herdr.as_ref()?;
+
+    Some(match place.node() {
+      Some(node) => self.node_herdr(&node),
+      None => own.clone(),
+    })
   }
 
   /// Whether what stands on a node can stand now: anything of this machine's, and on a node, once the node's

@@ -4,6 +4,7 @@
 //! platform's harness opening, with the standing rules after it — the MCP configuration, the settings, the
 //! plugin and the co-worker definitions it is handed.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -18,6 +19,7 @@ use crate::Refusal;
 use crate::control::claude_accounts::Account;
 use crate::control::harness::{levels, named};
 use crate::control::registry;
+use crate::lines::plugged::Lines;
 use crate::places::Ground;
 use crate::text::listed;
 use store::one;
@@ -141,12 +143,20 @@ fn change_rules_of<'a>(trees: &Trees, role: Option<&'a str>) -> (PathBuf, Option
     )
 }
 
-/// The report trailer every job is held to, the worker plugin's skills and the plain-writing rulebook filled in
-/// as the deployment shows them (docs/launch-lines.md): `shown` is the code root by the deployment's link, the
-/// documents being read out of `trees`.
+/// The report trailer every job is held to, the folders of the worker plugin's skills and of those the services
+/// offer and the plain-writing rulebook filled in as the deployments show them (docs/launch-lines.md): `shown` is
+/// the code root by the deployment's link, the documents being read out of `trees`.
 pub fn job_trailer(trees: &Trees, shown: &Trees) -> Result<String, Refusal> {
   let documents = trees.agent_dir(LINE);
-  let skills = shown.agent_dir(LINE).join("plugin").join("skills").to_string_lossy().into_owned();
+  let offered = super::plugged::skill_folders(&trees.data)
+    .into_iter()
+    .map(|offer| offer.folder)
+    .filter(|folder| folder.is_dir());
+  let skills = std::iter::once(shown.agent_dir(LINE).join("plugin").join("skills"))
+    .chain(offered)
+    .map(|folder| format!("`{}`", folder.display()))
+    .collect::<Vec<_>>()
+    .join(", ");
   let plain = shown.rulebook_path("plain-writing").to_string_lossy().into_owned();
 
   Ok(super::render(
@@ -453,11 +463,19 @@ pub fn harnessed_system_prompt(
   system_prompt_file(trees, &format!("worker-system-harness-{}", &digest[..12]), &text)
 }
 
-/// The worker line's MCP configuration, on the tool host — the web namespace and the worker's own — written
-/// where the line reads it. A hosted tool those namespaces do not show is reached with `bmo use`.
-pub fn mcp_config(ground: &Ground, trees: &Trees) -> Result<PathBuf, Refusal> {
+/// The worker line's MCP configuration, on the tool host — each namespace holding an entry the line shows by name
+/// — written where the line reads it. A hosted tool those namespaces do not show is reached with `bmo use`.
+pub fn mcp_config(ground: &Ground, trees: &Trees, lines: &Lines) -> Result<PathBuf, Refusal> {
+  let shown = lines.shown("worker");
+  let namespaces: BTreeSet<&str> = shown
+    .iter()
+    .filter_map(|entry| entry.split_once('/'))
+    .map(|(namespace, _)| namespace)
+    .collect();
+  let namespaces: Vec<&str> = namespaces.into_iter().collect();
+
   super::runner::handed_config(trees.agents.join("worker.mcp.json"), || {
-    Ok(super::runner::line_servers(ground, &["web", "worker"]))
+    Ok(super::runner::line_servers(ground, &namespaces))
   })
 }
 
@@ -646,7 +664,8 @@ async fn run_on_line(
   // A role that places a plugin of its own carries its own bundle; every other run carries the
   // general worker's. A run whose agent names skills carries those alone, else the ones its owner lays over its
   // role, else the ones its role names, each in a plugin of the list's own (docs/role-agents.md, 「What a run
-  // reads off its agent」).
+  // reads off its agent」). Where no list names them, the skills services offer to the plugin's bundle join it in
+  // a plugin of the bundle's own.
   let role_plugin = role_plugin(trees, role);
   let held_role = match role {
     Some(role) => crate::agent_roles::named(&ground.db, role)
@@ -690,10 +709,20 @@ async fn run_on_line(
       trees,
       &role_plugin,
       Whose::Agent(own),
-      &super::agent_plugin::held_in(&role_plugin),
+      &super::agent_plugin::bundle_skills(trees, &role_plugin),
       &attached,
     )?,
-    (None, None, None) => role_plugin,
+    (None, None, None) => {
+      let handed = super::agent_plugin::bundle_skills(trees, &role_plugin);
+
+      if handed == super::agent_plugin::held_in(&role_plugin) {
+        role_plugin
+      } else {
+        let whose = Whose::Bundle(super::agent_plugin::bundle_of(&role_plugin));
+
+        super::agent_plugin::placed(trees, &role_plugin, whose, &handed, &[])?
+      }
+    }
   };
   let reasoning = match worker {
     Some(worker) => Some(reasoning_of(ground, worker).await?),
@@ -715,7 +744,7 @@ async fn run_on_line(
     system_prompt,
     harnessed,
     rules,
-    mcp_config: mcp_config(ground, trees)?,
+    mcp_config: mcp_config(ground, trees, &*super::plugged::current(ground).await)?,
     settings: worker_dir.join("settings.json"),
     plugin_dir,
     tools_denied: seat_denied(ground, super::claude::line_denied(LINE), model).await,

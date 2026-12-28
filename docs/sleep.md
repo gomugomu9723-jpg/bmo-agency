@@ -14,6 +14,9 @@ Agency's clock is what starts a sleep, and agency writes its summary and tells t
 - **At most one try an hour.** A sleep that could not go out, or did not answer, is tried again in the next hour of
   the window and no sooner; a window that ends with no sleep leaves that day unslept, and the next day's window
   tries again.
+- **A last try a restart cut is made once more.** A try is marked in the store while it is under way. Where a mark
+  still stands once its window has passed, the day is unslept and no pass is at work for the supervisor, the try is
+  made again, in a later hour than the cut one: one send, with no wait for the tending.
 - **Only while the cards are free.** The nodes' cards are their owner's first (the arbiter's claims): a sleep goes
   out only while no card of any node stands under a claim, as the arbiter's master pictures them, and a claim
   standing puts the sleep off to the next hour. A deployment naming no arbiter has no claims, and its sleeps are
@@ -21,15 +24,15 @@ Agency's clock is what starts a sleep, and agency writes its summary and tells t
 - **Only where there is something to sleep on.** A supervisor with no brain does not sleep. One whose brain holds
   no unconsolidated episode and no row written since its last sleep — the moment of the newest summary its brain
   holds — is counted as having slept that day, and no run goes out, unless its last sleep ended with something left.
-- **The clock** is a pass of agency's own, every `tick_seconds`, that sleeps the supervisors due one after another
-  the longest unslept first, and never runs beside itself. One whose window those before it used up sends nothing,
-  which is a failed try.
+- **The clock** is a pass of agency's own, every `tick_seconds`, that sleeps every supervisor due side by side. A
+  pass does not wait for the one before it, and leaves alone a supervisor another pass is still at work for.
 
 ## The tending first
 
 - **Asked and waited for.** Once the cards are free and the supervisor has a brain, agency starts a tending
-  (`POST /brains/{brainId}/tending`) and reads it every `tending_poll_seconds` until it ends or the sleep's window
-  does; one cut off by a restart of the brain is asked for again. The tending reads with the brain's own model, so
+  (`POST /brains/{brainId}/tending`) and reads it every `tending_poll_seconds` until it ends, the sleep's window
+  does or `tending_wait_minutes` have passed; the run then goes out while the tending goes on in the brain. One cut
+  off by a restart of the brain is asked for again while it is waited for. The tending reads with the brain's own model, so
   it runs on a night the supervisor's logins are spent too.
 - **It never holds the sleep back.** A brain that is not set up to tend, or a tending that cannot be read, leaves
   the run to go out all the same.
@@ -48,7 +51,8 @@ Agency's clock is what starts a sleep, and agency writes its summary and tells t
   pulled back here off the node as the supervisor's other send records are, so its send reads its end off it
   (`docs/work-nodes.md`, 「The link」).
 - **As many sends as it takes.** Each answer says what is left; while something is, a new conversation goes out,
-  until nothing is left, a send settles nothing, or the window ends. The counts are summed and the summaries joined.
+  until nothing is left, a send after the first settles nothing and leaves no less than the one before, or the window
+  ends. The counts are summed and the summaries joined.
 - **What it is asked** is the policy's sleep instruction, with the date, the token budget and the moment the window
   began in it: read every unconsolidated episode, as many readings as it takes and within the budget, write what
   each comes to through the write judgement and mark each consolidated; judge the duplicate candidates a tending
@@ -56,8 +60,11 @@ Agency's clock is what starts a sleep, and agency writes its summary and tells t
   pair apart; walk the live `state`, `followup`, `promise` and `situation` rows and the rows an ending
   situation is tied to, longest unchecked first, move to `done` what something shows has ended and confirm what
   still holds; say nothing in any room; and answer one JSON object, `summary` (what was learned, merged
-  and closed, in English), the counts `learned`, `merged`, `closed` and `checked`, and `left`, what still waits.
-  An answer with no `left` does not read.
+  and closed, in English), the counts `learned`, `merged`, `closed` and `checked`, and `left`, what still waits,
+  each one whole number.
+- **How it is read.** A whole number may also stand as a string holding only that. A count of what was done that is
+  anything else is 0. An answer with no JSON object, an empty `summary`, or a `left` that is missing or is not a
+  whole number of 0 or more does not read, and the reason it does not is why the try failed.
 - **What agency writes of it.** An answer that reads is written into the supervisor's brain as one `reflection`,
   its text the summary, labelled `sleep` with the date, written as `sleep`; the owner is then told in one record-only
   line, the receiver's `slept` with the date and the counts, kept in the supervisor's owner's private room and sent
@@ -74,6 +81,9 @@ where no account does; its words are the policy's.
   Once for the day, as `sleep-missed`.
 - **Memories out of reach:** the tending found more than `unreached_percent` of the memories past asks needed that
   their words still do not bring. Once, as `tending-unreached`, and anew only after a tending that did not.
+- **Judged once the tending has ended.** A tending the run did not wait out is read again once the run's sends are
+  over; one still to end is read at each later pass until it has, and only then judged. The pairs it leaves open
+  are kept as something left for the next sleep.
 
 ## Its setting
 

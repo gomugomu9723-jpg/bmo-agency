@@ -91,6 +91,7 @@ fn a_versions_memory_pack_becomes_lessons_keyed_under_the_item_and_only_whole_ti
   let pack = vec![
     serde_json::json!({ "key": "notes-first", "type": "tip", "text": "Read the notes first.", "recallCondition": "the week is asked about", "importance": 6 }),
     serde_json::json!({ "key": "verify", "type": "check", "text": "Check the date.", "recallCondition": "a date is written" }),
+    serde_json::json!({ "key": "long", "type": "tip", "text": "Keep it short.", "recallCondition": "é".repeat(301) }),
     serde_json::json!({ "key": "a-fact", "type": "fact", "text": "Not a lesson.", "recallCondition": "never" }),
     serde_json::json!({ "key": "no-condition", "type": "tip", "text": "Missing its situation." }),
   ];
@@ -104,7 +105,20 @@ fn a_versions_memory_pack_becomes_lessons_keyed_under_the_item_and_only_whole_ti
       .collect::<Vec<_>>(),
     [
       ("shared-3-17-week.notes-first", "tip", Some(6)),
-      ("shared-3-17-week.verify", "check", None)
+      ("shared-3-17-week.verify", "check", None),
+      ("shared-3-17-week.long", "tip", None)
+    ]
+  );
+  // A recall condition alone becomes the situation, unless it is longer than one may be.
+  assert_eq!(
+    lessons
+      .iter()
+      .map(|lesson| (lesson.situations.clone(), lesson.always))
+      .collect::<Vec<_>>(),
+    [
+      (Some(vec!["the week is asked about".to_owned()]), Some(true)),
+      (Some(vec!["a date is written".to_owned()]), Some(true)),
+      (None, Some(true))
     ]
   );
   assert!(
@@ -150,7 +164,7 @@ async fn an_entry_carries_its_versions_memory_pack_as_shared() {
 
   files.insert(
     "memory.toml".to_owned(),
-    "[[memory]]\nkey = \"when\"\ntype = \"tip\"\ntext = \"Tidy a note with the tidy-notes skill.\"\nrecall_condition = \"a messy note\"\nimportance = 4\n"
+    "[[memory]]\nkey = \"when\"\ntype = \"tip\"\ntext = \"Tidy a note with the tidy-notes skill.\"\nsituations = [\"a messy note\"]\nimportance = 4\n"
       .to_owned(),
   );
   agency_server::skills::save(ground, &MAKER.to_string(), "tidy-notes", &files)
@@ -164,6 +178,9 @@ async fn an_entry_carries_its_versions_memory_pack_as_shared() {
   assert_eq!(shared.memories.len(), 1);
   assert_eq!((lesson.key.as_str(), lesson.kind.as_str()), ("when", "tip"));
   assert_eq!(lesson.text, "Tidy a note with the tidy-notes skill.");
-  assert_eq!((lesson.recall_condition.as_str(), lesson.importance), ("a messy note", Some(4)));
+  assert_eq!(
+    (lesson.situations.as_slice(), lesson.importance),
+    (&["a messy note".to_owned()][..], Some(4))
+  );
   assert_eq!(shared.versions.last().map(|one| &one.memories), Some(&shared.memories));
 }

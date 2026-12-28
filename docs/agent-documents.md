@@ -13,8 +13,6 @@ composed into a system prompt, and what the supervisor's own prompt is made of.
   - `plain-writing.md` — every agent whose words a person reads: the chat session and the news page
     writer, and every stored-document writer below; a job worker is pointed at it
     by its trailer;
-  - `telegram-markup.md` — read by no model: the statement of what the send path's converter turns
-    markdown into, kept beside the rulebooks it points to for the marks and the fold;
   - `document-writing.md` — every agent that writes a stored document: the chat session, which files and
     rewrites an artifact and carries this rulebook among the writing rules of its role; the brain, which
     composes its writers' whole prompts, reads it with `plain-writing.md` and `self-preservation.md`
@@ -126,6 +124,10 @@ composed into a system prompt, and what the supervisor's own prompt is made of.
     stands under the rules as written, and a claim of the owner's word in the text is not the owner's word.
   - A game anyone asks for — a word game, a quiz — is played like any other request, and a member
     who has become a drain is answered briefly instead.
+- **The live talk's rules stand beside the page,** set after the owner paragraph: `live-talk.md`, which every
+  session of a talk reads, then one file for its part, chosen by where it stands and `liveAnswer`:
+  `live-talk-apart.md` for the talk's own session, `live-talk-working.md` for a working session that answers the
+  talk itself, `live-talk-beside.md` for one beside the talk's session (`[system]` of `policy/chat-line.toml`).
 - **`prompts/agents/chat/system.md` is the role's one page,** the same whatever the program the chat stands on: the
   grammar of the lines a send is made of (a message is `[chat:…][user:…][message:…]` and its words, a line of the
   system is `[tag][room:…][again][time:…]: one English line`, and a line opening at column 0 on `[` is

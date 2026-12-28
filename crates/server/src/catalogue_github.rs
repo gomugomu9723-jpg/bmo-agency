@@ -4,13 +4,14 @@
 //! aimed at the installer alone, and installed for them. What it came from is kept pinned to its commit, so the
 //! store can tell the person the repository has moved on and move the copy onto the new version when they say so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
 
 use bmo_agency_client::{CatalogueApp, CatalogueOrigin, CataloguePreview};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
 
 use crate::catalogue::{self, Fault, Reader};
 use crate::personal_apps;
@@ -37,7 +38,7 @@ const DEFAULT_REF: &str = "HEAD";
 const BASE: &str = "BMO_CATALOGUE_GITHUB_BASE";
 
 // The mirror this deployment reads, where it names one.
-fn mirror(ground: &Ground) -> Option<String> {
+pub(crate) fn mirror(ground: &Ground) -> Option<String> {
   ground.vars().get(BASE).cloned()
 }
 
@@ -88,7 +89,7 @@ pub(crate) fn word(one: &str) -> bool {
 
 // A ref: a tag, a branch or a commit. git allows almost any printable name; the store keeps to what reads as one
 // path of a ref, so no address can carry an option or a credential.
-fn git_ref_ok(one: &str) -> bool {
+pub(crate) fn git_ref_ok(one: &str) -> bool {
   !one.is_empty()
     && one.len() <= WORD_MOST
     && !one.starts_with(['-', '.', '/'])
@@ -150,21 +151,36 @@ pub fn parse(text: &str) -> Result<Source, String> {
   })
 }
 
-// One git word of the store's own, run where it stages a repository.
-async fn git(folder: Option<&Path>, words: &[&str]) -> Result<String, Fault> {
+// One git word of the store's own, run where it stages a repository. A partial clone fetches a missing blob the
+// moment a word reads it, so no word may.
+async fn git_bytes(folder: Option<&Path>, words: &[&str], input: Vec<u8>) -> Result<Vec<u8>, Fault> {
+  let failed = |why: std::io::Error| Fault::BadRequest(format!("git: {why}"));
   let mut run = tokio::process::Command::new("git");
 
   if let Some(folder) = folder {
     run.current_dir(folder);
   }
 
-  let ran = run
+  let mut child = run
     .args(words)
     .env("GIT_TERMINAL_PROMPT", "0")
-    .stdin(Stdio::null())
-    .output()
-    .await
-    .map_err(|why| Fault::BadRequest(format!("git: {why}")))?;
+    .env("GIT_NO_LAZY_FETCH", "1")
+    .env("GIT_LFS_SKIP_SMUDGE", "1")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(failed)?;
+  let stdin = child.stdin.take();
+  // Fed while the output is read, so neither pipe fills with no one at its other end.
+  let fed = async {
+    match stdin {
+      Some(mut stdin) => stdin.write_all(&input).await,
+      None => Ok(()),
+    }
+  };
+  let (fed, ran) = tokio::join!(fed, child.wait_with_output());
+  let ran = ran.map_err(failed)?;
 
   if !ran.status.success() {
     return Err(Fault::BadRequest(format!(
@@ -174,13 +190,62 @@ async fn git(folder: Option<&Path>, words: &[&str]) -> Result<String, Fault> {
     )));
   }
 
-  Ok(String::from_utf8_lossy(&ran.stdout).trim().to_owned())
+  fed.map_err(failed)?;
+  Ok(ran.stdout)
+}
+
+async fn git(folder: Option<&Path>, words: &[&str]) -> Result<String, Fault> {
+  let said = git_bytes(folder, words, Vec::new()).await?;
+
+  Ok(String::from_utf8_lossy(&said).trim().to_owned())
+}
+
+// The files of the staged commit written into the folder, those the clone left out aside; answers the paths left
+// out.
+async fn unpack(folder: &Path) -> Result<BTreeSet<String>, Fault> {
+  let listed = git(Some(folder), &["rev-list", "--objects", "--missing=print", "HEAD"]).await?;
+  let missing: BTreeSet<&str> = listed.lines().filter_map(|line| line.strip_prefix('?')).collect();
+
+  git(Some(folder), &["read-tree", "HEAD"]).await?;
+
+  let entries =
+    git_bytes(Some(folder), &["ls-tree", "-r", "-z", "--full-tree", "HEAD"], Vec::new()).await?;
+  let mut present = Vec::new();
+  let mut left = BTreeSet::new();
+
+  // Each entry is `<mode> <type> <object>\t<path>`. A link and a submodule are nothing of an item.
+  for entry in entries.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
+    let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
+      continue;
+    };
+    let (said, path) = (String::from_utf8_lossy(&entry[..tab]), &entry[tab + 1..]);
+    let mut words = said.split(' ');
+    let (Some(mode), Some("blob"), Some(object)) = (words.next(), words.next(), words.next()) else {
+      continue;
+    };
+
+    if mode == "120000" {
+      continue;
+    }
+
+    if missing.contains(object) {
+      left.insert(String::from_utf8_lossy(path).into_owned());
+    } else {
+      present.extend_from_slice(path);
+      present.push(0);
+    }
+  }
+
+  git_bytes(Some(folder), &["checkout-index", "-z", "--stdin"], present).await?;
+  Ok(left)
 }
 
 // The repository's files, as the source bundle the catalogue keeps: every text file of the working tree by its path,
-// its `.git` and every binary left out, the whole held to the bundle's bounds.
-fn tree(folder: &Path) -> Result<BTreeMap<String, String>, Fault> {
+// its `.git` and every binary left out, the whole held to the bundle's bounds. The paths of the files past the size
+// one may hold are answered beside it, none of them taken in.
+fn tree(folder: &Path) -> Result<(BTreeMap<String, String>, BTreeSet<String>), Fault> {
   let mut files: BTreeMap<String, String> = BTreeMap::new();
+  let mut large = BTreeSet::new();
   let mut next = vec![folder.to_path_buf()];
   let mut bytes = 0;
 
@@ -226,16 +291,17 @@ fn tree(folder: &Path) -> Result<BTreeMap<String, String>, Fault> {
       }
 
       // What a repository holds is bounded before any of it is taken in, kept file or not: a binary the bundle
-      // leaves out still stands in the clone, and an over-large file is no item.
-      let held = std::fs::metadata(&path)
-        .map(|held| held.is_file() && held.len() as usize <= FILE_MOST)
-        .unwrap_or(false);
+      // leaves out still stands in the clone.
+      let held =
+        std::fs::metadata(&path).map_err(|why| Fault::BadRequest(format!("{}: {why}", path.display())))?;
 
-      if !held {
-        return Err(Fault::BadRequest(format!(
-          "{} is no file of an item, or past the {FILE_MOST} bytes one may hold",
-          path.display()
-        )));
+      if !held.is_file() {
+        return Err(Fault::BadRequest(format!("{} is no file of an item", path.display())));
+      }
+
+      if held.len() as usize > FILE_MOST {
+        large.insert(inside);
+        continue;
       }
 
       let text =
@@ -256,9 +322,58 @@ fn tree(folder: &Path) -> Result<BTreeMap<String, String>, Fault> {
     }
   }
 
-  let _ = bytes;
+  Ok((files, large))
+}
 
-  Ok(files)
+// The paths a `voice.toml` names its files by (the tool host's `docs/catalogue.md`, 「Kinds」).
+fn voice_paths(files: &BTreeMap<String, String>) -> BTreeSet<String> {
+  voice_files(files)
+    .filter_map(|(_, text)| text.parse::<toml::Table>().ok())
+    .flat_map(|table| table.get("file").and_then(toml::Value::as_array).cloned().unwrap_or_default())
+    .filter_map(|file| file.get("path")?.as_str().map(str::to_owned))
+    .collect()
+}
+
+// The `voice.toml` of each voice item: the bundle's own, or one in a folder of `voices/`. A file of that name
+// anywhere else is some other item's and is left alone.
+fn voice_files(files: &BTreeMap<String, String>) -> impl Iterator<Item = (&String, &String)> {
+  files.iter().filter(|(path, _)| {
+    matches!(
+      path.split('/').collect::<Vec<_>>().as_slice(),
+      [catalogue::VOICE_FILE] | ["voices", _, catalogue::VOICE_FILE]
+    )
+  })
+}
+
+// A file past the size an item's may hold stands only where a voice names it: its receiver fetches it from the
+// repository itself, so the bundle never carries it.
+fn only_voices_large(files: &BTreeMap<String, String>, large: &BTreeSet<String>) -> Result<(), Fault> {
+  let named = voice_paths(files);
+
+  match large.iter().find(|path| !named.contains(*path)) {
+    Some(path) => Err(Fault::BadRequest(format!(
+      "{path} is past the {FILE_MOST} bytes one file of an item may hold"
+    ))),
+    None => Ok(()),
+  }
+}
+
+// Each `voice.toml` naming no origin told that its files are those of the commit read. One that does not read is left
+// as it is for the tool host to refuse.
+fn say_origin(files: &mut BTreeMap<String, String>, source: &Source, commit: &str) {
+  let silent: Vec<String> = voice_files(files)
+    .filter(|(_, text)| text.parse::<toml::Table>().is_ok_and(|table| !table.contains_key("origin")))
+    .map(|(path, _)| path.clone())
+    .collect();
+
+  for path in silent {
+    if let Some(text) = files.get_mut(&path) {
+      text.push_str(&format!(
+        "\n[origin]\nrepository = \"https://{GITHUB}/{}/{}\"\ncommit = \"{commit}\"\n",
+        source.owner, source.name
+      ));
+    }
+  }
 }
 
 // A staged repository, taken away again however the read ended.
@@ -304,54 +419,34 @@ async fn checkout(ground: &Ground, source: &Source) -> Result<(BTreeMap<String, 
 
   let staged = Staged(folder.clone());
   let address = source.address(base.as_deref());
-  let said = match source.git_ref.as_deref() {
+  // Only the small files come with the clone: what is larger is a voice's, which its receiver fetches itself, or
+  // nothing an item may hold.
+  let filter = format!("--filter=blob:limit={}", FILE_MOST + 1);
+  let into = folder.to_string_lossy();
+  let shallow = ["clone", "-q", "--depth", "1", "--no-tags", "--single-branch", "--no-checkout", &filter];
+
+  match source.git_ref.as_deref() {
     None => {
-      git(
-        None,
-        &[
-          "clone",
-          "-q",
-          "--depth",
-          "1",
-          "--no-tags",
-          "--single-branch",
-          &address,
-          &folder.to_string_lossy(),
-        ],
-      )
-      .await
+      git(None, &[&shallow[..], &[&address, &into]].concat()).await?;
     }
     Some(git_ref) if is_commit(git_ref) => {
       git(Some(&folder), &["init", "-q"]).await?;
       git(Some(&folder), &["remote", "add", "origin", &address]).await?;
-      git(Some(&folder), &["fetch", "-q", "--depth", "1", "origin", git_ref]).await?;
-      git(Some(&folder), &["checkout", "-q", "--detach", "FETCH_HEAD"]).await
+      git(Some(&folder), &["fetch", "-q", "--depth", "1", &filter, "origin", git_ref]).await?;
+      git(Some(&folder), &["update-ref", "--no-deref", "HEAD", "FETCH_HEAD^{commit}"]).await?;
     }
     Some(git_ref) => {
-      git(
-        None,
-        &[
-          "clone",
-          "-q",
-          "--depth",
-          "1",
-          "--no-tags",
-          "--single-branch",
-          "--branch",
-          git_ref,
-          &address,
-          &folder.to_string_lossy(),
-        ],
-      )
-      .await
+      git(None, &[&shallow[..], &["--branch", git_ref, &address, &into]].concat()).await?;
     }
-  };
-
-  said?;
+  }
 
   let commit = git(Some(&folder), &["rev-parse", "HEAD"]).await?;
-  let files = tree(&folder)?;
+  let left = unpack(&folder).await?;
+  let (mut files, mut large) = tree(&folder)?;
 
+  large.extend(left);
+  only_voices_large(&files, &large)?;
+  say_origin(&mut files, source, &commit);
   drop(staged);
   Ok((files, commit))
 }
@@ -639,15 +734,29 @@ pub async fn origin_of(ground: &Ground, company: i64, id: &str) -> Option<Catalo
 }
 
 // What the repository's ref stands on now, without its files.
-async fn looked(repository: &str, git_ref: &str, base: Option<&str>) -> Result<String, Fault> {
+pub(crate) async fn looked(repository: &str, git_ref: &str, base: Option<&str>) -> Result<String, Fault> {
   let source = parse(repository).map_err(Fault::BadRequest)?;
   let address = source.address(base);
   let wanted = if git_ref == DEFAULT_REF { "HEAD" } else { git_ref };
-  let said = git(None, &["ls-remote", &address, wanted]).await?;
+  // git matches a pattern against the end of a ref's name, so the ref asked is picked out by its whole name: a
+  // branch, else a tag, an annotated one by the commit it stands on, which is what files are read at.
+  let peeled = format!("{wanted}^{{}}");
+  let said = git(None, &["ls-remote", &address, wanted, &peeled]).await?;
+  let names = match wanted {
+    "HEAD" => vec!["HEAD".to_owned()],
+    wanted => vec![
+      format!("refs/heads/{wanted}"),
+      format!("refs/tags/{peeled}"),
+      format!("refs/tags/{wanted}"),
+      wanted.to_owned(),
+    ],
+  };
+  let answered: Vec<(&str, &str)> = said.lines().filter_map(|line| line.split_once('\t')).collect();
 
-  said
-    .split_whitespace()
-    .next()
+  names
+    .iter()
+    .find_map(|name| answered.iter().find(|(_, held)| held == name))
+    .map(|(commit, _)| *commit)
     .filter(|commit| is_commit(commit))
     .map(str::to_owned)
     .ok_or_else(|| Fault::BadRequest(format!("{repository} answers no commit of {git_ref}")))

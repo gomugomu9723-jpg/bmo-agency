@@ -10,11 +10,11 @@
 //! provider by name. A move off the top of the order, a return to it and an order that cannot answer at all
 //! are each published once, as the facts of `road.changed` (docs/api.md, 「Events」).
 
-use cache_siren::Slot;
 use harness_providers::{Machine, Provider};
 use policy::fill_marks;
 use policy::roads::ROADS;
 use serde::{Deserialize, Serialize};
+use usage_windows::Slot;
 
 use crate::control::claude_accounts::{self, Judging, moment_words};
 use crate::control::harness;
@@ -1207,7 +1207,10 @@ async fn rest_login(ground: &Ground, road: &Road, why: &str) {
         .map_err(|refused| crate::Refusal::failed(refused.error))?;
 
       match marked {
-        Some(marked) => crate::keepalive::logins::tell(&ground.db, &ground.events, &marked, now_ms()).await,
+        Some(marked) => {
+          crate::keepalive::logins::tell(&ground.db, &ground.events, &marked, &ground.roots.data, now_ms())
+            .await
+        }
         None => Ok(()),
       }
     };

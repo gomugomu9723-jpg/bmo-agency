@@ -187,11 +187,11 @@ async fn codex_used(ground: &agency_server::places::Ground, account: &str, used:
   ground
     .windows
     .replace(
-      cache_siren::Slot {
+      usage_windows::Slot {
         mode: "codex",
         account,
       },
-      &[cache_siren::Window {
+      &[usage_windows::Window {
         name: "codex:primary".into(),
         utilization: used,
         resets_at: Some(now + 3_600),

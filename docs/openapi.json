@@ -20,13 +20,13 @@
   "x-stage": 5,
   "x-calls": [
     "brain",
-    "node",
-    "arbiter",
+    "agency/machines",
+    "agency/cards",
+    "receiver/speech",
     "pocket",
     "testbed",
     "gate",
-    "chat",
-    "cache-warmer"
+    "chat"
   ],
   "x-harness": {
     "plugin": "bmo-agency",
@@ -243,6 +243,9 @@
     },
     {
       "name": "personal-apps"
+    },
+    {
+      "name": "personal-voices"
     },
     {
       "name": "personal-skills"
@@ -9603,6 +9606,111 @@
         ]
       }
     },
+    "/supervisors/{supervisorName}/choices": {
+      "get": {
+        "operationId": "getSupervisorChoices",
+        "tags": [
+          "supervisors"
+        ],
+        "summary": "The personas and voices to choose from for a supervisor, and what is chosen.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupervisorChoices"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found"
+        ],
+        "parameters": [
+          {
+            "name": "supervisorName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": ""
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setSupervisorChoices",
+        "tags": [
+          "supervisors"
+        ],
+        "summary": "Choose a supervisor's persona or voice, or return it to its own.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupervisorChoices"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/VoiceNotReady"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamFailed"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-found",
+          "voice-not-ready",
+          "no-speech",
+          "upstream-failed"
+        ],
+        "parameters": [
+          {
+            "name": "supervisorName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": ""
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupervisorChoicesChange"
+              }
+            }
+          }
+        }
+      }
+    },
     "/supervisors/{supervisorName}/road": {
       "get": {
         "operationId": "getSupervisorRoad",
@@ -12080,7 +12188,7 @@
           "unprocessable-entity",
           "road-not-supplied",
           "declared-fixed",
-          "project-use-off",
+          "place-use-off",
           "access-unchecked",
           "not-peak-resting"
         ],
@@ -13349,7 +13457,7 @@
           "label-taken",
           "unit-holds-no-seat",
           "declared-fixed",
-          "project-use-off",
+          "place-use-off",
           "not-peak-resting",
           "road-choice-withheld",
           "own-roles-withheld",
@@ -13466,7 +13574,7 @@
           "unprocessable-entity",
           "forbidden",
           "label-taken",
-          "project-use-off"
+          "place-use-off"
         ],
         "parameters": [
           {
@@ -14797,6 +14905,245 @@
         ]
       }
     },
+    "/personal-voices/{ownerAccount}": {
+      "get": {
+        "operationId": "listPersonalVoices",
+        "tags": [
+          "personal-voices"
+        ],
+        "summary": "The voices the account added.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalVoices"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden"
+        ],
+        "parameters": [
+          {
+            "name": "ownerAccount",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the account"
+            }
+          }
+        ]
+      }
+    },
+    "/personal-voices/{ownerAccount}/{name}": {
+      "put": {
+        "operationId": "putPersonalVoice",
+        "tags": [
+          "personal-voices"
+        ],
+        "summary": "Add or change a voice from the files of a public GitHub repository.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalVoice"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/NoSpeech"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/AccessUnchecked"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "no-speech",
+          "upstream-failed",
+          "personal-apps-withheld",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "ownerAccount",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the account"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the voice's name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalVoiceSave"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removePersonalVoice",
+        "tags": [
+          "personal-voices"
+        ],
+        "summary": "Remove a voice the account added and every choice of it.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalVoiceRemoved"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/NoSpeech"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamFailed"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "not-found",
+          "no-speech",
+          "upstream-failed"
+        ],
+        "parameters": [
+          {
+            "name": "ownerAccount",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the account"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the voice's name"
+            }
+          }
+        ]
+      }
+    },
+    "/personal-personas/{ownerAccount}": {
+      "get": {
+        "operationId": "listPersonalPersonas",
+        "tags": [
+          "personal-voices"
+        ],
+        "summary": "The personas the account's supervisors wear of their own.",
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalPersonas"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamFailed"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "upstream-failed"
+        ],
+        "parameters": [
+          {
+            "name": "ownerAccount",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "the account"
+            }
+          }
+        ]
+      }
+    },
     "/personal-skills/{ownerAccount}": {
       "get": {
         "operationId": "listPersonalSkills",
@@ -15440,7 +15787,10 @@
           "access-unchecked",
           "scope-withheld",
           "other-company",
-          "personal-apps-withheld"
+          "personal-apps-withheld",
+          "voice-not-ready",
+          "no-speech",
+          "upstream-failed"
         ],
         "parameters": [
           {
@@ -18259,6 +18609,14 @@
             ],
             "format": "int64"
           },
+          "settingsRoomId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The room whose settings a live talk reads in place of its own room's; a talk's start without it reads its own."
+          },
           "line": {
             "type": [
               "string",
@@ -18357,7 +18715,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "A granted demand of the caller's own on the arbiter's master, which each send of a thrown-away session\non a registration naming a card service stands on, with no other asked."
+            "description": "A granted demand of the caller's own on the card master, which each send of a thrown-away session\non a registration naming a card service stands on, with no other asked."
           },
           "within": {
             "type": [
@@ -18986,7 +19344,7 @@
         "properties": {
           "for": {
             "$ref": "#/components/schemas/RunWaitKind",
-            "description": "What it waits for: `card`, a card the arbiter's master has not yet granted, `node-program`, a program on\na node that has stood past its notice without taking the send, or `node-link`, a person's node whose link is\nnot heard."
+            "description": "What it waits for: `card`, a card the card master has not yet granted, `node-program`, a program on\na node that has stood past its notice without taking the send, or `node-link`, a person's node whose link is\nnot heard."
           },
           "service": {
             "type": "string",
@@ -22069,7 +22427,7 @@
               "string",
               "null"
             ],
-            "description": "The arbiter service its engine is, where it names one: its instances are those the arbiter's master\nreports standing, and it holds no address of its own.",
+            "description": "The card service its engine is, where it names one: its instances are those the card master\nreports standing, and it holds no address of its own.",
             "default": null
           },
           "roleFiles": {
@@ -22327,7 +22685,7 @@
               "string",
               "null"
             ],
-            "description": "The arbiter service the registration's engine is, or `none`; naming one takes its addresses away."
+            "description": "The card service the registration's engine is, or `none`; naming one takes its addresses away."
           },
           "languages": {
             "type": [
@@ -28602,7 +28960,16 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "the voice it speaks in: the one chosen for it, else its own"
+          },
+          "ownVoice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "its own voice, which a choice leaves as written",
+            "default": null
           },
           "liveOn": {
             "type": "boolean",
@@ -28628,6 +28995,11 @@
           "liveExchange": {
             "type": "boolean",
             "description": "whether its two sessions pass words during a live talk, the default filled in"
+          },
+          "liveReview": {
+            "type": "boolean",
+            "description": "whether it reviews a live talk once the talk has ended",
+            "default": false
           },
           "liveHearing": {
             "type": [
@@ -28739,10 +29111,12 @@
           "researchRoad",
           "gates",
           "voice",
+          "ownVoice",
           "liveOn",
           "liveAnswer",
           "liveRoad",
           "liveExchange",
+          "liveReview",
           "liveHearing",
           "liveVoice",
           "liveSilenceMs",
@@ -29117,6 +29491,171 @@
           "resetPoint"
         ],
         "description": "SupervisorResetPoint: a supervisor's reset point alone."
+      },
+      "SupervisorChoices": {
+        "type": "object",
+        "properties": {
+          "speech": {
+            "$ref": "#/components/schemas/ChoiceSpeech"
+          },
+          "persona": {
+            "$ref": "#/components/schemas/PersonaChoices"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/VoiceChoices"
+          }
+        },
+        "required": [
+          "speech",
+          "persona",
+          "voice"
+        ],
+        "description": "What a supervisor's personas and voices to choose from are, and what is chosen."
+      },
+      "ChoiceSpeech": {
+        "type": "string",
+        "enum": [
+          "answering",
+          "unfilled",
+          "unanswered"
+        ],
+        "description": "Whether the speech service answered with its owner's voices."
+      },
+      "PersonaChoices": {
+        "type": "object",
+        "properties": {
+          "original": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the persona its settings hold; null where it wears its prompt folder's or its brain's"
+          },
+          "chosen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the item chosen; null for its own persona"
+          },
+          "installed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonaChoice"
+            }
+          }
+        },
+        "required": [
+          "original",
+          "chosen",
+          "installed"
+        ]
+      },
+      "PersonaChoice": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "title": {
+            "description": "one string, or one per language"
+          }
+        },
+        "required": [
+          "item",
+          "title"
+        ]
+      },
+      "VoiceChoices": {
+        "type": "object",
+        "properties": {
+          "original": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the name of its own voice; null for the speech service's default"
+          },
+          "chosen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the item chosen; null for its own voice"
+          },
+          "installed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceChoice"
+            }
+          },
+          "own": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceChoice"
+            },
+            "description": "the voices its owner added themselves"
+          }
+        },
+        "required": [
+          "original",
+          "chosen",
+          "installed",
+          "own"
+        ]
+      },
+      "VoiceChoice": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "voiceName": {
+            "type": "string",
+            "description": "its name at the speech service"
+          },
+          "title": {
+            "description": "one string, or one per language"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`fetching`, `ready` or `failed`; null where the speech service was not read"
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "voiceName",
+          "title",
+          "state",
+          "failure"
+        ]
+      },
+      "SupervisorChoicesChange": {
+        "type": "object",
+        "properties": {
+          "persona": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "voice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "A change of what is chosen: a kind left out stays, and null returns it to the supervisor's own."
       },
       "SupervisorRoad": {
         "type": "object",
@@ -29543,7 +30082,7 @@
           },
           "modelUse": true,
           "settings": {
-            "description": "`referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed`, `persona`, `liveOn`,\n`liveAnswer`, `liveRoad`, `liveExchange`,\n`liveHearing`, `liveVoice`, `liveSilenceMs`, `livePatienceMs`,\n`messageLanguage`, `voiceLanguage`, `briefingLanguage`, `generation`, `updatedAt` and `updatedBy`."
+            "description": "`referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed`, `persona`, `liveOn`,\n`liveAnswer`, `liveRoad`, `liveExchange`,\n`liveHearing`, `liveVoice`, `liveSilenceMs`, `livePatienceMs`,\n`liveReview`, `messageLanguage`, `voiceLanguage`, `briefingLanguage`, `generation`, `updatedAt` and `updatedBy`."
           },
           "generationSettings": {
             "type": "array",
@@ -29675,6 +30214,13 @@
           },
           "livePatienceMs": {
             "description": "The same after a line judged unfinished."
+          },
+          "liveReview": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether it reviews a live talk once the talk has ended."
           },
           "messageLanguage": {
             "description": "The language its messages are held to, or null for no one language."
@@ -30890,7 +31436,7 @@
             "items": {
               "type": "string"
             },
-            "description": "the name of every skill a plugin of the release carries",
+            "description": "the name of every skill a plugin of the release carries or a service offers",
             "default": []
           },
           "lines": {
@@ -31254,7 +31800,7 @@
             "description": "when it is free of the peak hours it rests for now, in epoch seconds; null where it does not",
             "default": null
           },
-          "projectUse": {
+          "placeUse": {
             "type": "boolean",
             "description": "whether it is used in projects: off, it is copied into no project and its copies take no work",
             "default": true
@@ -31447,7 +31993,7 @@
           "peakRest",
           "peakWorkUntil",
           "peakRestUntil",
-          "projectUse",
+          "placeUse",
           "declared",
           "editable",
           "fixed",
@@ -32267,7 +32813,7 @@
               "null"
             ]
           },
-          "projectUse": {
+          "placeUse": {
             "type": [
               "boolean",
               "null"
@@ -33055,7 +33601,7 @@
             ],
             "description": "true works through the peak it rests for now, false rests again; 409 `not-peak-resting` where it rests for\nnone"
           },
-          "projectUse": {
+          "placeUse": {
             "type": [
               "boolean",
               "null"
@@ -33298,7 +33844,7 @@
             ],
             "description": "true works through the peak it rests for now, false rests again; 409 `not-peak-resting` where it rests for\nnone"
           },
-          "projectUse": {
+          "placeUse": {
             "type": [
               "boolean",
               "null"
@@ -33655,7 +34201,7 @@
             ],
             "description": "true works through the peak it rests for now, false rests again; 409 `not-peak-resting` where it rests for\nnone"
           },
-          "projectUse": {
+          "placeUse": {
             "type": [
               "boolean",
               "null"
@@ -34317,7 +34863,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`ssh`, or `jake` for a node reached through a hub"
+            "description": "`ssh`, or `hub` for a node reached through a hub"
           },
           "role": {
             "type": [
@@ -34771,6 +35317,189 @@
           "expiresAt"
         ],
         "description": "ScreenSession: a short-lived tool session a console reads and calls a person's personal screens under: the token\nthe tool host issued, and when it lapses, in epoch milliseconds."
+      },
+      "PersonalVoices": {
+        "type": "object",
+        "properties": {
+          "speech": {
+            "$ref": "#/components/schemas/ChoiceSpeech"
+          },
+          "voices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalVoice"
+            }
+          }
+        },
+        "required": [
+          "speech",
+          "voices"
+        ],
+        "description": "An account's own voices, as the speech service keeps them."
+      },
+      "PersonalVoice": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "voiceName": {
+            "type": "string",
+            "description": "its name at the speech service"
+          },
+          "title": {
+            "description": "one string, or one per language"
+          },
+          "speaks": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "licenseUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repository": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "referenceWords": {
+            "type": "string",
+            "description": "what its clip says"
+          },
+          "state": {
+            "type": "string",
+            "description": "`fetching`, `ready` or `failed`"
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "voiceName",
+          "title",
+          "speaks",
+          "source",
+          "license",
+          "licenseUrl",
+          "repository",
+          "commit",
+          "referenceWords",
+          "state",
+          "failure"
+        ]
+      },
+      "PersonalVoiceSave": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "`https://github.com/<owner>/<name>/blob/<ref>/<path>.wav`"
+          },
+          "adapter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the same repository and commit, ending `.safetensors`",
+            "default": null
+          },
+          "title": {
+            "type": "string"
+          },
+          "speaks": {
+            "type": "string"
+          },
+          "referenceWords": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "licenseUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "address",
+          "adapter",
+          "title",
+          "speaks",
+          "referenceWords",
+          "source",
+          "license",
+          "licenseUrl"
+        ],
+        "description": "A voice of one's own added by the addresses of its files in a public GitHub repository."
+      },
+      "PersonalVoiceRemoved": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ]
+      },
+      "PersonalPersonas": {
+        "type": "object",
+        "properties": {
+          "personas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalPersona"
+            }
+          }
+        },
+        "required": [
+          "personas"
+        ],
+        "description": "The personas an account's supervisors wear of their own."
+      },
+      "PersonalPersona": {
+        "type": "object",
+        "properties": {
+          "supervisor": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "the words as written, placeholders and all"
+          }
+        },
+        "required": [
+          "supervisor",
+          "label",
+          "text"
+        ]
       },
       "PersonalSkillList": {
         "type": "object",
@@ -35803,6 +36532,17 @@
             ],
             "description": "How an MCP server is reached, told for the newest version's alone.",
             "default": null
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CataloguePartVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is shown of a voice."
           }
         },
         "required": [
@@ -35816,7 +36556,7 @@
           "hooks",
           "server"
         ],
-        "description": "CataloguePart: one item a plugin's version holds: its kind (`app`, `skill`, `mcp`, `persona`, `system-prompt` or\n`memory-pack`), its folder in the bundle (empty where it is the whole bundle), its texts by locale, what it asks\nfor, the tools it serves and the events a skill runs commands on."
+        "description": "CataloguePart: one item a plugin's version holds: its kind (`app`, `skill`, `mcp`, `persona`, `system-prompt` or\n`memory-pack` or `voice`), its folder in the bundle (empty where it is the whole bundle), its texts by locale,\nwhat it asks for, the tools it serves, the events a skill runs commands on and, for a voice, what is shown of it."
       },
       "CataloguePartTool": {
         "type": "object",
@@ -35842,6 +36582,64 @@
           "description"
         ],
         "description": "CataloguePartTool: one tool an item serves."
+      },
+      "CataloguePartVoice": {
+        "type": "object",
+        "properties": {
+          "speaks": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "licenseUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CataloguePartVoiceFile"
+            },
+            "default": []
+          },
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "speaks",
+          "source",
+          "license",
+          "files"
+        ],
+        "description": "CataloguePartVoice: what a voice is shown by before it is installed: the language it speaks, where it comes from,\nthe terms it is used under, the files fetched for it and the repository they are fetched from."
+      },
+      "CataloguePartVoiceFile": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "bytes"
+        ],
+        "description": "CataloguePartVoiceFile: one file a voice is fetched as."
       },
       "CatalogueLeftOut": {
         "type": "object",
@@ -36140,9 +36938,26 @@
             "type": "string",
             "description": "The instruction."
           },
-          "recallCondition": {
-            "type": "string",
-            "description": "The situation that calls for it."
+          "situations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The situations that call for it, each in a brain node's words.",
+            "default": []
+          },
+          "matters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The matters that call for it, each in a node's words.",
+            "default": []
+          },
+          "always": {
+            "type": "boolean",
+            "description": "Whether it stands before every turn.",
+            "default": false
           },
           "importance": {
             "type": [
@@ -36158,7 +36973,9 @@
           "key",
           "type",
           "text",
-          "recallCondition",
+          "situations",
+          "matters",
+          "always",
           "importance"
         ],
         "description": "CatalogueLesson: one lesson of a version's memory pack as its maker wrote it, which stands in the brain of every\nagent a holder of a copy owns."
@@ -36478,13 +37295,34 @@
           },
           "name": {
             "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A persona's words, as they are shared."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A persona's or a voice's title, in the share's language."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A persona's or a voice's one-line description; its title where left out."
           }
         },
         "required": [
           "kind",
           "name"
         ],
-        "description": "CataloguePartRef: one of the reader's own items a share names, `app` and `mcp` of their PC's 'my apps' and\n`skill` of their skills at home."
+        "description": "CataloguePartRef: one of the reader's own items a share names, `app` and `mcp` of their PC's 'my apps',\n`skill` of their skills at home and `voice` of their own voices; a `persona` carries its words here."
       },
       "CatalogueListingEdit": {
         "type": "object",
@@ -37781,7 +38619,7 @@
             "description": "the request, active, where it is let in; null otherwise"
           },
           "demand": {
-            "description": "the card demand a slot on a registration the arbiter stands asks, or null"
+            "description": "the card demand a slot on a registration the card master stands asks, or null"
           },
           "state": {
             "type": "string",
@@ -39254,6 +40092,16 @@
           }
         }
       },
+      "NoSpeech": {
+        "description": "no-speech",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "NoTools": {
         "description": "no-tools",
         "content": {
@@ -39554,8 +40402,8 @@
           }
         }
       },
-      "PrivateAddress": {
-        "description": "private-address",
+      "PlaceUseOff": {
+        "description": "place-use-off",
         "content": {
           "application/json": {
             "schema": {
@@ -39564,8 +40412,8 @@
           }
         }
       },
-      "ProjectUseOff": {
-        "description": "project-use-off",
+      "PrivateAddress": {
+        "description": "private-address",
         "content": {
           "application/json": {
             "schema": {
@@ -40034,6 +40882,16 @@
           }
         }
       },
+      "VoiceNotReady": {
+        "description": "voice-not-ready",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "Withdrawn": {
         "description": "withdrawn",
         "content": {
@@ -40324,10 +41182,6 @@
       "why": "a queue notice says its next step, and a tool's manual and its server's skill are handed with its first call in a session"
     },
     {
-      "what": "the cache-warmer crate carried here",
-      "why": "moved into bmo-cache-warmer-schedule and imported from there"
-    },
-    {
       "what": "the routes GET, PUT and DELETE /session-summaries/{agentName} and GET /session-summaries/{agentName}/task, the webhook session-summarising, and the hand-over's note and thread",
       "why": "no session summary is kept anywhere: a session going away writes its own handoff note, and no summary of it is made"
     },
@@ -40352,10 +41206,6 @@
     {
       "what": "word-chain procedure",
       "to": "retired with the word chain"
-    },
-    {
-      "what": "the cache-warmer crate",
-      "to": "bmo-cache-warmer-schedule"
     }
   ]
 }

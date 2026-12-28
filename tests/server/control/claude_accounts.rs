@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use agency_server::control::claude_accounts::*;
 use agency_server::now_ms;
-use cache_siren::reader::Passing;
-use cache_siren::{Keeping, Reader, Slot, Window};
 use policy::fill_marks;
 use policy::providers::claude_code::CLAUDE_CODE;
+use usage_windows::reader::Passing;
+use usage_windows::{Keeping, Reader, Slot, Window};
 
 use crate::support::grounds::{ground_on, signed_in};
 use crate::support::scratch::Scratch;
@@ -333,11 +333,12 @@ async fn an_account_reports_only_the_windows_of_the_login_answering_for_it() {
   let ground = ground_on(db.clone(), ground_home.path());
   let now = now_ms() / 1000;
   let windows = Keeping::new(db.clone(), vec![Arc::new(HalfHour)]);
+  let data = tempfile::tempdir().unwrap();
   let judging = Judging {
     ground: &ground,
     db,
     windows: &windows,
-    data_root: Path::new("/nonexistent"),
+    data_root: data.path(),
   };
   let week = |used: f64| Window {
     name: "seven_day".into(),
@@ -380,6 +381,21 @@ async fn an_account_reports_only_the_windows_of_the_login_answering_for_it() {
     ],
     "a token found expired and a login waiting for a person each hide what was read before"
   );
+
+  let sub_account = accounts(db).await.unwrap().remove(1);
+  let token = sub_account.node_token_file(data.path()).unwrap();
+
+  std::fs::create_dir_all(token.parent().unwrap()).unwrap();
+  std::fs::write(&token, "node-token").unwrap();
+
+  let carried = views(judging).await.unwrap().remove(1);
+
+  assert_eq!(
+    (&carried["week"]["utilization"], &carried["week"]["seenAt"]),
+    (&serde_json::json!(0.2), &serde_json::json!(now - 120)),
+    "an account carrying on by its token shows what was read before the mark, with when"
+  );
+  std::fs::remove_file(token).unwrap();
 
   windows.replace(slot("main"), &[week(0.5)], now - 10).await.unwrap();
   windows.lift_unread("main").await.unwrap();

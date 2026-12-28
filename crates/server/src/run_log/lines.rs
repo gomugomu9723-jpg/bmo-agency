@@ -3,11 +3,13 @@
 //! is logged as a stream would be: what the run said and thought, each tool it called, and what each call
 //! handed back.
 
+use std::collections::BTreeSet;
+use std::sync::{PoisonError, RwLock};
+
+use bmo_app_record::{Json, flatten, result_state};
 use harness_providers::toolbook;
 
 use crate::door::tool_clock::ClockNote;
-
-use super::json::Json;
 
 /// One line before it is written.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,8 +51,18 @@ impl Line {
   }
 }
 
-/// The tools that open a branch: a co-worker, or a search's pooled branch.
-pub const BRANCH_TOOLS: [&str; 3] = ["Task", "Agent", "mcp__web__research"];
+// The hosted entries that open a branch, as the tool host last answered them.
+static PLUGGED_BRANCHES: RwLock<BTreeSet<String>> = RwLock::new(BTreeSet::new());
+
+pub(crate) fn plug_branches(branches: BTreeSet<String>) {
+  *PLUGGED_BRANCHES.write().unwrap_or_else(PoisonError::into_inner) = branches;
+}
+
+/// Whether a tool opens a branch: a co-worker, or a hosted entry whose line says so.
+pub fn opens_branch(name: &str) -> bool {
+  matches!(name, "Task" | "Agent")
+    || PLUGGED_BRANCHES.read().unwrap_or_else(PoisonError::into_inner).contains(name)
+}
 
 /// A call as the run log records it: the tool it reached and what that tool was handed.
 pub struct CalledTool {
@@ -81,7 +93,7 @@ pub fn called_tool(name: &str, input: &Json) -> CalledTool {
 
 fn tool_name(called: &CalledTool) -> String {
   match called.input.get("subagent_type").and_then(Json::as_str) {
-    Some(kind) if BRANCH_TOOLS.contains(&called.name.as_str()) && !kind.is_empty() => {
+    Some(kind) if opens_branch(&called.name) && !kind.is_empty() => {
       format!("{}({kind})", called.name)
     }
     _ => called.name.clone(),
@@ -95,20 +107,6 @@ pub(super) fn upstream_truncated(values: &[Option<&Json>]) -> bool {
         .iter()
         .any(|name| value.get(name).and_then(Json::as_bool) == Some(true))
   })
-}
-
-// A tool's answer as the text it reads as.
-pub(super) fn flatten(content: Option<&Json>) -> String {
-  match content {
-    None | Some(Json::Null) => String::new(),
-    Some(Json::String(text)) => text.clone(),
-    Some(Json::Array(parts)) => parts.iter().map(|part| flatten(Some(part))).collect::<Vec<_>>().join("\n"),
-    Some(block @ Json::Object(_)) => block
-      .get("text")
-      .and_then(Json::as_str)
-      .map_or_else(|| block.stringify(), str::to_owned),
-    Some(other) => other.stringify(),
-  }
 }
 
 fn text_field<'a>(value: &'a Json, name: &str) -> Option<&'a str> {
@@ -286,41 +284,4 @@ fn result_lines(event: &Json, blocks: &[Json], source_id: Option<String>) -> Vec
   }
 
   lines
-}
-
-fn result_state(block: &Json, result: Option<&Json>) -> &'static str {
-  match block.get("is_error").and_then(Json::as_bool) {
-    Some(true) => return "failed",
-    Some(false) => return "succeeded",
-    None => {}
-  }
-
-  let Some(structured) = result.filter(|result| result.is_object()) else {
-    return "unverified";
-  };
-  let status = text_field(structured, "status").unwrap_or_default().to_lowercase();
-  let flag = |name: &str| structured.get(name).and_then(Json::as_bool);
-
-  if flag("is_error") == Some(true)
-    || flag("isError") == Some(true)
-    || flag("success") == Some(false)
-    || structured.get("error").is_some()
-    || ["failed", "error", "errored", "cancelled"].contains(&status.as_str())
-  {
-    return "failed";
-  }
-
-  let kind = text_field(structured, "type").unwrap_or_default().to_lowercase();
-  let applied = structured.get("structuredPatch").and_then(Json::as_array).is_some()
-    || (text_field(structured, "filePath").is_some()
-      && ["create", "update", "delete", "write"].contains(&kind.as_str()));
-
-  if flag("success") == Some(true)
-    || applied
-    || ["completed", "succeeded", "success"].contains(&status.as_str())
-  {
-    return "succeeded";
-  }
-
-  if status == "running" || status == "async_launched" { "running" } else { "unverified" }
 }

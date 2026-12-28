@@ -283,7 +283,8 @@ When a demotion first catches — when a healthy session first drops — two thi
 - **An account that refuses a run rests alone, and the run goes on on the next road of its list.** A run that
   comes back with its account's own refusal — the CLI asking for `/login`, or the API answering 403, the firewall
   in front of it among them — closes that account the way a full window does:
-  - it is marked as waiting for a person and the owner is told once (「A login that is about to end」);
+  - it is marked as waiting for a person and the owner is told once where no token backs it (「A login that is
+    about to end」);
   - where its credential would lift that mark at once — a directory or token account whose file states a
     moment still ahead — the account also rests for the span the Claude Code provider's policy names
     (`policy/providers/claude-code.toml`, `[login]`), written under it alone by the one writer of rests, so
@@ -362,7 +363,10 @@ When a demotion first catches — when a healthy session first drops — two thi
 - **The account list tells each login as the account judgement holds it:** `none` where this machine holds
   no login for the account (「The account judgement」), so a CLI that was never signed in is never shown as
   signed in; `gone` where it waits for a person or is past its end; `ending` inside the notice window; and
-  `standing` otherwise. A login held nowhere here has no end to tell of, so no ending notice is said for it.
+  `standing` otherwise. A directory account whose token for the work nodes this machine holds, not marked
+  gone, is `standing` whatever its login's end, so nobody is asked to sign it in: a person is needed once
+  the token is gone too, and the token's own end is warned about ahead (「A directory account carries on by
+  its token」). A login held nowhere here has no end to tell of, so no ending notice is said for it.
 - **A renewal is timed against the CLI's own margin.** The CLI renews a token only as a run goes out
   inside the last minutes before the moment its file states, and passes it by before them, so a login
   counts as near its end only inside that margin, which the provider's usage declaration names.
@@ -381,8 +385,8 @@ When a demotion first catches — when a healthy session first drops — two thi
 - **A renewal that fails on the login ends the runs waiting on it.** The holder records the refusal
   beside the account's lock, against the moment the credential it could not renew states, before it lets
   the lock go. So it, every run that waited on it, and every run after them while that credential stands
-  end as that login's failure without another renewal: the login is marked, the owner told once, and each
-  run goes on on the next road of its list. A credential written since, by a person signing in again,
+  end as that login's failure without another renewal: the login is marked, the owner told once where no token
+  backs it, and each run goes on on the next road of its list. A credential written since, by a person signing in again,
   states another moment, and the record no longer holds. A renewal that meets a full window rests the
   login as a send would. A renewal that fails any other way is said, and the run goes out regardless, its
   own CLI renewing as it goes out.
@@ -390,8 +394,9 @@ When a demotion first catches — when a healthy session first drops — two thi
   none of the above happens for it; it is warned about before that year is out like any other account. A
   run that goes out on a directory account's token for the work nodes (below) renews nothing either.
 - **A renewal run that the login refuses marks it.** The run the usage reader asks for, refused on its
-  login, marks the account as waiting for a person and tells the owner once, as a send's refusal does, so a
-  sign-in that ended before its stated moment is found by the reader's next ask and not only by a send;
+  login, marks the account as waiting for a person and tells the owner once where no token backs it, as a
+  send's refusal does, so a sign-in that ended before its stated moment is found by the reader's next ask and not
+  only by a send;
   a login already marked or past its end is not run on for a renewal at all.
 - **An endpoint account has no login to end.** Its key states no ending and is renewed by nobody, so it
   takes no renewal lock, is never warned about, and is marked as waiting for a person only when the
@@ -415,11 +420,11 @@ When a demotion first catches — when a healthy session first drops — two thi
   after the mark, by a person signing in again, so a file that still states a moment ahead neither sends the
   next run back to the login that refused it nor tells the owner again.
 - **The owner is told before it ends, once — and never about a login that renews itself with no end
-  stated.** Agency publishes `account.changed` (`docs/api.md`, 「Events」), carrying the account, which
+  stated, nor about one a token for the work nodes backs.** Agency publishes `account.changed` (`docs/api.md`, 「Events」), carrying the account, which
   login it is, how it stands and how long is left.
   The console is its consumer: it notifies the platform administrators and lists the notice with the
   account's own login command, read off the account list and shown verbatim, because a command reworded is
-  a command that does not run, and with the day its node token ends where the account is on that token.
+  a command that does not run.
 - **Once is per ending, not per login.** The warning is recorded under the moment it is about as it is
   published, so a later pass over the same ending publishes nothing; a login signed in again is a new
   moment and is warned about again. Delivering it is the consumer's.
@@ -450,6 +455,9 @@ When a demotion first catches — when a healthy session first drops — two thi
   login that answers, mark and all; its windows and rests close it as they close any other account. A refusal
   on its login here writes no rest for it, and the run that met the refusal goes out again on the same
   account, on the token, rather than on the next account.
+- **Nobody is asked to sign it in.** While a token stands behind it, ended, ending or not, the account list
+  tells its login as `standing`, no notice is published for that login, and a run's choice of credentials
+  names it `open` (「A login that is about to end」).
 - **A token that fails here is the token's failure.** A run here handed the token that fails on its login — a
   job's send, a supervisor's send into its program — has found that token gone, as a run on a node does: the token is marked gone, for here and the nodes alike, the
   owner is told once with the command that makes it again, and the run is carried on as a node token's
@@ -461,9 +469,10 @@ When a demotion first catches — when a healthy session first drops — two thi
   login does without it meanwhile:
   - **the usage read** (`docs/usage-windows.md`, 「The Claude account reader」): the provider's usage endpoint
     refuses the token for its scope, and the login here is not renewed for the reader once it has ended or is
-    marked, so the reader cannot ask for the account's windows. They come instead from each send's answer:
-    the status line of a program on the token carries the account's `rate_limits` as one on the login does,
-    and they are kept under the account as any send's are;
+    marked, so the account is not asked. Its windows come instead from its sends: the status line of a
+    program on the token carries the account's `rate_limits` as one on the login does, and they are kept
+    under the account while the send goes and as it ends (`docs/usage-windows.md`, 「Where readings come
+    from」);
   - **the renewal step** before a run (above): a run on the token renews nothing, so it neither takes the
     account's renewal lock nor waits for it;
   - **remote control and the browser-driving surface** of the CLI refuse the token. No line here asks for
@@ -519,7 +528,7 @@ When a demotion first catches — when a healthy session first drops — two thi
   - **no credential on this machine** — the presence its member reads (`docs/provider-presence.md`):
     Codex's executable, OpenRouter's key, the gateway's key file and an offered registration — one with
     an address or one naming a card service, whose engine standing or stopped at that moment is no part of
-    its presence (`docs/own-llm.md`, 「An engine the arbiter stands」) — DeepSeek's key file; Claude Code's
+    its presence (`docs/own-llm.md`, 「An engine the card master stands」) — DeepSeek's key file; Claude Code's
     credentials are its logins, below;
   - **its balance spent** — where it offers a balance, the one its reader last kept for its own road is
     at or below zero (`docs/usage-windows.md`, 「Balances」); a balance never read closes nothing, and a
@@ -722,7 +731,7 @@ When a demotion first catches — when a healthy session first drops — two thi
     - **A registration closed for an outage is asked again before it is passed over:** a run's judgement asks
       the engine behind the registration for its health, and an engine that answers opens the road again
       at once, while a registration whose engine gives no health waits out its minute.
-      A registration whose engine the arbiter stands (`docs/own-llm.md`, 「An engine the arbiter stands」)
+      A registration whose engine the card master stands (`docs/own-llm.md`, 「An engine the card master stands」)
       is asked through the arbiter's master instead: a stopped engine is no outage, and the road stays
       open while its card service is placed on a node no claim and no lower tier holds.
   - **A gate** is no run of agency's and goes out on no row's roads (`docs/own-llm.md`, 「Gates are not agency's

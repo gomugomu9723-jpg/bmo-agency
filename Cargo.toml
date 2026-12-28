@@ -17,12 +17,15 @@ members = [
   "crates/llm-gateway",
   "crates/policy",
   "crates/store",
+  "crates/store-read",
+  "crates/testing",
   "crates/tool-call",
-  "crates/cache-siren",
+  "crates/usage-windows",
   "crates/server",
   "tools/agents",
   "tools/app_put",
   "tools/deepseek_top_up",
+  "tools/live_waits",
   "tools/person-nodes",
   "tools/relay",
   "tools/secret_request",
@@ -46,18 +49,24 @@ getrandom = "0.4.3"
 hex = "0.4.3"
 hmac = "0.12.1"
 bmo-brain-client = { path = "../brain/crates/client" }
-bmo-cache-warmer-schedule = { path = "../cache-warmer/schedule" }
 bmo-chat = { path = "../../base/chat/provider" }
 bmo-secret-shapes = { path = "../../base/chat/secret-shapes" }
 bmo-chain = { path = "../../base/chat/chain" }
 # The road between units of one machine: the socket beside a port.
+bmo-app-call = { path = "../../base/app-sdk/crates/call" }
+bmo-app-keepalive = { path = "../../base/app-sdk/crates/keepalive" }
+bmo-app-mcp = { path = "../../base/app-sdk/crates/mcp" }
+bmo-app-record = { path = "../../base/app-sdk/crates/record" }
+bmo-app-store = { path = "../../base/app-sdk/crates/store" }
+bmo-app-testing = { path = "../../base/app-sdk/crates/testing", features = ["postgres"] }
+bmo-text = { path = "../../base/text" }
 bmo-app-transport = { path = "../../base/app-sdk/crates/transport" }
 bmo-app-service = { path = "../../base/app-sdk/crates/service" }
+bmo-app-attach = { path = "../../base/app-sdk/crates/attach" }
 bmo-gate-client = { path = "../gate/crates/client" }
 # The job service's own body types, so a body agency hands it is shaped by the contract rather than by a copy of
 # it kept here (docs/api.md, 「Calls agency makes」).
 bmo-job-client = { path = "../job/crates/client" }
-bmo-node-client = { path = "../node/crates/client" }
 bmo-pocket-client = { path = "../pocket/client" }
 brush-parser = "0.4.0"
 chrono = { version = "0.4.41", default-features = false, features = ["std"] }
@@ -124,7 +133,7 @@ autobins = false
 reads = [
   "crates/agent-host/**",
   "crates/agent-session/**",
-  "crates/cache-siren/**",
+  "crates/usage-windows/**",
   "crates/client/**",
   "crates/harness-machine/**",
   "crates/harness-providers/**",
@@ -136,6 +145,8 @@ reads = [
   "crates/programs/**",
   "crates/server/**",
   "crates/store/**",
+  "crates/store-read/**",
+  "crates/testing/**",
   "crates/tool-call/**",
 ]
 
@@ -246,6 +257,10 @@ tokio = { workspace = true, optional = true }
 tool-call = { path = "crates/tool-call", optional = true }
 
 [dev-dependencies]
+agency-testing = { path = "crates/testing" }
+bmo-app-testing.workspace = true
+bmo-app-record.workspace = true
+bmo-text.workspace = true
 # The road the test stands of the gateway answer on too, and the road the client's road test checks.
 bmo-app-transport = { workspace = true, features = ["serve"] }
 agency-checks = { path = ".", features = ["test-binaries"] }
@@ -256,7 +271,7 @@ credential.workspace = true
 bmo-gate-client.workspace = true
 agent-host = { path = "crates/agent-host" }
 agent-session = { path = "crates/agent-session" }
-cache-siren = { path = "crates/cache-siren" }
+usage-windows = { path = "crates/usage-windows" }
 axum.workspace = true
 base64.workspace = true
 bmo-secret-shapes.workspace = true
@@ -281,6 +296,7 @@ agents-tool = { path = "tools/agents" }
 app-put-tool = { path = "tools/app_put" }
 skill-put-tool = { path = "tools/skill_put" }
 deepseek-top-up-tool = { path = "tools/deepseek_top_up" }
+live-waits-tool = { path = "tools/live_waits" }
 person-nodes-tool = { path = "tools/person-nodes" }
 relay-tool = { path = "tools/relay" }
 secret-request-tool = { path = "tools/secret_request" }

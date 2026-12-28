@@ -7,9 +7,10 @@ mod builtins;
 mod mcp_servers;
 mod plugins;
 mod registry;
-mod repositories;
+pub(crate) mod repositories;
 mod skills;
 mod texts;
+pub(crate) mod voices;
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -37,7 +38,7 @@ use crate::support::scratch::Scratch;
 // A stand-in of `bmo-pocket`: the owner verbs as the personal apps' tests keep them, `--app` kept on the pointer, and
 // the catalogue verbs agency speaks, each record and bundle kept as the tool host's catalogue keeps them.
 const POCKET: &str = r#"#!/usr/bin/env python3
-import hashlib, json, os, shutil, sys, time, tomllib, urllib.parse
+import fcntl, hashlib, json, os, shutil, sys, time, tomllib, urllib.parse
 args = sys.argv[1:]
 root = args[args.index("--data-root") + 1]
 # A record is written whole under a name of its own and moved into place, so a reader running beside it never
@@ -49,7 +50,7 @@ def write_json(path, value):
 def opt(name, default=None):
     return args[args.index(name) + 1] if name in args else default
 def kinds(files):
-    roots = [root for root in ("tool.toml", "SKILL.md", "mcp.toml", "persona.md", "prompt.md") if root in files]
+    roots = [root for root in ("tool.toml", "SKILL.md", "mcp.toml", "persona.md", "prompt.md", "voice.toml") if root in files]
     if not roots and "memory.toml" in files:
         roots = ["memory.toml"]
     return roots
@@ -77,6 +78,9 @@ def read_of(files):
             permissions.setdefault("network", []).append(urllib.parse.urlparse(server["url"]).netloc)
             if server.get("secret"):
                 permissions.setdefault("secrets", []).append(server["secret"])
+    elif root == "voice.toml":
+        voice = tomllib.loads(files["voice.toml"])["voice"]
+        kind, name, title, description = "voice", voice["name"], voice["title"], voice["description"]
     elif root == "memory.toml":
         said = (extension or {}).get("name", "")
         kind, name, title, description = "memory-pack", said, (extension or {}).get("display_name") or said, (extension or {}).get("description") or ""
@@ -84,14 +88,20 @@ def read_of(files):
         kind, name, title, description = document(files, root)
     return kind, name, title, description, permissions, extension
 # A manifest bundle files each item in a folder; each is read as the root of its own.
-FOLDERS = ("apps", "skills", "mcp", "personas", "prompts")
+FOLDERS = ("apps", "skills", "mcp", "personas", "prompts", "voices")
 def folders_of(files):
     return sorted({"/".join(path.split("/")[:2]) for path in files if path.split("/")[0] in FOLDERS and path.count("/") >= 2})
 def part_of(files, path, language):
     kind, name, title, description, permissions, _ = read_of(files)
     front = files["SKILL.md"].split("---")[1] if "SKILL.md" in files else ""
     hooks = [line.split(":", 1)[1].strip() for line in front.splitlines() if line.startswith("hooks:")]
-    return {"kind": kind, "name": name, "path": path, "titles": {language: title}, "descriptions": {language: description},
+    shown = {}
+    if kind == "voice":
+        held = tomllib.loads(files["voice.toml"])
+        shown = {"voice": dict({key: held["voice"][key] for key in ("speaks", "source", "license")},
+                               files=[{"name": one["name"], "bytes": one["bytes"]} for one in held["file"]],
+                               repository=held.get("origin", {}).get("repository"))}
+    return {**shown, "kind": kind, "name": name, "path": path, "titles": {language: title}, "descriptions": {language: description},
             "permissions": {"network": permissions.get("network", []), "secrets": permissions.get("secrets", [])},
             "tools": [], "hooks": hooks}
 def plugin_of(files, language):
@@ -147,7 +157,7 @@ if args[2] == "catalogue":
                          "contributes": extension.get("contributes", {})})
         memories = []
         if "memory.toml" in files:
-            memories = [{"key": one["key"], "type": one["type"], "text": one["text"], "recallCondition": one["recall_condition"], "importance": one.get("importance")} for one in tomllib.loads(files["memory.toml"])["memory"]]
+            memories = [{"key": one["key"], "type": one["type"], "text": one["text"], "situations": one["situations"], "importance": one.get("importance")} for one in tomllib.loads(files["memory.toml"])["memory"]]
         print(json.dumps({"kind": kind, "name": name, "title": {"en": title}, "description": {"en": description},
                           "language": "en",
                           "permissions": {"network": permissions.get("network", []), "secrets": permissions.get("secrets", [])},
@@ -156,6 +166,10 @@ if args[2] == "catalogue":
     company = opt("--company")
     kept = os.path.join(root, "tool-host", "catalogue", company) if company else None
     os.makedirs(os.path.join(kept, "apps"), exist_ok=True)
+    # One verb at a time: a review written in the background would put back the record as it read it, over a
+    # version shared meanwhile.
+    held = open(os.path.join(kept, ".lock"), "w")
+    fcntl.flock(held, fcntl.LOCK_EX)
     def load(id_):
         file = os.path.join(kept, "apps", id_ + ".json")
         if not os.path.exists(file):
@@ -194,7 +208,7 @@ if args[2] == "catalogue":
         if opt("--listing"):
             apply_listing(record, json.load(open(opt("--listing"))))
         if "memory.toml" in files:
-            record["versions"][-1]["memories"] = [{"key": one["key"], "type": one["type"], "text": one["text"], "recallCondition": one["recall_condition"], "importance": one.get("importance")} for one in tomllib.loads(files["memory.toml"])["memory"]]
+            record["versions"][-1]["memories"] = [{"key": one["key"], "type": one["type"], "text": one["text"], "situations": one["situations"], "importance": one.get("importance")} for one in tomllib.loads(files["memory.toml"])["memory"]]
         if extension is not None:
             record["versions"][-1]["extension"] = {
                 "name": extension.get("name", name),
@@ -227,6 +241,8 @@ if args[2] == "catalogue":
         files = json.load(open(os.path.join(kept, "sources", record["id"], version + ".json")))["files"]
         print(json.dumps({"version": version, "sourceHash": shared["sourceHash"], "files": files}))
     elif verb == "install":
+        if os.path.exists(os.path.join(root, "refuse-install")):
+            sys.stderr.write("bmo-pocket: the install is refused here\n"); sys.exit(1)
         record = load(positional[0])
         record["installs"][opt("--account")] = {"version": opt("--version"), "how": opt("--how"), "at": 1}
         save(record)
@@ -311,8 +327,8 @@ elif verb == "take":
 
 const ADMINISTRATOR: &str = "1";
 const MAKER: i64 = 17;
-const TEAMMATE: i64 = 21;
-const NEIGHBOUR: i64 = 31;
+pub(crate) const TEAMMATE: i64 = 21;
+pub(crate) const NEIGHBOUR: i64 = 31;
 const HEAD: i64 = 9;
 
 // The account service standing in: people's paths, the head of unit 40, and the chain's links as they are written.
@@ -493,10 +509,10 @@ fn account_service(chain: Chain) -> axum::Router {
     .with_state(chain)
 }
 
-struct Stood {
-  _scratch: Scratch,
+pub(crate) struct Stood {
+  pub(crate) _scratch: Scratch,
   home: tempfile::TempDir,
-  ground: Arc<Ground>,
+  pub(crate) ground: Arc<Ground>,
   chain: Chain,
   relations: Stub,
 }
@@ -568,7 +584,7 @@ async fn stood() -> Stood {
 
 // The same, with settings beyond the tool host and the account service — a mirror of GitHub the store clones from,
 // which lets a test read a repository it made itself and no network.
-async fn stood_with(more: BTreeMap<String, String>) -> Stood {
+pub(crate) async fn stood_with(more: BTreeMap<String, String>) -> Stood {
   let chain = Chain::default();
   let scratch = Scratch::new().await;
   // The relations answer the platform administrator beside the chain's routes, behind the chain's token.
@@ -628,7 +644,7 @@ fn held_parts(app: &CatalogueApp) -> Vec<(&str, &str)> {
   app.parts.iter().map(|part| (part.kind.as_str(), part.name.as_str())).collect()
 }
 
-async fn reader(stood: &Stood, person: i64) -> Reader {
+pub(crate) async fn reader(stood: &Stood, person: i64) -> Reader {
   catalogue::reader(&stood.ground, &person.to_string(), None).await.unwrap()
 }
 

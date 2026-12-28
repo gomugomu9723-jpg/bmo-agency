@@ -1,13 +1,12 @@
 //! The repository's one test harness (bmo-chat's docs/conventions.md, 「Rust builds」): each crate's tests a
 //! module of it, the checks that span the repository a module each, and what they share in `support`. Every
 //! module shares the process; a test that sets what stands for the whole of it runs alone in a process of its
-//! own (`integration::common::alone`).
+//! own (`bmo_app_testing::alone`).
 
 mod support;
 
 mod agent_host;
 mod brain_holder;
-mod cache_siren;
 mod credential;
 mod deploy_quiet;
 mod first_lessons;
@@ -25,6 +24,7 @@ mod policy;
 mod server;
 mod store;
 mod tools;
+mod usage;
 
 /// The repository's root, where the programs a test stands find the prompts and the documents.
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");

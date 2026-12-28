@@ -1040,12 +1040,16 @@ The owner's words:
   and when, and hands the paragraph to the session's push (`docs/api.md`, 「sessions」). Agency offers
   it to the run the session's send is carrying; the door takes it at its next look at the program, working or
   resting, only where the send's provider declares that it takes words mid-send, and answers what became of it.
+  - **A live talk's session takes offers while its send is prepared,** before any door listens, where every road
+    the send may take reads words mid-send. They stand for the door's first look, which comes after the send's
+    prompt has gone in, and those still standing as the send lets go with no door listening are answered refused.
   - **A look that cannot put an offer in answers it as it reads the program:** waiting where the send stands
     on a person's answer, refused where it does not. What is not taken stays where it belongs — a room's batch
     back in its buffer, a job's word kept on the job — and is offered again to the next look that can take it,
     so whoever said it is answered at once and never waits on the send's end for the answer.
   - An offer no look answered — one the run's watch stopped listening over, or a send that ended — is answered
     refused then, since its words belong to the next send.
+  - An offer to a run that neither listens nor holds offers is answered refused at once.
 - **A word can be asked to be read at once.** A push naming `now` cuts short the wait between the door's
   looks, as any offer does, and once the record holds the word queued the door types the keys the provider
   declares (`send_now`) into the program, which reads it then: text being written is dropped and written
@@ -1837,9 +1841,30 @@ it names a job.
   is stopped or moved, with the surface's interrupt, and handed back stopped without waiting on what its
   program writes down, its place and pane ended then; a picked-up send of no job still waits on the record.
   A role session's send and a supervisor's send picked up are held to the call clock and the stop the same
-  way, with no ask and no bound, as their live sends are. The words put into a room's send picked up — a cut
+  way, with no ask, as their live sends are (the bound of an adopted send is `docs/sessions.md`, 「A restart
+  hands the session over」). The words put into a room's send picked up — a cut
   call's, an alike call's, a resting command's cut or failing — are the chat's one lines (「The order for putting in one send and waiting for it to end」, a chat's words
   are lines), a job's and a role's keep their sentences.
+
+### A send no job holds that stands still is ended
+
+A role session's send that no job holds has nobody to tell, so one that makes no progress is ended. A job's
+send is only told, and a chat's and a conversation's are left alone.
+
+- **Progress is what a job's stall reads** (above): a new record line not alike the last few, a subagent's
+  record or an output grown, processor time over the idle share.
+- **Two spans** (`policy/tool-clock.toml`, `[stall]`): a shorter one while the program rests or stands on a
+  question, counted from the later of its last progress and its coming to rest, and a longer one from the
+  last progress while it works or waits on its own background work, since one long answer writes no line
+  until it is whole. A program herdr gives no answer for is judged by the longer one. No send that moves is
+  ended, however long it runs.
+- **The end** is the program interrupted and the send ended `stalled`; it goes down no other road. An answer
+  the record holds finished, with nothing of the round still going or coming, is handed back instead.
+- **A send picked up across a restart** is judged the same. Calls it had in hand as it was taken up are
+  counted from then, so their processes are sampled before they are judged. One whose program went away, or
+  that no record names, ends `program-lost`. A stop's bound that cuts it hands back a finished answer too.
+- **Where it holds.** The sends through a program's pane that the door and the pickup watch; a send on a
+  provider read off its own inbox or rollout has no such clock.
 
 ### A command the round rests on is held to the same clock
 
@@ -1978,11 +2003,16 @@ is counted while it runs, so its orderer mends the cause then rather than auditi
   commands it waits for, and as itself where there is none. The four sum to the worked time, so time held for
   earlier work, a deployment or a seat is not in it. One reading counts at most `read_cap_seconds`, so a stretch
   the pipeline was not running is counted to that alone.
+- **The steps' waits.** Apart from the four, every reading adds the time passed once for each step of the job's
+  checks and merges that waits in the testbed's line, a check or merge running in the background while the model
+  works among them; a step moved to another machine waits until its run starts there, and a held job adds
+  nothing. Where steps wait side by side, this sum can exceed the worked time.
 - **When it is told.** Once as the worked time passes `first_minutes`, once at `second_minutes`, then every
   `every_minutes`; a reading that passed several tells the largest alone. A run whose log still grows is told
   like any other.
 - **What is told.** The notice `job-stage-long:<item>` with the event `job-stage-long:#<item>`, to the job's
-  orderer: the job, the stage, the worked minutes, the four parts of them, the longest runs and what runs now.
+  orderer: the job, the stage, the worked minutes, the four parts of them, the sum of the steps' waits, the
+  longest runs and what runs now.
   Nothing is stopped or sent back for time alone.
 
 ### What standing costs
@@ -3795,7 +3825,7 @@ enters the prefix.
 - **The release a program reads is among them.** `BMO_DEPLOY_DIR` names it, and it is part of the
   program's identity like every `BMO_` variable (「The job's release」).
 - **A token is handed as the file it stands in.** The tokens of agency's own deployment —
-  `AGENCY_CONTROL_TOKEN`, `AGENCY_BRAIN_TOKEN`, `AGENCY_NODE_TOKEN`, `BMO_JOB_TOKEN` and
+  `AGENCY_CONTROL_TOKEN`, `AGENCY_BRAIN_TOKEN`, `BMO_JOB_TOKEN` and
   `BMO_JOB_CHAT_TOKEN` — are never handed by value: not in a resident program's environment, so not in the
   program a place holds, not in a run's, and not in an MCP configuration agency writes. Each goes as its
   name with `_FILE` after it: where agency's own environment holds the value, naming a file agency writes
@@ -3808,9 +3838,7 @@ enters the prefix.
     server's bearer from their environment alone (Claude Code's `${BMO_MCP_TOKEN}` in the configuration,
     dsh's `process.env`), and the token is the place's own, issued for one program with the line's
     capabilities and taken back once no written program carries it. A provider's key the harness calls with
-    (the route's `key_env`, DeepSeek's and OpenRouter's), which dsh reads from its environment alone. The
-    artifact plugin's token where the deployment names a plugin of its own (`BMO_ARTIFACT_PLUGIN`), which
-    agency cannot know to read a file; the deploy tree's own `artifact-mcp.sh` reads the file.
+    (the route's `key_env`, DeepSeek's and OpenRouter's), which dsh reads from its environment alone.
   - **A place written before takes the files at its next composition.** The token variables are part of
     the program's identity, so the first launch that composes an agent's program again writes the new one
     into its place and ends the one standing, which the head starts again on the same session
@@ -4289,7 +4317,7 @@ them run a browser, and whose a place is.
      (`docs/provider-order.md`, 「A road that fails」);
   4. on the registry's road (`registered`, `docs/own-llm.md`), its registration is gone, switched off, or holds no
      address and names no card service;
-  5. on a registration the arbiter stands, the arbiter's master answers that every node its card service is
+  5. on a registration the card master stands, the card master answers that every node its card service is
      placed on is held by a claim or a lower tier, so no card can be loaded for it now;
   6. the registration's engine answers that it stands aside, with its reason;
   7. the registration's most runs at once (its `mostRuns`, or its addresses' mosts added up where every address
@@ -4393,8 +4421,8 @@ nothing recommends a launch on a seat by leaving out the work that seat holds.
 
 ### A label agency does not hold is refused as it is set
 
-- **Agency publishes what an item's `model`, `role` and `agent` labels, and each stage's `agent-<stage>` and
-  `model-<stage>`, may name to the job service,** which refuses an item filed, or a label changed, naming
+- **Agency publishes what an item's `model`, `role`, `agent` and `ordered-by` labels, and each stage's
+  `agent-<stage>` and `model-<stage>`, may name to the job service,** which refuses an item filed, or a label changed, naming
   anything else, with a sentence naming the value and the values it may take (the job service's API document,
   「Label values」). So the supervisor, the owner on the console and every tool that files or changes an item
   hear of a name agency does not hold as they set it.
@@ -4402,10 +4430,10 @@ nothing recommends a launch on a seat by leaving out the work that seat holds.
   stage's role, which the plan's stages give (`policy/job-review.toml`); for `agent` and each `agent-<stage>`
   every agent the store holds, switched on or off, by its key and by its label; for `model` and each
   `model-<stage>` every model an agent's road names, by its model's name and as `<provider>/<model>`; and `auto`
-  under each, which names none (`docs/repositories.md`, 「An agent an item names」). An empty label is never
-  refused.
+  under each of those, which names none (`docs/repositories.md`, 「An agent an item names」); for `ordered-by` every
+  supervisor the store holds, by its name alone. An empty label is never refused.
 - **They are published as they change.** Agency publishes them at once after the owner adds, changes or removes
-  a role or an agent, and in every minute pass, the first a minute after its server starts, where they differ
+  a role or an agent, or adds or removes a supervisor, and in every minute pass, the first a minute after its server starts, where they differ
   from what it last published, so a job service that did not answer is brought up to date at the next pass. A deployment that
   names no job service publishes nothing.
 - **What cannot be refused as it is set is told at once.** A label that named something agency held when it
@@ -4520,9 +4548,16 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
   at most `retry_most_seconds`, until the receiver takes it: an instruction once the receiver answers its
   instruction id, a withdrawal once it answers success or that the
   instruction is gone. A transport error, a 5xx, a 401, 403, 408 or 429 is never a notice's end; any other
-  answer refusing the notice is said in agency's log and ends that copy. A restart of agency or of the receiver
+  answer refusing the notice is said in agency's log and ends that copy, save a 404 `private-room-missing`: the
+  receiver has no room for the notice yet, so it is tried again as a failed one is. A restart of agency or of the receiver
   loses no notice: the rows stand in the store, and the sender's first pass after agency starts sends every
   one still owed.
+- **A notice that reaches no one is told of.** At `unplaced_tries` failed tries of a notice the receiver has no
+  room for, and at once where one is refused, agency owes the default supervisor a notice of its own,
+  `notice-undelivered:<key>`: an order naming no room and no agent, carrying the key, the supervisor the notice
+  names and why, and nothing of what the notice said. One stands for a key at most, and its row is deleted once
+  the notice it tells of is taken or let go, a copy the receiver already took not withdrawn. It is kept where its notice found no room or is standing, else let go
+  once delivered. A notice of this kind that finds no room is told of by no other.
 - **A change written before its notice's row stays owed in the store.** Three changes are written before their
   notice's row can be, since the orderer is read between the two: a job's end, a check of a job's review coming
   due, and a job's wait beginning. The job keeps beside them whether its end's notice is owed yet, what its
@@ -4547,7 +4582,7 @@ it, since that account's supervisor keeps its rooms' broken work in view and a r
     agency's log and let go. One still pending or handed `confirm_most_seconds` after it was first taken, or whose
     state could not be read for that long, is let go, so a room nobody answers keeps no row for good. A row held
     for its delivery is let go as the receiver takes another row's instruction of the same kind in the same room,
-    which replaces its copy there; a kept one in that place stays and is followed no longer. A refusal of the first telling ends the row at once;
+    which replaces its copy there; a kept one in that place stays and is followed no longer. A refusal of the first telling ends a row let go at once;
   - **kept** with the instruction's id until what it tells of has moved on, then withdrawn with the receiver's
     `DELETE /instructions/{id}`. It is followed for its delivery as one let go is, and is not told again once
     delivered; let go by the receiver with no send carrying it, it is told again `noticeRetellSeconds` later, however
@@ -5115,6 +5150,12 @@ Launch adapters require an installed archive before opening included work. Refus
   recall hooks write the current session's key into the place's `session-variables.json`, which the program's record
   names as its variables file, so the brain's tools are handed it at each call. A subagent's hooks change nothing.
   A job's record names `BMO_RUN_NAME`, which the brain's tools take before this key.
+- **A live talk's people come with it.** A prompt in a live talk's place, and a line whose head holds `[live]`
+  (submitted, or queued into a working send), asks with `people` true. The list is kept in the place,
+  `step-recall/<session>.people.json`, with the room it was read for. A session is handed, once per session key,
+  the lines of those who have one, up to 4,000 characters, then rows that changed, and the lines of anyone a
+  chat line names (the brain client's `naming`); a name several go by is handed as a question to ask. Matching
+  reads the kept list alone and waits for nothing.
 - **A chat line is a message.** Its words are asked without the line's head, with `moment` `message`; every other
   step is asked with `moment` `step`.
 - **A prompt's situation** is its words, the items it names (`Item #N`), the repositories it names (a checkout
@@ -5143,6 +5184,10 @@ Launch adapters require an installed archive before opening included work. Refus
 
 - **A send into a live talk's place looks at its program as often as at a word** (`word_look_ms`), so words go
   in as soon as the program takes them and are seen taken at once.
+- **The door submits a live talk's short words itself,** since herdr's `agent.prompt` waits 0.3 s before its
+  `enter`: words of no typed lead, up to `talk_paste_chars` and holding no escape, go in by `pane.send_text` as
+  one paste, `enter` follows after `talk_enter_ms` and is pressed again at that pace until the record holds them.
+  Nothing is pasted or entered at a program stopped on a question. Longer words go by `agent.prompt`.
 - **Two looks still confirm an end only a second apart** (`poll_ms`): a round at rest, a command closed, a
   queued prompt gone untaken and a program gone are each taken from looks that far apart.
 
@@ -5161,6 +5206,16 @@ Launch adapters require an installed archive before opening included work. Refus
   step recalls, not this ask.
 - **A read behind is cut after half a minute** and counted as any recall cut.
 - **A subagent's tool call waits for its brief** as in any other place.
+
+## A live talk answers before it looks anything up
+
+- **Words ask for an answer** where a line's head is a part said in the talk and not an unfinished one, or a line
+  is the receiver's instruction that asks for one (`[talk_guard]` of `policy/door-words.toml`). The submit hook
+  reads them off the prompt; words a working program takes fire no submit hook, so the hook before a call reads
+  them off the session record.
+- **While they have none, the first call other than `speak` is refused,** once for those words, with what to do
+  first. A `speak` call, made as the tool or through `bmo use`, and the send's end settle them. A subagent's call
+  is never refused.
 
 ## A recall that falls behind is told to the owner
 

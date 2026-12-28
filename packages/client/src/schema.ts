@@ -2292,6 +2292,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/supervisors/{supervisorName}/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The personas and voices to choose from for a supervisor, and what is chosen. */
+        get: operations["getSupervisorChoices"];
+        /** Choose a supervisor's persona or voice, or return it to its own. */
+        put: operations["setSupervisorChoices"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/supervisors/{supervisorName}/road": {
         parameters: {
             query?: never;
@@ -3379,6 +3397,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/personal-voices/{ownerAccount}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The voices the account added. */
+        get: operations["listPersonalVoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-voices/{ownerAccount}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Add or change a voice from the files of a public GitHub repository. */
+        put: operations["putPersonalVoice"];
+        post?: never;
+        /** Remove a voice the account added and every choice of it. */
+        delete: operations["removePersonalVoice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personal-personas/{ownerAccount}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The personas the account's supervisors wear of their own. */
+        get: operations["listPersonalPersonas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/personal-skills/{ownerAccount}": {
         parameters: {
             query?: never;
@@ -4293,6 +4363,11 @@ export interface components {
             scope: unknown;
             /** Format: int64 */
             roomId?: number | null;
+            /**
+             * Format: int64
+             * @description The room whose settings a live talk reads in place of its own room's; a talk's start without it reads its own.
+             */
+            settingsRoomId?: number | null;
             /** @description The runner line a thrown-away session goes out on with the instructions its caller hands in whole. */
             line?: string | null;
             /**
@@ -4327,7 +4402,7 @@ export interface components {
             toolsAllowed?: string[] | null;
             /**
              * Format: int64
-             * @description A granted demand of the caller's own on the arbiter's master, which each send of a thrown-away session
+             * @description A granted demand of the caller's own on the card master, which each send of a thrown-away session
              *     on a registration naming a card service stands on, with no other asked.
              */
             demandId?: number | null;
@@ -4547,7 +4622,7 @@ export interface components {
         /** @description RunWaiting: what a running send waits for, typed. */
         RunWaiting: {
             /**
-             * @description What it waits for: `card`, a card the arbiter's master has not yet granted, `node-program`, a program on
+             * @description What it waits for: `card`, a card the card master has not yet granted, `node-program`, a program on
              *     a node that has stood past its notice without taking the send, or `node-link`, a person's node whose link is
              *     not heard.
              */
@@ -5657,7 +5732,7 @@ export interface components {
             provider: string;
             model: string;
             /**
-             * @description The arbiter service its engine is, where it names one: its instances are those the arbiter's master
+             * @description The card service its engine is, where it names one: its instances are those the card master
              *     reports standing, and it holds no address of its own.
              * @default null
              */
@@ -5778,7 +5853,7 @@ export interface components {
              *     whether its instances do; left as it stands where none is named.
              */
             roleFiles?: boolean | null;
-            /** @description The arbiter service the registration's engine is, or `none`; naming one takes its addresses away. */
+            /** @description The card service the registration's engine is, or `none`; naming one takes its addresses away. */
             cardService?: string | null;
             /**
              * @description The languages a run on the registration writes a result for a person in, each by its English name; an
@@ -8301,7 +8376,13 @@ export interface components {
              */
             researchRoad: components["schemas"]["ResearchRoad"];
             gates: unknown;
+            /** @description the voice it speaks in: the one chosen for it, else its own */
             voice: string | null;
+            /**
+             * @description its own voice, which a choice leaves as written
+             * @default null
+             */
+            ownVoice: string | null;
             /**
              * @description whether its live talk is on
              * @default false
@@ -8316,6 +8397,11 @@ export interface components {
             liveRoad: components["schemas"]["LiveRoad"] | null;
             /** @description whether its two sessions pass words during a live talk, the default filled in */
             liveExchange: boolean;
+            /**
+             * @description whether it reviews a live talk once the talk has ended
+             * @default false
+             */
+            liveReview: boolean;
             /**
              * Format: int64
              * @description the speech-service registration its live talk hears with, none for the default
@@ -8510,6 +8596,53 @@ export interface components {
              */
             resetPoint: number | null;
         };
+        /** @description What a supervisor's personas and voices to choose from are, and what is chosen. */
+        SupervisorChoices: {
+            speech: components["schemas"]["ChoiceSpeech"];
+            persona: components["schemas"]["PersonaChoices"];
+            voice: components["schemas"]["VoiceChoices"];
+        };
+        /**
+         * @description Whether the speech service answered with its owner's voices.
+         * @enum {string}
+         */
+        ChoiceSpeech: "answering" | "unfilled" | "unanswered";
+        PersonaChoices: {
+            /** @description the persona its settings hold; null where it wears its prompt folder's or its brain's */
+            original: string | null;
+            /** @description the item chosen; null for its own persona */
+            chosen: string | null;
+            installed: components["schemas"]["PersonaChoice"][];
+        };
+        PersonaChoice: {
+            item: string;
+            /** @description one string, or one per language */
+            title: unknown;
+        };
+        VoiceChoices: {
+            /** @description the name of its own voice; null for the speech service's default */
+            original: string | null;
+            /** @description the item chosen; null for its own voice */
+            chosen: string | null;
+            installed: components["schemas"]["VoiceChoice"][];
+            /** @description the voices its owner added themselves */
+            own: components["schemas"]["VoiceChoice"][];
+        };
+        VoiceChoice: {
+            item: string;
+            /** @description its name at the speech service */
+            voiceName: string;
+            /** @description one string, or one per language */
+            title: unknown;
+            /** @description `fetching`, `ready` or `failed`; null where the speech service was not read */
+            state: string | null;
+            failure: string | null;
+        };
+        /** @description A change of what is chosen: a kind left out stays, and null returns it to the supervisor's own. */
+        SupervisorChoicesChange: {
+            persona?: string | null;
+            voice?: string | null;
+        };
         /** @description SupervisorRoad: a supervisor's one road, and whether a send would go out on it now. */
         SupervisorRoad: {
             supervisor: string;
@@ -8681,7 +8814,7 @@ export interface components {
              * @description `referenceOn`, `brainOn`, `loopRecallOn`, `toolsAllowed`, `persona`, `liveOn`,
              *     `liveAnswer`, `liveRoad`, `liveExchange`,
              *     `liveHearing`, `liveVoice`, `liveSilenceMs`, `livePatienceMs`,
-             *     `messageLanguage`, `voiceLanguage`, `briefingLanguage`, `generation`, `updatedAt` and `updatedBy`.
+             *     `liveReview`, `messageLanguage`, `voiceLanguage`, `briefingLanguage`, `generation`, `updatedAt` and `updatedBy`.
              */
             settings: unknown;
             /** @description Every generation setting with its bounds. */
@@ -8726,6 +8859,8 @@ export interface components {
             liveSilenceMs?: unknown;
             /** @description The same after a line judged unfinished. */
             livePatienceMs?: unknown;
+            /** @description Whether it reviews a live talk once the talk has ended. */
+            liveReview?: boolean | null;
             /** @description The language its messages are held to, or null for no one language. */
             messageLanguage?: unknown;
             /** @description The same of its voice messages. */
@@ -9078,7 +9213,7 @@ export interface components {
             roles: components["schemas"]["Role"][];
             bundles: components["schemas"]["RoleBundle"][];
             /**
-             * @description the name of every skill a plugin of the release carries
+             * @description the name of every skill a plugin of the release carries or a service offers
              * @default []
              */
             skills: string[];
@@ -9270,7 +9405,7 @@ export interface components {
              * @description whether it is used in projects: off, it is copied into no project and its copies take no work
              * @default true
              */
-            projectUse: boolean;
+            placeUse: boolean;
             /**
              * @description a declaration the agents people are given are made from: it names no owner, takes no run and is taken by no launch
              * @default false
@@ -9656,7 +9791,7 @@ export interface components {
             model?: string | null;
             effort?: string | null;
             enabled?: boolean | null;
-            projectUse?: boolean | null;
+            placeUse?: boolean | null;
             peakRest?: boolean | null;
             /** @description true works through the peak it rests for now, false rests again */
             peakWork?: boolean | null;
@@ -9878,7 +10013,7 @@ export interface components {
              */
             peakWork?: boolean | null;
             /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
-            projectUse?: boolean | null;
+            placeUse?: boolean | null;
             declared?: boolean | null;
             editable?: boolean | null;
             /** @description for a declaration, the groups held fixed on the agents given of it; the editable switch is set with it */
@@ -9957,7 +10092,7 @@ export interface components {
              */
             peakWork?: boolean | null;
             /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
-            projectUse?: boolean | null;
+            placeUse?: boolean | null;
             declared?: boolean | null;
             editable?: boolean | null;
             /** @description for a declaration, the groups held fixed on the agents given of it; the editable switch is set with it */
@@ -10074,7 +10209,7 @@ export interface components {
              */
             peakWork?: boolean | null;
             /** @description whether the seat is used in projects: off, it is copied into no project and its copies take no work */
-            projectUse?: boolean | null;
+            placeUse?: boolean | null;
             declared?: boolean | null;
             editable?: boolean | null;
             /** @description for a declaration, the groups held fixed on the agents given of it; the editable switch is set with it */
@@ -10272,7 +10407,7 @@ export interface components {
         WorkNode: {
             name: string;
             label: string;
-            /** @description `ssh`, or `jake` for a node reached through a hub */
+            /** @description `ssh`, or `hub` for a node reached through a hub */
             kind: string;
             /** @description the services the node service reserves it for, or null */
             role: string | null;
@@ -10448,6 +10583,59 @@ export interface components {
             token: string;
             /** Format: uint64 */
             expiresAt: number;
+        };
+        /** @description An account's own voices, as the speech service keeps them. */
+        PersonalVoices: {
+            speech: components["schemas"]["ChoiceSpeech"];
+            voices: components["schemas"]["PersonalVoice"][];
+        };
+        PersonalVoice: {
+            name: string;
+            /** @description its name at the speech service */
+            voiceName: string;
+            /** @description one string, or one per language */
+            title: unknown;
+            speaks: string;
+            source: string;
+            license: string;
+            licenseUrl: string | null;
+            repository: string;
+            commit: string;
+            /** @description what its clip says */
+            referenceWords: string;
+            /** @description `fetching`, `ready` or `failed` */
+            state: string;
+            failure: string | null;
+        };
+        /** @description A voice of one's own added by the addresses of its files in a public GitHub repository. */
+        PersonalVoiceSave: {
+            /** @description `https://github.com/<owner>/<name>/blob/<ref>/<path>.wav` */
+            address: string;
+            /**
+             * @description the same repository and commit, ending `.safetensors`
+             * @default null
+             */
+            adapter: string | null;
+            title: string;
+            speaks: string;
+            referenceWords: string;
+            source: string;
+            license: string;
+            /** @default null */
+            licenseUrl: string | null;
+        };
+        PersonalVoiceRemoved: {
+            removed: boolean;
+        };
+        /** @description The personas an account's supervisors wear of their own. */
+        PersonalPersonas: {
+            personas: components["schemas"]["PersonalPersona"][];
+        };
+        PersonalPersona: {
+            supervisor: string;
+            label: string | null;
+            /** @description the words as written, placeholders and all */
+            text: string;
         };
         /** @description PersonalSkillList: an account's skills at home. */
         PersonalSkillList: {
@@ -10825,8 +11013,8 @@ export interface components {
         };
         /**
          * @description CataloguePart: one item a plugin's version holds: its kind (`app`, `skill`, `mcp`, `persona`, `system-prompt` or
-         *     `memory-pack`), its folder in the bundle (empty where it is the whole bundle), its texts by locale, what it asks
-         *     for, the tools it serves and the events a skill runs commands on.
+         *     `memory-pack` or `voice`), its folder in the bundle (empty where it is the whole bundle), its texts by locale,
+         *     what it asks for, the tools it serves, the events a skill runs commands on and, for a voice, what is shown of it.
          */
         CataloguePart: {
             kind: string;
@@ -10851,6 +11039,8 @@ export interface components {
              * @default null
              */
             server: components["schemas"]["CatalogueServer"] | null;
+            /** @description What is shown of a voice. */
+            voice?: components["schemas"]["CataloguePartVoice"] | null;
         };
         /** @description CataloguePartTool: one tool an item serves. */
         CataloguePartTool: {
@@ -10859,6 +11049,25 @@ export interface components {
             title: string | null;
             /** @default  */
             description: string;
+        };
+        /**
+         * @description CataloguePartVoice: what a voice is shown by before it is installed: the language it speaks, where it comes from,
+         *     the terms it is used under, the files fetched for it and the repository they are fetched from.
+         */
+        CataloguePartVoice: {
+            speaks: string;
+            source: string;
+            license: string;
+            licenseUrl?: string | null;
+            /** @default [] */
+            files: components["schemas"]["CataloguePartVoiceFile"][];
+            repository?: string | null;
+        };
+        /** @description CataloguePartVoiceFile: one file a voice is fetched as. */
+        CataloguePartVoiceFile: {
+            name: string;
+            /** Format: uint64 */
+            bytes: number;
         };
         /**
          * @description CatalogueLeftOut: something a bundle holds that there is no place for, so it is neither installed nor run:
@@ -10990,8 +11199,21 @@ export interface components {
             type: string;
             /** @description The instruction. */
             text: string;
-            /** @description The situation that calls for it. */
-            recallCondition: string;
+            /**
+             * @description The situations that call for it, each in a brain node's words.
+             * @default []
+             */
+            situations: string[];
+            /**
+             * @description The matters that call for it, each in a node's words.
+             * @default []
+             */
+            matters: string[];
+            /**
+             * @description Whether it stands before every turn.
+             * @default false
+             */
+            always: boolean;
             /**
              * Format: int64
              * @description 1 to 10, where the maker gave one.
@@ -11124,12 +11346,18 @@ export interface components {
             language: string | null;
         };
         /**
-         * @description CataloguePartRef: one of the reader's own items a share names, `app` and `mcp` of their PC's 'my apps' and
-         *     `skill` of their skills at home.
+         * @description CataloguePartRef: one of the reader's own items a share names, `app` and `mcp` of their PC's 'my apps',
+         *     `skill` of their skills at home and `voice` of their own voices; a `persona` carries its words here.
          */
         CataloguePartRef: {
             kind: string;
             name: string;
+            /** @description A persona's words, as they are shared. */
+            text?: string | null;
+            /** @description A persona's or a voice's title, in the share's language. */
+            title?: string | null;
+            /** @description A persona's or a voice's one-line description; its title where left out. */
+            description?: string | null;
         };
         /**
          * @description CatalogueListingEdit: what a publisher sets of a plugin's listing, texts in one language: a key left out stays as
@@ -11587,7 +11815,7 @@ export interface components {
         SlotAdmission: {
             /** @description the request, active, where it is let in; null otherwise */
             request: components["schemas"]["SlotRequest"] | null;
-            /** @description the card demand a slot on a registration the arbiter stands asks, or null */
+            /** @description the card demand a slot on a registration the card master stands asks, or null */
             demand: unknown;
             /** @description `waiting`, `reserved`, `active`, `released` or `cancelled`: the request now */
             state: string;
@@ -12570,6 +12798,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description no-speech */
+        NoSpeech: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description no-tools */
         NoTools: {
             headers: {
@@ -12840,8 +13077,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description private-address */
-        PrivateAddress: {
+        /** @description place-use-off */
+        PlaceUseOff: {
             headers: {
                 [name: string]: unknown;
             };
@@ -12849,8 +13086,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description project-use-off */
-        ProjectUseOff: {
+        /** @description private-address */
+        PrivateAddress: {
             headers: {
                 [name: string]: unknown;
             };
@@ -13265,6 +13502,15 @@ export interface components {
         };
         /** @description upstream-failed */
         UpstreamFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description voice-not-ready */
+        VoiceNotReady: {
             headers: {
                 [name: string]: unknown;
             };
@@ -18376,6 +18622,61 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getSupervisorChoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorChoices"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setSupervisorChoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supervisorName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupervisorChoicesChange"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupervisorChoices"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["VoiceNotReady"];
+            502: components["responses"]["UpstreamFailed"];
+        };
+    };
     getSupervisorRoad: {
         parameters: {
             query?: never;
@@ -20996,6 +21297,119 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["NoRunner"];
             422: components["responses"]["ScreenSessionUnissued"];
+        };
+    };
+    listPersonalVoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalVoices"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    putPersonalVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalVoiceSave"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalVoice"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["NoSpeech"];
+            422: components["responses"]["AccessUnchecked"];
+            502: components["responses"]["UpstreamFailed"];
+        };
+    };
+    removePersonalVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalVoiceRemoved"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["NoSpeech"];
+            502: components["responses"]["UpstreamFailed"];
+        };
+    };
+    listPersonalPersonas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerAccount: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalPersonas"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            502: components["responses"]["UpstreamFailed"];
         };
     };
     listPersonalSkills: {

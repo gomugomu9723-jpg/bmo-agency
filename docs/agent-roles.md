@@ -175,10 +175,8 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   brain it reads before the work and writes its lessons into once the work is done; and `node.run`, a command on
   a node its account owns, its own PC among them, which its rules tell it to reach through `bmo/node_exec` and
   no other way (`prompts/rules/own-node.md`). The site tools are the
-  voyager's and the seeker's alone. Beside them every run of the worker line, whatever its role, holds the line's
-  own `review.code`, bmo-review's code review a pull request's review job uses (`docs/pull-request-reviews.md`,
-  「Its reach」), and `node.exec`, which opens `bmo/node_exec` on the nodes the run's account owns, as the tool
-  checks for each node.
+  voyager's and the seeker's alone. Beside them every run of the worker line, whatever its role, holds what
+  the placed tools state for the line (`docs/launch-lines.md`, 「What plugs into a line」).
 - **A job's stages run as the plan's roles,** the scout, the coder and the verifier, and each holds its role's
   prompt and bundles, on one of that role's agents, in the same repository's checkout. An item may name another
   agent or model for a stage, and that stage runs as the named agent's role (`docs/repositories.md`, 「A job」).
@@ -200,12 +198,13 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
   change rules name them.
 - **Its plugin holds the worker bundle's skills as well,** the ones every job needs whatever its work —
   closing a job, asking the owner, reaching beyond the checkout — placed beside its own, so a coder's job
-  ends the way any job does. The producer's plugin holds all of them; the coder's holds five, `bmo-asking`,
+  ends the way any job does. The producer's plugin holds all of them, and a run of the producer also the
+  skills services offer to its bundle (`docs/launch-lines.md`, 「What plugs into a line」); the coder's holds five, `bmo-asking`,
   `bmo-beyond-the-checkout`, `bmo-closing-a-job`, `bmo-docs-plain-writing` and
   `bmo-tools-researching-and-benching`. The scout's plugin holds those five and the verifier's four,
   `bmo-closing-a-job`, `bmo-code-clean`, `bmo-code-test-writing` and `bmo-docs-plain-writing`, placed from the
-  worker bundle's manifest, so their listings carry no skill of research, investment or restaurants; the rest
-  stay readable as files under the worker plugin.
+  worker bundle's manifest, so their listings carry none of the rest; those stay readable as files under the
+  worker plugin and under the folders services offer, which the rules name.
 - **Its bundles are the worker's:** `queue.read`, `web.read`, `brain.lessons` and `node.run`.
 - **Its agents are seeded on no road,** so a run of it a supervisor asks goes out on that supervisor's own
   provider, model and effort until the owner sets an agent a road of its own.
@@ -261,7 +260,7 @@ their bundles. How a role's runs are let in is `docs/role-slots.md`; how a run g
 - **The producer is a role whose items make videos.** Its runs work in the video repository's checkout,
   where its projects and its studio live; its line is the worker line, and its role prompt, seeded from
   `prompts/roles/producer.md`, stands first in every run: what the studio is (the video-shotcraft
-  skill bundle driving Remotion, rendering on the card under the card arbiter's ticket), how an item is made, how the file goes out and the studio's
+  skill bundle driving Remotion, rendering on the card in its turn), how an item is made, how the file goes out and the studio's
   licence rules. The worker plugin's `bmo-video-shotcraft` skill carries the setup, the render and the
   checks.
 - **Its bundles:** `queue.read` for its items, `web.read` for the pages and assets an item names, and

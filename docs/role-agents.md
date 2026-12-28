@@ -223,13 +223,15 @@ holds is `docs/agent-roles.md`; how a run waits for its slot is `docs/role-slots
   record carries, in the place of the role's (`docs/agent-roles.md`, 「Where the role is read」); the line's
   own capabilities stand whatever the agent names.
 - **Its skills,** on the worker line: the agent's `skills` where it names them, else its role's `skills`
-  where the role names them, else the whole plugin the release places for the role. A list is handed as a
+  where the role names them, else the whole plugin the release places for the role with the skills services
+  offer to its bundle (`docs/launch-lines.md`, 「What plugs into a line」), which, where any is offered, stands
+  under the agents root as `bundle-skills/<bundle>/plugin`, apart from every list's folder. A list is handed as a
   plugin of its own, a folder under the agents root — `role-agents/<agent>/plugin` for an agent's list and
   `role-skills/<role>/plugin` for a role's — holding the manifest of the role's plugin and the named skills
   alone, each from the role's plugin where that carries it, else from the first other plugin of the release
-  that does. The folder is written whole whenever what it should hold differs from what it holds — the list
-  changed, or a release moved a skill's text — and stands at the same path run after run. A named skill no
-  plugin of the release carries any longer is left out and said in the log. A list that names none hands
+  that does, else from the service offering it. The folder is written whole whenever what it should hold differs from what it holds — the list
+  changed, or a release or a service moved a skill's text — and stands at the same path run after run. A named skill no
+  plugin of the release carries and no service offers any longer is left out and said in the log. A list that names none hands
   the run a plugin with no skill.
 - **Its attached skills and MCP servers,** for an agent of an account (`docs/person-nodes.md`, 「Attaching skills
   and MCP servers」): each skill of the account's attached to the agent is added to the skills above, copied from the
@@ -291,11 +293,11 @@ holds is `docs/agent-roles.md`; how a run waits for its slot is `docs/role-slots
   follows them again. `own`, a list of the same names, marks each as the copy's own at the value it has once the
   request's other fields are laid; a setting named in both `follow` and `own` is refused (422), as are an unknown
   name and an agent that is no copy. Marking `enabled` as own while the copy is off is taken whatever its source's
-  project use says and for a copy whose source is gone, so a project is archived by switching its copies off with
+  place use says and for a copy whose source is gone, so a project is archived by switching its copies off with
   `own` and never by switching one on. A copy is never copied again (422). A new copy starts with no road in use:
   that is the agent's own state, followed and marked by no setting.
 - **A copy's switch is read by the first rule that holds:** off where the copy is ending; off where its source's
-  project use is off, which drops the mark of a switch on and keeps the mark of a switch off; its own where
+  place use is off, which drops the mark of a switch on and keeps the mark of a switch off; its own where
   `enabled` is among `overrides`; else its source's.
 - **A source gone takes its copies with it.** A copy whose source is gone, or stands under another owner now, is
   marked `ending` and switched off at once, takes no new run, and cannot be switched on (409 `source-removed`); it is
@@ -303,9 +305,9 @@ holds is `docs/agent-roles.md`; how a run waits for its slot is `docs/role-slots
   of an agent and every sixty seconds with the queue's reconciliation, so a source changed in the store alone reaches
   its copies there too.
 - **A declaration is never copied,** and the caller may copy only a seat it may change.
-- **Whether a seat is used in projects,** `projectUse`, on by default: off, it is copied into no project, the copies
-  already standing are switched off, and a copy may not be switched on while its source's project use is off (409
-  `project-use-off`). Switching it on again switches its copies on again. A seat with project use off is still used
+- **Whether a seat is used in places,** `placeUse`, on by default: off, it is copied into no project, the copies
+  already standing are switched off, and a copy may not be switched on while its source's place use is off (409
+  `place-use-off`). Switching it on again switches its copies on again. A seat with place use off is still used
   in its own global place.
 - **A seat of a project's place is none of a person's global set:** it is not listed among their own agents, not
   counted against the most a role holds, and stands for no seat a declaration supplies.
@@ -511,7 +513,7 @@ A seat whose `peakRest` is on takes no new work on a road whose provider is at i
 - **`POST /role-agents`** adds an agent to a role: `role` required, every other field optional. It refuses a
   role the store does not hold, a name out of the pattern or already taken, a provider agency does not
   carry, a model its provider does not hold, a provider without a model or a model without a provider, a
-  bundle the policy does not declare, a skill no plugin of the release carries, an advisor its provider
+  bundle the policy does not declare, a skill no plugin of the release carries and no service offers, an advisor its provider
   does not take or its model is not paired with (`docs/provider-order.md`, 「The advisor」), and a subagent model
   its provider does not take (`docs/provider-order.md`, 「The subagent model」).
   An add that names no agent is given a name once its owner is known, numbered among that owner's own agents of

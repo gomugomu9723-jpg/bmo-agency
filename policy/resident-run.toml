@@ -33,6 +33,12 @@ poll_ms = 1000
 # have it read follow it without a whole pace's wait.
 word_look_ms = 100
 
+# A live talk's words of no typed lead, up to this many characters, are pasted into the program and submitted by
+# the door itself rather than by herdr, which waits a fixed stretch before its `enter`: `enter` follows the paste
+# after `talk_enter_ms` and is pressed again at that pace until the record holds the words.
+talk_paste_chars = 2000
+talk_enter_ms = 100
+
 # How long a question just answered may still stand on the screen before its answer is read as not taken
 # and typed again: the program redraws within a poll or two of the keys.
 redraw_ms = 5000
@@ -74,6 +80,9 @@ end_poll_ms = 20
 # one through a node's home bridge can be lost with the link and is never made again. Past it the send ends answered
 # with the transcript's tokens and no price. It cuts no send: the send is already over.
 status_after_ms = 10000
+
+# How often a send's status readings are looked at to keep the windows of an account that runs by its token.
+token_reading_ms = 60000
 
 # How long a send picked up off its place's hooks, whose run their stop closed, waits for its transcript to end
 # on the send's end (docs/sessions.md, 「A restart hands the session over」). The program writes its last answer

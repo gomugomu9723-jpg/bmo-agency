@@ -1,21 +1,24 @@
-//! The services agency calls (docs/api.md, 「Calls agency makes」): the node service and the brain. Each is
-//! reached through the client its repository publishes, `bmo-node-client` and `bmo-brain-client`, and by a
-//! default that calls nothing where the deployment names no address.
+//! The services agency calls (docs/api.md, 「Calls agency makes」): the machines, the brain, the gate and the
+//! speech service, each
+//! by a default that calls nothing where the deployment names none.
 
 pub mod brain;
 pub mod gate;
+pub mod machines;
 pub mod named;
-pub mod node;
+pub mod voices;
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use harness_machine::card_master::Cards;
 use url::Url;
 
 use self::brain::Brain;
 use self::gate::Gate;
-use self::node::NodeService;
+use self::machines::{Machines, NoMachines};
+use self::voices::{NoVoices, Voices};
 use crate::config::PeerAddresses;
 
 /// A call's answer as a client hands it back.
@@ -195,18 +198,25 @@ impl std::error::Error for PeerFault {}
 /// The services agency calls, each by the client its address chose.
 #[derive(Clone)]
 pub struct Peers {
-  pub node: Arc<dyn NodeService>,
+  /// Filled by `machines::of_machine` where the process has a data root.
+  pub machines: Arc<dyn Machines>,
+  /// Filled by `Cards::of_machine` where the process has a data root.
+  pub cards: Cards,
   pub brain: Arc<dyn Brain>,
   pub gate: Arc<dyn Gate>,
+  /// Filled by `voices::of_machine` where the process has a data root.
+  pub voices: Arc<dyn Voices>,
 }
 
 impl Peers {
   /// Each service called over HTTP where its address is named, and answered by its default where not.
   pub fn of(addresses: &PeerAddresses) -> Self {
     Self {
-      node: node::client(addresses.node.clone()),
+      machines: Arc::new(NoMachines),
+      cards: Cards::None,
       brain: brain::client(addresses.brain.clone()),
       gate: gate::client(addresses.gate.clone()),
+      voices: Arc::new(NoVoices),
     }
   }
 }

@@ -44,10 +44,12 @@ mod command_reading {
   mod writes;
 }
 
+mod personal_voices;
 mod setting_handovers;
 mod skills;
 mod sleep;
 mod stop_guard;
+mod supervisor_choices;
 mod supervisor_homes;
 mod supervisor_limits;
 mod supervisor_prompt_change;
@@ -215,6 +217,7 @@ mod lines {
   mod ordered;
   mod persona;
   mod place;
+  mod plugged;
   mod prefix;
   mod runner;
   mod standing;
@@ -281,12 +284,12 @@ mod streaming;
 mod supply;
 mod translate;
 mod usage_balances;
+mod usage_windows;
 mod word_files;
 mod worker_english;
 
 mod run_log {
   mod codex;
-  mod json;
   mod lines;
   mod pane_calls;
   mod secrets;
@@ -297,12 +300,14 @@ mod run_log {
 mod verbs {
   mod claude_batch;
   mod crud;
+  mod named_people;
   mod node_pane;
   mod node_service;
   mod quiet;
   mod reload;
   mod session_key;
   mod step_recall;
+  mod talk_guard;
   mod tool_brief;
   mod work_node_setup;
 }
@@ -316,7 +321,6 @@ mod watches {
   mod pull_requests;
   mod recall;
 }
-mod wording;
 
 mod worker_session {
   mod fold;

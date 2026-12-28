@@ -5,6 +5,7 @@
 
 use super::*;
 
+use crate::door::resident::takes_words_mid_send;
 use crate::road::{Ask, Road, Row, resolve};
 use crate::supervisor_run::run::Release;
 
@@ -28,7 +29,12 @@ struct Opened {
 impl HerdrSessions {
   /// The live talk's session of a room made ready: the one it kept where its cache is warm and its road, its
   /// launch and its fill allow, a new one otherwise, with what was left cleared. Answers whether it went on.
-  pub(super) async fn live_start(&self, agent: &str, chat_id: i64) -> Result<bool, Fault> {
+  pub(super) async fn live_start(
+    &self,
+    agent: &str,
+    chat_id: i64,
+    settings_room: Option<i64>,
+  ) -> Result<bool, Fault> {
     let ground = self.ground();
     let lane = Lane::Live { agent, chat_id };
     let session = SessionId(lane.session());
@@ -37,6 +43,11 @@ impl HerdrSessions {
     if self.live_busy(&session).await? {
       return Ok(kept.held.is_some());
     }
+
+    // Written before anything reads the room's settings, the pinned supervisor among them.
+    room_settings::point_live(&ground.db, agent, chat_id, settings_room)
+      .await
+      .map_err(|why| store_fault(why.into()))?;
 
     let Some(pinned) = pinned(ground, agent, &lane.place()).await? else {
       return Err(fault(FaultKind::Unknown, format!("no agent is named {agent}")));
@@ -168,6 +179,8 @@ impl HerdrSessions {
 
     let place = lane.place();
     let mut at = 0;
+    // Words pushed while the send is prepared wait for its door, unless a road it may take reads none.
+    let _holding = roads.iter().all(|road| takes_words_mid_send(&road.provider)).then(|| aside::hold(run));
 
     loop {
       let road = roads[at].clone();
@@ -335,7 +348,7 @@ impl HerdrSessions {
       .is_none_or(|own| (own.provider.as_str(), own.model.as_str()) != (&road.provider, &road.model))
       .then_some(road.model.as_str());
     let (place, session) = (lane.place(), lane.session());
-    let launch = launch_on(agent, &place, &session, room, context, held.clone(), named, None);
+    let launch = launch_on(agent, &place, &session, room, context, held, named, None);
     let line_run = crate::lines::chat::chat_run(ground, &ground.machine(), &launch, prompt, false)
       .await
       .map_err(failed)?;
@@ -346,7 +359,7 @@ impl HerdrSessions {
       road_send(ground, log, &line_run, agent, &context.answers, began, Some(shown), Some(road)).await?;
     let reply = match carried {
       Some(reply) => reply,
-      None => self.agent_run(log, lane, room, context, prompt, held, named, began, shown).await?,
+      None => self.run_composed(log, &place, &line_run, &context.answers, began, shown).await?,
     };
 
     Ok((reply, None))
@@ -404,6 +417,7 @@ impl HerdrSessions {
         provider,
         &road.model,
         &session,
+        session.chat_id,
         &system,
         prompt,
         &generation_of(settings),

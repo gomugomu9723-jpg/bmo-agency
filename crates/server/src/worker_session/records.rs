@@ -3,10 +3,10 @@
 //! account's safeguard answered on a lesser model; and a supervisor's last answer, in the store; the windows the send read, kept (docs/usage-windows.md); and
 //! what it spent, published for the reader that keeps usage (docs/api.md, 「Events」).
 
-use cache_siren::Keeping;
 use harness_providers::claude_code::ClaudeCode;
 use sea_orm::ConnectionTrait;
 use store::{all, one, run};
+use usage_windows::Keeping;
 
 use super::told::WorkerDowngraded;
 use crate::control::claude_accounts::SEED_ACCOUNT;
@@ -520,7 +520,7 @@ pub async fn note_usage(
   let account = reply.account.clone().unwrap_or_else(|| SEED_ACCOUNT.to_owned());
 
   note_answer(db, agent, &reply.mode, reply.model.as_deref(), reply.effort.as_deref()).await?;
-  crate::usage_windows::keep_reply(db, windows, reply, at).await;
+  crate::usage_windows::keep_reply(db, windows, events, reply, at).await;
 
   note_spend(events, agent, &reply.spend, &account);
 
@@ -552,7 +552,7 @@ pub async fn note_job_usage(
   let account = reply.account.as_deref();
 
   note_answer(db, agent, &reply.mode, reply.model.as_deref(), reply.effort.as_deref()).await?;
-  crate::usage_windows::keep_reply(db, windows, reply, at).await;
+  crate::usage_windows::keep_reply(db, windows, events, reply, at).await;
 
   // A row its program named no provider for is the send's own provider's.
   let spend: Vec<ModelSpend> = reply

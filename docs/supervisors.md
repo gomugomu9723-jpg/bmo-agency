@@ -32,8 +32,8 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   by its provider, account and model, so the mark stays on it through a move or a change of that road; removing
   it puts the first road in use again. A supervisor's roads are walked in this order wherever another run
   takes them.
-- **Its card rank:** the rank the demands of every run for it are asked at on an engine the arbiter stands, the
-  lower first, or none for the default (`docs/own-llm.md`, 「An engine the arbiter stands」). What the rank
+- **Its card rank:** the rank the demands of every run for it are asked at on an engine the card master stands, the
+  lower first, or none for the default (`docs/own-llm.md`, 「An engine the card master stands」). What the rank
   means is the arbiter's; which supervisor stands at which is the owner's to set here.
 - **The road its researches take:** which road the researches it asks go out on (「The road its researches
   take」 below).
@@ -138,9 +138,9 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
 - **It never holds the shell or the files,** whatever its tool limit names (`bound` in the supervisors policy); with
   no limit it holds everything offered but those and what operates the platform. Its program is handed the tool
   host's entries in the place of the servers, as one on a node is.
-- **Its records name the entries they reach:** every entry the tool host serves but those the policy withholds, the
-  ones that reach past its room, and the entries of the MCP servers attached to it. None is issued where either
-  list cannot be read.
+- **Its records name the entries they reach:** every entry the tool host serves and the entries of the MCP servers
+  attached to it, but those that reach past its room: the ones the policy withholds, and the ones whose tool states
+  it (`lists.beyond_room` of its `[entry.facts]`). None is issued where either list cannot be read.
 - **It is kept through `room-supervisors`** (`docs/api.md`), where only its owner adds to what it is handed.
 
 ## Its settings
@@ -194,7 +194,7 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   one `BMO_BRAIN_AGENT` names or else the send's agent, names `BMO_BRAIN_LOOP_RECALL` as `off`, and the brain's
   tool answers a step recall empty.
 - **The live talk** (「The live talk」) is set by `liveOn`, `liveAnswer`, `liveRoad`, `liveExchange`, `liveHearing`,
-  `liveVoice`, `liveSilenceMs` and `livePatienceMs`. `liveOn` says whether it is on, off by default. `liveAnswer`
+  `liveVoice`, `liveSilenceMs`, `livePatienceMs` and `liveReview`. `liveOn` says whether it is on, off by default. `liveAnswer`
   names who answers it: `separate`, a session of the talk's own and also what null stands for, or `working`, the
   supervisor's own. `liveRoad` is the provider and model the separate session takes, null to follow the
   supervisor's. `liveExchange` says whether the two sessions pass words to each other, on where it is null.
@@ -202,8 +202,9 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   speech-service registrations, which the voice service keeps and judges the use of at each call; none is the
   default hearing and the supervisor's own voice. `liveSilenceMs` and `livePatienceMs` are the silence after
   which a line judged finished or unfinished is sent, within the bounds of `policy/supervisors.toml`, the second
-  never shorter than the first. A save of any of them starts no session afresh, and `GET /supervisors` states
-  all eight on each supervisor, the defaults of all but the road and the two registrations filled in.
+  never shorter than the first. `liveReview` says whether the supervisor reviews a talk once it has ended, off by
+  default. A save of any of them starts no session afresh, and `GET /supervisors` states
+  all nine on each supervisor, the defaults of all but the road and the two registrations filled in.
 - **The output languages** (`messageLanguage`, `voiceLanguage`, `briefingLanguage`) each hold one kind of outgoing
   words, its messages, voice messages or voice briefings, to one language of the supervisors policy's list for it.
   Null, the default, holds it to none, so the supervisor answers each person in theirs. A set one comes before the
@@ -309,16 +310,38 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   room session the supervisor holds, each carried out by its handover (「Clearing it」 below), so no
   conversation goes on under settings it was not begun with and none goes without its note.
 
+## A chosen persona and voice
+
+- **Installing changes nothing.** A persona or a voice installed for a supervisor's owner, and a voice the owner
+  added themselves, acts on a supervisor only once it is chosen for it, and on that supervisor alone.
+- **Its own stay as written.** The persona its settings hold and the voice its row names are never overwritten: a
+  choice is read over them, and a save of either writes only its own.
+- **A chosen persona is worn as written** in place of its own on both prompt shapes, its placeholders unfilled; a
+  chain that leaves the persona out leaves the chosen one out too (`docs/prompt-layers.md`, 「The persona's
+  choice」).
+- **A chosen voice is the one it speaks in:** a read answers it as `voice`, and its own as `ownVoice`.
+- **A choice holds only while its account owns the supervisor** and, for an installed item, while the item's piece
+  stands. Removing the item removes the choice, so a later install chooses nothing; removing the supervisor removes
+  its choices.
+- **`GET /supervisors/{supervisorName}/choices`** answers both kinds: its own (`original`; a null persona is its prompt folder's or its brain's), what is chosen, the owner's installed items
+  with their titles, the voices they added, and for each voice its name at the speech service, its state and why it
+  failed. `speech` says whether that service answered, is unfilled or did not answer. The read settles the owner's
+  installed voices at the service behind its answer.
+- **`PUT` on the same path** takes `persona`, `voice` or both, each an item or null for its own, and is judged as
+  any change of the supervisor. Both are judged before either is written. An item its owner does not hold is
+  `not-found`, a voice not yet ready `voice-not-ready`, a voice where nothing speaks `no-speech`, and a speech
+  service that does not answer `upstream-failed`; returning to its own needs no speech service.
+
 ## The bundles a supervisor holds
 
 - **Every supervisor's session record holds the chat line's capabilities and the supervisor bundles,** the
   same for every supervisor, read from the roles policy's `supervisor` list: `room.chat`, its own records
   and the TODO; `room.send`, sending into the rooms it answers under its own name; and `web.read`, web
   search and page fetch (`docs/agent-roles.md`, 「The bundles」).
-- **The chat line itself holds `gate.translate`, `gate.reference`, `research.ask` and the voice namespace,**
-  whatever the supervisor, as `docs/launch-lines.md` declares.
+- **The chat line itself holds `gate.translate`, `gate.reference` and what plugs into it,** whatever the
+  supervisor, as `docs/launch-lines.md` declares.
 - **The capabilities that operate the platform are a platform administrator's supervisors' alone:** `deploy`,
-  `research.owner`, `agents.manage`, which a role's agents are managed under (`docs/tools.md`, 「The role agent
+  those a placed tool states for the `administrator` line, `agents.manage`, which a role's agents are managed under (`docs/tools.md`, 「The role agent
   tools」), `nodes.manage`, which the nodes an account stands on are managed under (`docs/tools.md`, 「The
   person-node tools」), `accounts.manage`, which the people's accounts and the organisation are worked under
   (bmo-web's `docs/verbs.md`), and `repositories.remove`, which a repository is removed under
@@ -370,16 +393,19 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
 - **Who answers is the supervisor's setting:** a session of the talk's own, or the supervisor's own session,
   the one that takes its typed lines. Either is a full session of the supervisor, and no turn waits on an answer.
 - **The words go to the answering session as they are said** (`docs/agent-control.md`, 「Words that arrive while
-  a send is working」), and the chat's page (`prompts/agents/chat/system.md`, 「Live talk」) says how each session
-  answers them.
+  a send is working」), and the live talk's rules say how each session answers them: every session reads
+  `prompts/agents/chat/live-talk.md`, then `live-talk-apart.md` as the talk's own session,
+  `live-talk-working.md` as a working session that answers the talk, or `live-talk-beside.md` as one beside
+  the talk's session. A saved `liveAnswer` changes a working session's prompt: its next send finds the prompt
+  moved and owes the session's replacement (「A session in each room」).
 
 ### The live talk's own session
 
 - **It is a third lane beside the supervisor's rooms,** one per room, at the scope `live-talk`, on the road
   `liveRoad` names or else the supervisor's own, in the shape of the supervisor's own scope.
 - **Its program answers at once.** It goes out at `live_effort` and thinks as `live_thinking` says
-  (`policy/supervisors.toml`), whatever the road, the row or the room names, and lists `bmo/speak` and
-  `bmo/talk_report` by name (`live_shown` in `policy/run-lines.toml`).
+  (`policy/supervisors.toml`), whatever the road, the row or the room names, and lists `bmo/speak`,
+  `bmo/talk_report` and `bmo/held_line` by name (`live_shown` in `policy/run-lines.toml`).
 - **A start decides whether the talk goes on in the session kept.** It does while the model's cache is warm (an
   hour where its provider declares no lifetime), the road and login are those it opened on, what its prefix is
   composed of has not changed and its window is under the fold ratio. Otherwise what was kept is cleared and a
@@ -738,6 +764,9 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
   supervisor and room (`room_session_settings`). An empty one follows the supervisor's, read at every use.
 - **Only the room's own places read them:** the room's own program and its live talk's. The main program, every
   other room and the jobs read the supervisor's row.
+- **A live talk reads another room's** where its start names that room (`live_talk_settings_rooms`), one row a
+  supervisor and talk's room, until a start names none; a send of another room on an own room's session stands in
+  the own room's place, so it reads the own room's.
 - **The room's model is the first road,** the supervisor's roads behind it as they are walked. It goes out on the
   login the supervisor's roads name for that provider, and on the room's effort, else the supervisor's; a level
   the model does not take is left to the model's default. Where it cannot answer, the send goes on along the
@@ -874,7 +903,7 @@ hands to a role. What each supervisor owns apart from the others is `docs/agent-
     (`policy/supervisors.toml`, `pieces_platform`), for a supervisor of no account or serving the platform alone.
   - **The pieces role** is the same for every supervisor of that shape: the rulebook against destroying
     the system, the absolute rules, the frame with its name and its tools, the chat's one page (`prompts/agents/chat/system.md`, with the owner's
-    paragraph after it where the receiver names him), and the rulebook on another agent's words, in that order (`policy/supervisors.toml`, `pieces_role`; `prompts/agents/pieces/`).
+    paragraph after it where the receiver names him, and then the live talk's rules), and the rulebook on another agent's words, in that order (`policy/supervisors.toml`, `pieces_role`; `prompts/agents/pieces/`).
   - **Its name** is filled into the frame: the label it stands as in the rooms, its registration name where
     it holds no label, and the call names a person calls it by, its label where it holds none (「Its call
     names」 above). The frame tells it that this is its own name, to answer and speak of itself by, and that
@@ -1161,12 +1190,12 @@ rule to.
 
 - **The install's first chat agent starts with the lessons agency ships,** `deploy/first-lessons.json`: general
   rules for situations a supervisor meets — how it reports, researches, draws, queues work and tunes models —
-  written for any owner, with nothing of one owner's machines, people or projects. Each is a `situation`
-  memory with its words and the situation that recalls it, labelled `source` `seed`, about no room and no person.
+  written for any owner, with nothing of one owner's machines, people or projects. Each is a `rule`
+  memory with its words and the situation node that calls it, labelled `source` `seed`, about no room and no person.
 - **They are written once, by the install, and only into an empty brain.** The install's `first-lessons`
   after-step, run once the first chat agent is registered and its brain made, finds that brain as agency does,
   by the agent's key among the brains of the kind `agent`, and writes each lesson through the brain's own
-  `POST /brains/{brainId}/memories` where the brain holds no memory of any status. A brain that already holds one,
+  `POST /brains/{brainId}/learnings` where the brain holds no memory of any status. A brain that already holds one,
   kept from an earlier install or written since, is left as it is, and so is every brain of a supervisor added
   later. No brain deployed means nothing is written.
 - **What the owner teaches later is the brain's own:** the lessons are rows like any other, confirmed,

@@ -54,10 +54,14 @@ pub const MCP: &str = "mcp";
 pub const PERSONA: &str = "persona";
 pub const SYSTEM_PROMPT: &str = "system-prompt";
 pub const MEMORY_PACK: &str = "memory-pack";
+pub const VOICE: &str = "voice";
 
-/// The kinds whose whole is a text an agent is given: nothing of theirs is placed on a PC or written into a folder,
-/// and what stands of them stands in a brain or in a prompt while the copy stands.
-pub const CONTENT: [&str; 3] = [PERSONA, SYSTEM_PROMPT, MEMORY_PACK];
+/// The file a voice item is read off.
+pub(crate) const VOICE_FILE: &str = "voice.toml";
+
+/// The kinds whose whole is a text: nothing of theirs is placed on a PC or written into a folder, and what stands of
+/// them stands in a brain, in a prompt or in the voice service while the copy stands.
+pub const CONTENT: [&str; 4] = [PERSONA, SYSTEM_PROMPT, MEMORY_PACK, VOICE];
 
 /// The locales an item's text is written in, each with the language's name a translation is asked in.
 pub const LOCALES: [(&str, &str); 4] =
@@ -86,6 +90,10 @@ pub enum Fault {
   NameTaken(String),
   Skill(crate::skills::Fault),
   Locked(String),
+  /// Nothing fills the speech slot, so no voice can be read to be shared.
+  NoSpeech,
+  VoiceNotReady(String),
+  SpeechFailed(String),
   Forbidden(String),
   BadRequest(String),
   /// An outside registry refused the call for now, said with its `Retry-After`.
@@ -154,6 +162,15 @@ impl From<Fault> for Refused {
       Fault::NameTaken(why) => Refused::new(StatusCode::CONFLICT, why).with_code("name-taken"),
       Fault::Skill(fault) => fault.into(),
       Fault::Locked(why) => Refused::new(StatusCode::CONFLICT, why).with_code("locked"),
+      Fault::NoSpeech => {
+        Refused::new(StatusCode::CONFLICT, "Nothing here speaks, so no voice can be shared.")
+          .with_code("no-speech")
+      }
+      Fault::VoiceNotReady(name) => {
+        Refused::new(StatusCode::CONFLICT, format!("The voice {name} is not ready to be shared."))
+          .with_code("voice-not-ready")
+      }
+      Fault::SpeechFailed(why) => Refused::new(StatusCode::BAD_GATEWAY, why).with_code("upstream-failed"),
       Fault::Forbidden(why) => Refused::new(StatusCode::FORBIDDEN, why).with_code("forbidden"),
       Fault::BadRequest(why) => Refused::new(StatusCode::BAD_REQUEST, why),
       Fault::RateLimited(why) => Refused::new(StatusCode::TOO_MANY_REQUESTS, why).with_code("rate-limited"),

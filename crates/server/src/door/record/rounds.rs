@@ -24,25 +24,32 @@ pub(super) fn spoken_text(record: &Value) -> String {
   }
 }
 
-// Whether a line is words handed to the program — the round's prompt or words pushed into it — rather
-// than a tool's answer, the program's own bookkeeping, a background task's notice or an interruption. Words
-// the program took inside a send of its own are written as an attachment rather than a user line.
-fn handed_words(record: &Value) -> bool {
+// The words a line shows handed to the program — the round's prompt or words pushed into it — rather than a
+// tool's answer, the program's own bookkeeping, a background task's notice or an interruption. Words the program
+// took inside a send of its own are written as an attachment or as a user line.
+fn spoken_handed(record: &Value) -> Option<String> {
   if is_true(record, "isSidechain") || is_true(record, "isMeta") {
-    return false;
+    return None;
   }
 
   let spoken = match kind(record) {
     Some("user") => spoken_text(record),
-    Some("attachment") => match absorbed_words(record) {
-      Some(words) => words.to_owned(),
-      None => return false,
-    },
-    _ => return false,
+    Some("attachment") => absorbed_words(record)?.to_owned(),
+    _ => return None,
   };
   let text = spoken.trim_start();
 
-  !text.is_empty() && !text.starts_with(NOTICE_MARK) && !text.starts_with(INTERRUPTED_MARK)
+  (!text.is_empty() && !text.starts_with(NOTICE_MARK) && !text.starts_with(INTERRUPTED_MARK))
+    .then_some(spoken)
+}
+
+fn handed_words(record: &Value) -> bool {
+  spoken_handed(record).is_some()
+}
+
+/// The words a line shows the program took: none for a compaction's summary, which only retells them.
+pub fn taken_words(record: &Value) -> Option<String> {
+  spoken_handed(record).filter(|_| !is_true(record, "isCompactSummary"))
 }
 
 // The words of a queued prompt the program took mid-send.
@@ -61,7 +68,7 @@ pub fn taken_in(records: &[Value], from: usize) -> Option<usize> {
   records
     .get(from..)?
     .iter()
-    .position(|record| !is_true(record, "isCompactSummary") && handed_words(record))
+    .position(|record| taken_words(record).is_some())
     .map(|at| at + from)
 }
 
@@ -485,7 +492,7 @@ pub fn at_round_end(records: &[Value], notices: Notices) -> bool {
 pub fn rests_apart(records: &[Value]) -> bool {
   let last = records.iter().rev().find(|record| {
     is_send_end(record)
-      || matches!(kind(record), Some("user" | "assistant"))
+      || (matches!(kind(record), Some("user" | "assistant")) && !is_true(record, "isCompactSummary"))
       || (kind(record) == Some("queue-operation") && !holds_notice(record))
   });
 

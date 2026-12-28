@@ -28,7 +28,7 @@ use super::work_node_setup::{
 use super::{Answer, VerbError, deploy_link, home, service};
 use crate::control::claude_accounts::{Account, accounts};
 use crate::deployed::read_json;
-use crate::peers::node::{NodeKind, NodeService};
+use crate::peers::machines::{Machines, NodeKind};
 use crate::watches::links::{
   Roots, SETUP_CLAUDE, deployed_commit, link_heard, link_refused, link_unit, node_path,
 };
@@ -554,8 +554,12 @@ async fn logins(
   )
 }
 
-// Refused unless agency's key holds `editor` on `node/node:<name>`, and where that cannot be asked.
-pub(crate) async fn judge_reach(data_root: &Path, node: &str) -> Result<(), VerbError> {
+// Refused unless agency's key holds `editor` on `<machines' service>/node:<name>`, and where that cannot be asked.
+pub(crate) async fn judge_reach(
+  data_root: &Path,
+  nodes: &dyn Machines,
+  node: &str,
+) -> Result<(), VerbError> {
   let mode = Mode::read(data_root);
 
   if mode != Mode::Console {
@@ -563,10 +567,15 @@ pub(crate) async fn judge_reach(data_root: &Path, node: &str) -> Result<(), Verb
   }
 
   let service = AccountService::read(data_root, mode, |name| std::env::var(name).ok());
-  let object = format!("node/node:{node}");
   let unchecked = |why: &str| {
     VerbError::Refused(format!("{node}: whether agency may reach it could not be checked: {why}"))
   };
+  let keeper = nodes
+    .service()
+    .await
+    .map_err(|why| unchecked(&why.to_string()))?
+    .ok_or_else(|| unchecked("no service keeps the machines"))?;
+  let object = format!("{keeper}/node:{node}");
   let Some(key) = service.key.as_deref() else {
     return Err(unchecked("agency holds no key"));
   };
@@ -586,7 +595,7 @@ pub(crate) async fn judge_reach(data_root: &Path, node: &str) -> Result<(), Verb
 // by; refused for a node the service does not keep, one agency may not reach or one that takes no work.
 async fn service_door(
   data_root: &Path,
-  nodes: &dyn NodeService,
+  nodes: &dyn Machines,
   node: &str,
 ) -> Result<(Door, String), VerbError> {
   let unreachable = |fault: crate::peers::PeerFault| VerbError::Refused(fault.to_string());
@@ -600,13 +609,13 @@ async fn service_door(
     .find(|row| row.node == node)
     .ok_or_else(unlisted)?;
 
-  judge_reach(data_root, &row.node).await?;
+  judge_reach(data_root, nodes, &row.node).await?;
 
   let door = match row.kind {
     NodeKind::Ssh => Door::Ssh(SharedLogin::new(
       nodes.ssh_login(node).await.map_err(unreachable)?.ok_or_else(no_route)?,
     )),
-    NodeKind::Jake => {
+    NodeKind::Hub => {
       let reach = nodes.hub_reach(node).await.map_err(unreachable)?.ok_or_else(no_route)?;
 
       Door::Hub(
@@ -627,7 +636,7 @@ async fn service_door(
 // The setup, a check or a sync of one node's workplace; whether nothing is missing.
 async fn stand(
   db: &DatabaseConnection,
-  nodes: &dyn NodeService,
+  nodes: &dyn Machines,
   data_root: &Path,
   verb: &WorkNodeVerb,
 ) -> Result<Answer, VerbError> {
@@ -958,7 +967,7 @@ fn person_far_end() -> FarEnd {
 /// One run of `bmo-agency work-node`.
 pub async fn work_node(data_root: &Path, verb: Option<WorkNodeVerb>) -> Result<Answer, VerbError> {
   let service = service(data_root).await?;
-  let nodes = super::node_service(data_root, &service);
+  let nodes = service.peers.machines.clone();
 
   work_node_on(&service.db, nodes.as_ref(), data_root, verb).await
 }
@@ -966,7 +975,7 @@ pub async fn work_node(data_root: &Path, verb: Option<WorkNodeVerb>) -> Result<A
 /// One run of `bmo-agency work-node` on a store already open.
 pub async fn work_node_on(
   db: &DatabaseConnection,
-  nodes: &dyn NodeService,
+  nodes: &dyn Machines,
   data_root: &Path,
   verb: Option<WorkNodeVerb>,
 ) -> Result<Answer, VerbError> {

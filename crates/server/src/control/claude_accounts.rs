@@ -9,8 +9,6 @@
 
 use std::path::{Path, PathBuf};
 
-use cache_siren::claude::{Credential as WindowCredential, MODE as CLAUDE_CODE_MODE};
-use cache_siren::{Keeping, Slot};
 use harness_providers::Machine;
 use harness_providers::claude_code::{CONFIG_DIR, ClaudeCode};
 use policy::providers::claude_code::CLAUDE_CODE;
@@ -19,6 +17,8 @@ use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use store::{all, run};
+use usage_windows::claude::{Credential as WindowCredential, MODE as CLAUDE_CODE_MODE};
+use usage_windows::{Keeping, Slot};
 
 use super::{Refused, setting};
 use crate::keepalive::logins::{login_command, node_token_command, node_token_standing};
@@ -554,6 +554,12 @@ impl Account {
     let token = self.node_token(data_root)?;
 
     (self.node_token_gone.as_deref() != Some(self.node_token_stamp(data_root).as_str())).then_some(token)
+  }
+
+  /// Whether a token for the work nodes stands behind its login here: a directory account whose token this
+  /// machine holds and has not marked gone, so no end of that login asks a person to sign in again.
+  pub fn backed_by_token(&self, data_root: &Path) -> bool {
+    self.credential.node_token_apart() && self.answering_node_token(data_root).is_some()
   }
 
   /// Whether its login here cannot be counted on at `now` (docs/cache-fallback.md, 「A directory account
@@ -1465,10 +1471,14 @@ fn notice_ahead_ms() -> f64 {
 /// How a login stands: none where this machine holds no login for it (the account judgement's own test, so a
 /// CLI never signed in is never told as standing; a person's login on their node is theirs), gone where it
 /// waits for a person or is past its end, ending inside the notice window, standing otherwise, a login whose
-/// end nothing can read included.
-pub fn login_standing(account: &Account, now: i64) -> &'static str {
+/// end nothing can read included, and standing whatever its end where a token backs it.
+pub fn login_standing(account: &Account, data_root: &Path, now: i64) -> &'static str {
   if !account.on_own_node() && !account.login_held() {
     return "none";
+  }
+
+  if account.backed_by_token(data_root) {
+    return "standing";
   }
 
   if account.needs_login_at.is_some() {
@@ -1502,9 +1512,10 @@ pub async fn views_of(
   for account in accounts(judging.db).await?.into_iter().filter(|one| shown(one)) {
     let rest = rest_until_of(judging, &account).await?.filter(|until| until * 1000 > now);
     let (endpoint, _, models) = account.credential.endpoint_parts();
-    let (session, week) = super::fallback::account_headlines(judging.windows, &account).await?;
+    let (session, week) =
+      super::fallback::account_headlines(judging.windows, &account, judging.data_root).await?;
     let balance = super::fallback::account_balance(judging.windows, &account).await?;
-    let login = login_standing(&account, now);
+    let login = login_standing(&account, judging.data_root, now);
     let login_command =
       (login != "none" && account.credential_file().is_some()).then(|| login_command(&account));
     let node_token = node_token_standing(judging.db, &account, judging.data_root, now).await?.map(|held| {

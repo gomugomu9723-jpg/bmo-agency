@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, Mutex};
 
-use bmo_cache_warmer_schedule::{Clocks, Record};
+use bmo_app_keepalive::{Clocks, Record};
 use harness_providers::PlaceCache;
 use policy::pool_warm::POOL_WARM;
 

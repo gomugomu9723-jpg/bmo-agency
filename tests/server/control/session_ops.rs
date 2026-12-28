@@ -12,7 +12,7 @@ use std::sync::Arc;
 use agency_server::apart_sessions::{Answered, SessionKey, keep, kept};
 use agency_server::control::session_ops::{
   WorkAsk, answer_read, carried, context_read, ended_within, interrupted, scope_asked, scope_read,
-  work_asked, work_of,
+  settings_room_asked, work_asked, work_of,
 };
 use agency_server::control::{Front, router};
 use agency_server::places::Places;
@@ -52,6 +52,18 @@ fn a_gates_one_send_reads_its_system_prompt_thinking_and_mapping() {
       answer_tokens: Some(2048),
     })
   );
+}
+
+#[test]
+fn a_live_talk_s_start_alone_names_the_room_whose_settings_it_reads() {
+  let talk = Scope::LiveTalk("7".into());
+  let read = |body: Value| settings_room_asked(&body, &talk).ok();
+
+  assert_eq!(read(json!({ "settingsRoomId": -8 })), Some(Some(-8)));
+  assert_eq!(read(json!({ "settingsRoomId": null })), Some(None));
+  assert_eq!(read(json!({})), Some(None));
+  assert_eq!(read(json!({ "settingsRoomId": "the other" })), None);
+  assert!(settings_room_asked(&json!({ "settingsRoomId": 8 }), &Scope::OwnRoom("7".into())).is_err());
 }
 
 #[test]
@@ -1407,11 +1419,11 @@ async fn weekly_full(ground: &agency_server::places::Ground, account: &str) {
   ground
     .windows
     .replace(
-      cache_siren::Slot {
+      usage_windows::Slot {
         mode: "claude-code",
         account,
       },
-      &[cache_siren::Window {
+      &[usage_windows::Window {
         name: "seven_day".into(),
         utilization: 1.0,
         resets_at: Some(now + 3_600),
