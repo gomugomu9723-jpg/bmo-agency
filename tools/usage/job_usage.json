@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "room": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "The room's chat id; the jobs of every room where none is named."
+    },
+    "item": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "The item's number; the jobs of every item where none is named."
+    },
+    "limit": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 500,
+      "description": "How many jobs the page holds, 1 to 500; 50 where none is named."
+    },
+    "before": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "A job's id: the page holds the jobs before it, for the next page past one whose `more` is true."
+    }
+  }
+}

@@ -1,5 +1,5 @@
 //! Agency's tools (docs/tools.md): their side of the tool host's call protocol, the worker's ask, the secret
-//! request, the relay, the live talk waits, the DeepSeek top-up, the role agent tools and the person-node tools, each held
+//! request, the relay, the live talk waits, the DeepSeek top-up, the role agent tools, the usage tools and the person-node tools, each held
 //! to its manifest, and each executable answering a request as the tool host hands it one.
 
 use std::sync::{Arc, Mutex};
@@ -22,6 +22,7 @@ mod relay;
 mod secret_request;
 mod secret_space;
 mod skill_put;
+mod usage;
 mod worker_ask;
 mod worker_ask_credentials;
 mod worker_ask_ground;

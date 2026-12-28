@@ -68,6 +68,7 @@ dependencies = [
  "tokio-tungstenite",
  "toml 0.8.23",
  "tool-call",
+ "usage-tool",
  "usage-windows",
  "worker-ask-tool",
 ]
@@ -4987,6 +4988,19 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "usage-tool"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tool-call",
 ]
 
 [[package]]

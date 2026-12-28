@@ -1,0 +1,31 @@
+# The tokens each job spent, and their totals by model, checkout, repository, holder, room, round, account or supply
+# over a span, read for the owner's supervisors alone, acting as the deployment. Each call asks agency's server here
+# `GET /jobs` or `GET /usage` with its control token; the capability is one the records of the owner's supervisors
+# alone hold.
+[tool]
+name = "usage"
+protocol = 1
+language = "rust"
+build = 'cargo build --release -p usage-tool && cp "$BMO_CARGO_TARGET/release/usage-tool" "$BMO_TOOL_OUT/"'
+check = 'cargo test -p agency-checks --test main tools::'
+run = ["usage-tool"]
+
+[[entry]]
+namespace = "agency"
+name = "job_usage"
+title = "Job token usage"
+description = "List jobs newest first, by room or item, each with the tokens it spent apart as input, output, cache read and cache write, and the page's total."
+input = "job_usage.json"
+manual = "manual.md"
+capabilities = ["usage.read"]
+hints = { read_only = true }
+
+[[entry]]
+namespace = "agency"
+name = "usage"
+title = "Token usage totals"
+description = "Total the tokens and cost the jobs started in a span spent, grouped by model, checkout, repository, holder, room, round, account or supply, with the span's total."
+input = "usage.json"
+manual = "manual.md"
+capabilities = ["usage.read"]
+hints = { read_only = true }
